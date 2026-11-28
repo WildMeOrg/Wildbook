@@ -96,18 +96,22 @@ export const BulkImportSetLocation = observer(({ store }) => {
   };
 
   const handleStartImport = useCallback(async () => {
-    // A list of errors goes to the review table; anything else (a message, or a body such as
-    // {error: ...}) is shown as one message, so submissionErrors never holds a string.
+    // a message the response body carries ({errors: "..."} or {message}), else null
+    const messageOf = (data) =>
+      [data?.errors, data?.message].find(
+        (m) => typeof m === "string" && m !== "",
+      ) ?? null;
+    // A 400 is the server's verdict on this submit: its issue list replaces the shown one
+    // (empty when it sends none) and any message it carries is shown on its own. Any other
+    // failure (another status, no response) says nothing about the sheet: the issues stay
+    // and the message is shown. submissionErrors never holds a string.
+    const showRejection = (data) => {
+      store.setSubmissionErrors(Array.isArray(data?.errors) ? data.errors : []);
+      store.setSubmissionTransportError(messageOf(data));
+      setShowFailureModal(true);
+    };
     const showFailure = (data, fallback) => {
-      const errors = data?.errors;
-      if (Array.isArray(errors)) {
-        store.setSubmissionTransportError(null);
-        store.setSubmissionErrors(errors);
-      } else {
-        store.setSubmissionTransportError(
-          typeof errors === "string" && errors ? errors : fallback,
-        );
-      }
+      store.setSubmissionTransportError(messageOf(data) ?? fallback);
       setShowFailureModal(true);
     };
     // nothing is cleared before the request: a transport failure keeps the issues shown
@@ -147,6 +151,10 @@ export const BulkImportSetLocation = observer(({ store }) => {
         return;
       }
       // Axios rejects every non-2xx response, so a 400's issue list arrives here
+      if (err.response?.status === 400) {
+        showRejection(data);
+        return;
+      }
       showFailure(
         data,
         err?.message || "An unexpected error occurred during import",

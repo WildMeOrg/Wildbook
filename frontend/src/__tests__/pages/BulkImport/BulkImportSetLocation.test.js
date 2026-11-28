@@ -199,7 +199,7 @@ describe("BulkImportSetLocation", () => {
     expect(await screen.findByTestId("failure-modal")).toBeInTheDocument();
   });
 
-  it("a 400 with a message body shows the message and keeps the issues", async () => {
+  it("a 400 with a message body shows the message and replaces the issues with none", async () => {
     submitMock.mockRejectedValue({
       response: { status: 400, data: { errors: "error occurred" } },
     });
@@ -212,7 +212,7 @@ describe("BulkImportSetLocation", () => {
     expect(store.setSubmissionTransportError).toHaveBeenCalledWith(
       "error occurred",
     );
-    expect(store.setSubmissionErrors).not.toHaveBeenCalled();
+    expect(store.setSubmissionErrors).toHaveBeenCalledWith([]);
     expect(store.clearSubmissionErrors).not.toHaveBeenCalled();
     expect(await screen.findByTestId("failure-modal")).toBeInTheDocument();
   });
@@ -382,8 +382,49 @@ describe("BulkImportSetLocation duplicate submission (409)", () => {
     expect(await screen.findByTestId("failure-modal")).not.toHaveTextContent(
       ALREADY,
     );
-    expect(store.submissionTransportError).toBeNull();
-    expect(store.submissionErrors).toEqual(errors);
+    // not a 400: the issue list stays, and the failure is shown as a message
+    expect(store.submissionTransportError).toBe(
+      "An unexpected error occurred during import",
+    );
+    expect(store.submissionErrors).toEqual([]);
+  });
+
+  it("a non-400 failure with an {errors: []} body keeps the issues", async () => {
+    const earlier = [unplaced("Nope.one")];
+    store.setSubmissionErrors(earlier);
+    usePostBulkImport.mockReturnValue({
+      submit: jest.fn().mockRejectedValue({
+        message: "Request failed with status code 500",
+        response: { status: 500, data: { errors: [] } },
+      }),
+      isLoading: false,
+    });
+    await clickStart();
+
+    expect(await screen.findByTestId("failure-modal")).toHaveTextContent(
+      "Failure: Request failed with status code 500",
+    );
+    expect(store.submissionErrors).toBe(earlier);
+    expect(store.submissionTransportError).toBe(
+      "Request failed with status code 500",
+    );
+  });
+
+  it("a 400 with only a message replaces the earlier issues", async () => {
+    store.setSubmissionErrors([unplaced("Nope.one")]);
+    usePostBulkImport.mockReturnValue({
+      submit: jest.fn().mockRejectedValue({
+        response: { status: 400, data: { message: "bad sheet" } },
+      }),
+      isLoading: false,
+    });
+    await clickStart();
+
+    expect(await screen.findByTestId("failure-modal")).toHaveTextContent(
+      "Failure: bad sheet",
+    );
+    expect(store.submissionErrors).toEqual([]);
+    expect(store.submissionTransportError).toBe("bad sheet");
   });
 
   // an issue no grid cell shows (it stays listed and does not block Start Import)
