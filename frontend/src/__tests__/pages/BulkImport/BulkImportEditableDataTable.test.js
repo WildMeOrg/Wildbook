@@ -108,14 +108,17 @@ describe("EditableDataTable", () => {
     expect(screen.getByDisplayValue("Bob")).toBeInTheDocument();
   });
 
-  test("typing shows the text; blurring a changed cell commits it", () => {
+  test("typing shows the text in the cell only; blurring a changed cell commits it", () => {
     mockStore.updateCellValue.mockClear();
+    mockStore.setDisplayValue.mockClear();
     renderWithProviders(<DataTable store={mockStore} />);
     mockStore.revalidate.mockClear(); // the mount's upload check
     const input = screen.getByDisplayValue("Alice");
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "Alicia" } });
-    expect(mockStore.setDisplayValue).toHaveBeenCalledWith(0, "name", "Alicia");
+    expect(input.value).toBe("Alicia");
+    expect(mockStore.setDisplayValue).not.toHaveBeenCalled();
+    expect(mockStore.spreadsheetData[0].name).toBe("Alice");
     expect(mockStore.updateCellValue).not.toHaveBeenCalled();
     fireEvent.blur(input, { target: { value: "Alicia" } });
     expect(mockStore.updateCellValue).toHaveBeenCalledWith(0, "name", "Alicia");
@@ -403,9 +406,12 @@ describe("EditableDataTable on a real store", () => {
     const input = inputOf("Encounter.verbatimLocality");
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "Bay" } });
-    expect(store.spreadsheetData[0]["Encounter.verbatimLocality"]).toBe("Bay");
+    // typing stays in the cell: the store's display and raw cells change together on blur
+    expect(input.value).toBe("Bay");
+    expect(store.spreadsheetData[0]["Encounter.verbatimLocality"]).toBe("");
     expect(store.rawData[0]["Encounter.verbatimLocality"]).toBe("");
     fireEvent.blur(input);
+    expect(store.spreadsheetData[0]["Encounter.verbatimLocality"]).toBe("Bay");
     expect(store.rawData[0]["Encounter.verbatimLocality"]).toBe("Bay");
     expect(revalidate).toHaveBeenCalledTimes(1);
     expect(store.applyToAllRowModalShow).toBe(false);
@@ -513,6 +519,28 @@ describe("EditableDataTable on a real store", () => {
       cellOf("Encounter.verbatimLocality").querySelector(".invalid-feedback")
         .textContent,
     ).toBe("BULKIMPORT_SERVER_ERROR");
+  });
+
+  test("removing the last reference to a bad file through the grid removes its issue", async () => {
+    const store = await parse(
+      "Encounter.year,Encounter.genus,Encounter.specificEpithet,Encounter.locationID," +
+        `${A0}\n2020,Megaptera,novaeangliae,L1,a.jpg\n`,
+      1,
+      ["a.jpg", "b.jpg"],
+    );
+    const issue = { type: "INVALID_IMAGE", filename: "a.jpg", details: "bad" };
+    store.setSubmissionErrors([issue]);
+    renderWithProviders(<DataTable store={store} />);
+    const input = inputOf(A0);
+    expect(input).toHaveClass("is-invalid");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "b.jpg" } });
+    fireEvent.blur(input);
+    expect(store.rawData[0][A0]).toBe("b.jpg");
+    expect(store.submissionErrors).toEqual([]);
+    expect(store.unplacedServerIssues).toEqual([]);
+    expect(store.validationErrors).toEqual({});
+    expect(inputOf(A0)).not.toHaveClass("is-invalid");
   });
 
   test("known indexed grouped sheet reaches Next", async () => {

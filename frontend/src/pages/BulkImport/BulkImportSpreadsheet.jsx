@@ -32,6 +32,11 @@ import {
 } from "./bulkImportGroups";
 
 const TEXT_BOX_SUFFIXES = ["bbox", "iaClass", "bboxSource"];
+const WHOLE_NUMBER_RE = /^\s*[+-]?\d+\s*$/;
+const isUnsafeInteger = (v) =>
+  typeof v === "number" &&
+  Number.isInteger(v) &&
+  Math.abs(v) > Number.MAX_SAFE_INTEGER;
 
 export const BulkImportSpreadsheet = observer(({ store }) => {
   const theme = useContext(ThemeContext);
@@ -111,7 +116,23 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
             TEXT_BOX_SUFFIXES.includes(boxSuffixOf(k)) ||
             (!isCsv && textKeys.includes(k)),
         );
-        if (boxKeys.length > 0) {
+        // a whole number past 2^53 (e.g. long millis) loses digits as a JS number: such a
+        // cell keeps its text (the CSV's literal characters, the .xlsx cell's displayed
+        // text) when that text is a whole number
+        const unsafeCells = [];
+        allJsonDataRaw.forEach((row, i) =>
+          Object.keys(row).forEach((k) => {
+            if (isUnsafeInteger(row[k])) unsafeCells.push([i, k]);
+          }),
+        );
+        const keepWholeNumberText = (texts) =>
+          unsafeCells.forEach(([i, k]) => {
+            const text = texts[i]?.[k];
+            if (typeof text === "string" && WHOLE_NUMBER_RE.test(text)) {
+              allJsonDataRaw[i][k] = text;
+            }
+          });
+        if (boxKeys.length > 0 || (!isCsv && unsafeCells.length > 0)) {
           const shown = XLSX.utils.sheet_to_json(worksheet, {
             defval: "",
             raw: false,
@@ -121,13 +142,17 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
               row[k] = shown[i][k];
             }),
           );
+          if (!isCsv) keepWholeNumberText(shown);
         }
         // A CSV's cells as typed: "1/2/2020" and "01/02/2020", or "007", would otherwise
         // be read as dates and numbers. Keys and IDs are always taken as typed; a grouped
         // row takes every column that is not numeric as typed, so "001" and "1" stay
-        // different values. Numeric columns keep the parser's numbers. A CSV with no key or
-        // ID column is read once, as before.
-        if (isCsv && textKeys.length > 0) {
+        // different values. Numeric columns keep the parser's numbers. An ungrouped row
+        // keeps today's values, and its typed text cells that differ are kept aside
+        // (rawLiteral), for the edit that gives the row a key. A CSV with no key or ID
+        // column, and no long whole number, is read once, as before.
+        const literalByRow = []; // source row -> { header: text as typed }
+        if (isCsv && (textKeys.length > 0 || unsafeCells.length > 0)) {
           const literalBook = XLSX.read(data, { type: "array", raw: true });
           const literal = XLSX.utils.sheet_to_json(
             literalBook.Sheets[literalBook.SheetNames[0]],
@@ -136,6 +161,7 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
           if (literal.length !== allJsonDataRaw.length) {
             throw new Error("The CSV rows could not be read as typed.");
           }
+          keepWholeNumberText(literal);
           const types = store.groupTypes || {};
           const typedKeys = sourceKeys.filter((k) => {
             const name = normalizeHeader(k);
@@ -148,31 +174,43 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
             textKeys.forEach((k) => {
               row[k] = literal[i][k];
             });
-            if (
-              keyColumn &&
-              groupKeyOf({ [GROUP_KEY]: row[keyColumn] }) !== null
-            ) {
+            if (!keyColumn) return;
+            if (groupKeyOf({ [GROUP_KEY]: row[keyColumn] }) !== null) {
               typedKeys.forEach((k) => {
                 row[k] = literal[i][k];
               });
+              return;
             }
+            const aside = {};
+            typedKeys.forEach((k) => {
+              if (literal[i][k] !== row[k]) {
+                aside[normalizeHeader(k)] = literal[i][k];
+              }
+            });
+            if (Object.keys(aside).length > 0) literalByRow[i] = aside;
           });
         }
         // whitespace-only rows are dropped here, once, so rawData and
-        // spreadsheetData stay index-aligned
-        const allJsonData = allJsonDataRaw
-          .map((row) => {
+        // spreadsheetData stay index-aligned (and rawLiteral with them)
+        const kept = allJsonDataRaw
+          .map((row, i) => {
             const normalizedRow = {};
             for (const key in row) {
               const newKey = normalizeHeader(key);
               normalizedRow[newKey] = row[key];
             }
-            return normalizedRow;
+            return { row: normalizedRow, literal: literalByRow[i] };
           })
-          .filter(hasAnyValue);
+          .filter(({ row }) => hasAnyValue(row));
+        const allJsonData = kept.map(({ row }) => row);
+        const rawLiteral = {};
+        kept.forEach(({ literal }, i) => {
+          if (literal) rawLiteral[i] = literal;
+        });
         const processRows = allJsonData.length;
 
         store.setRawData(allJsonData || []);
+        store.setRawLiteral(rawLiteral);
         const processedData = [];
         let currentIndex = 0;
 

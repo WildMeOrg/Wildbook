@@ -177,6 +177,9 @@ export class BulkImportStore {
   _skipIdentification = false;
   // photo slots stay separate cells (a grouped sheet); never reset by an edit
   _photoSlotsKept = false;
+  // a CSV's text cells as typed where an ungrouped row holds the parser's value instead
+  // ({ row: { column: text } }): restored when an edit gives the row a key, unless edited
+  _rawLiteral = {};
   // the server's tables the group checks use (site settings)
   _groupTables = {
     aliases: [],
@@ -374,6 +377,7 @@ export class BulkImportStore {
       lastSavedAt: this._lastSavedAt,
       validationErrors: toJS(this._validationErrors),
       photoSlotsKept: this._photoSlotsKept,
+      rawLiteral: toJS(this._rawLiteral),
       draftFormat: DRAFT_FORMAT,
     };
   }
@@ -492,10 +496,13 @@ export class BulkImportStore {
       this.photoListOf(rowIndex).forEach(({ name, postedField }) => {
         row[postedField] = name;
       });
-      // the server reads a millis cell with Long.valueOf, which rejects spaces
-      MILLIS_COLUMNS.forEach((col) => {
-        if (typeof row[col] === "string") row[col] = row[col].trim();
-      });
+      // the server reads an ungrouped row's millis cell with Long.valueOf, which rejects
+      // spaces; a grouped row is sent as it is
+      if (groupKeyOf(row) === null) {
+        MILLIS_COLUMNS.forEach((col) => {
+          if (typeof row[col] === "string") row[col] = row[col].trim();
+        });
+      }
       return row;
     });
   }
@@ -743,6 +750,18 @@ export class BulkImportStore {
     return list;
   }
 
+  // which of these filenames some row's committed photo list (photoListOf) names
+  photoFilesNamed(filenames) {
+    const found = new Set();
+    if (filenames.size === 0) return found;
+    this._rawData.forEach((_, r) =>
+      this.photoListOf(r).forEach(({ name }) => {
+        if (filenames.has(name)) found.add(name);
+      }),
+    );
+    return found;
+  }
+
   // the grid cell that shows a posted photo field (or a per-photo field, which follows its
   // photo), else null: the reverse of photoListOf
   photoDisplayColumnFor(rowIndex, field) {
@@ -944,6 +963,7 @@ export class BulkImportStore {
     this.setValidationErrors({});
     this.setValidationWarnings({});
     this.setPhotoSlotsKept(false);
+    this.setRawLiteral({});
     this.clearSubmissionErrors();
   }
 
@@ -954,6 +974,10 @@ export class BulkImportStore {
 
   setRawData(data) {
     this._rawData = data;
+  }
+
+  setRawLiteral(literal) {
+    this._rawLiteral = literal || {};
   }
 
   setActiveStep(step) {
@@ -1322,6 +1346,7 @@ export class BulkImportStore {
       this._columnsDef = [];
       this._rawColumns = [];
       this._photoSlotsKept = false;
+      this._rawLiteral = {};
       this._worksheetInfo = {
         sheetCount: 0,
         sheetNames: "",
@@ -2036,12 +2061,32 @@ export class BulkImportStore {
         this.componentsOf(rowIndex, col).map((c) => [c, raw[c]]),
       ),
       mapping: this.serverIssueMapping ?? null,
+      // the rejected files (filename-only issues) the committed raw photo lists name
+      namedFiles: this.photoFilesNamed(
+        new Set(
+          this._submissionErrors
+            .filter((i) => typeof i.rowNumber !== "number" && i.filename)
+            .map((i) => i.filename),
+        ),
+      ),
     };
-    if (col === GROUP_KEY && isNonEmpty(value) && !this.keepsPhotoSlots) {
+    // the parser's blank rule (Java trim): a non-breaking space is a key
+    if (
+      col === GROUP_KEY &&
+      groupKeyOf({ [GROUP_KEY]: value }) !== null &&
+      !this.keepsPhotoSlots
+    ) {
       this.rebuildPhotoSlotsFromRaw();
     }
     this.setDisplayValue(rowIndex, col, value);
     this.writeRawComponents(rowIndex, col, value);
+    if (
+      col === GROUP_KEY &&
+      before.oldKey === null &&
+      groupKeyOf(raw) !== null
+    ) {
+      this.restoreLiteralCells(rowIndex);
+    }
     this.invalidateServerIssuesForCell(rowIndex, col, before);
     this.invalidateValidation();
     return true;
@@ -2078,7 +2123,8 @@ export class BulkImportStore {
 
   // Drops the server issues an edit of (rowIndex, col) makes stale. Works only from what
   // updateCellValue captured before the write (the mapping, the row's key, the old
-  // components); a filename-only issue (INVALID_IMAGE) is dropped only by rule (h).
+  // components, the named files); a filename-only issue (INVALID_IMAGE) is dropped only by
+  // rule (h).
   invalidateServerIssuesForCell(rowIndex, col, before) {
     const mapping = before?.mapping;
     if (!mapping || this._submissionErrors.length === 0) return;
@@ -2196,23 +2242,13 @@ export class BulkImportStore {
       });
     }
 
-    // (h) a rejected file (filename-only issue) shown on a cell before the edit: gone once
-    // no row's photo list names it any more, rather than moving to the unplaced list
-    const stillNamed = new Map();
-    const isNamed = (filename) => {
-      if (!stillNamed.has(filename)) {
-        stillNamed.set(
-          filename,
-          this._rawData.some((_, r) =>
-            this.photoListOf(r).some((p) => p.name === filename),
-          ),
-        );
-      }
-      return stillNamed.get(filename);
-    };
-    cellEntries.forEach(([, , issue]) => {
-      if (hasRow(issue) || !issue.filename) return;
-      if (!isNamed(issue.filename)) drop.add(issue);
+    // (h) a rejected file (filename-only issue) the committed raw photo lists named before
+    // the edit: gone once none names it any more, rather than moving to the unplaced list
+    const namedBefore = before.namedFiles || new Set();
+    const namedAfter = this.photoFilesNamed(namedBefore);
+    this._submissionErrors.forEach((issue) => {
+      if (hasRow(issue) || !namedBefore.has(issue.filename)) return;
+      if (!namedAfter.has(issue.filename)) drop.add(issue);
     });
 
     if (drop.size === 0) return;
@@ -2225,9 +2261,11 @@ export class BulkImportStore {
   writeRawComponents(rowIndex, col, value) {
     const raw = this._rawData[rowIndex];
     if (!raw) return;
+    const literal = this._rawLiteral[rowIndex];
     const put = (key, v) => {
       if (isNonEmpty(v) || key in raw || this._rawColumns.includes(key)) {
         raw[key] = v;
+        if (literal) delete literal[key]; // an edited cell keeps the edit
       }
     };
     const text = String(value ?? "");
@@ -2267,6 +2305,26 @@ export class BulkImportStore {
       return;
     }
     put(col, value);
+  }
+
+  // A row an edit gives a key: its untouched CSV text cells become the text as typed (the
+  // value a grouped row is read with), and the grid shows them
+  restoreLiteralCells(rowIndex) {
+    const literal = this._rawLiteral[rowIndex];
+    const raw = this._rawData[rowIndex];
+    if (!literal || !raw) return;
+    const restored = Object.keys(literal);
+    restored.forEach((col) => {
+      raw[col] = literal[col];
+    });
+    delete this._rawLiteral[rowIndex];
+    const grid = this._spreadsheetData[rowIndex];
+    if (!grid) return;
+    this._columnsDef.forEach((col) => {
+      if (this.componentsOf(rowIndex, col).some((c) => restored.includes(c))) {
+        grid[col] = this.displayFromRaw(rowIndex, col);
+      }
+    });
   }
 
   // A comma-joined sheet whose row gets its first group key: the photo cell becomes the

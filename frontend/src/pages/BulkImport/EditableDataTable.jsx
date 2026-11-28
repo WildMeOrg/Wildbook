@@ -35,13 +35,16 @@ const EditableCell = observer(
     }, [value]);
 
     const [showDetail, setShowDetail] = useState(false);
-    // the text the cell had when it took focus: typing only changes the display, and a
-    // blur or Enter commits the value when it differs from this
+    // the text being typed stays in the cell (never in the store, so a draft saved while
+    // typing never holds a display value its raw cells lack); a blur or Enter commits it,
+    // display and raw cells together, when it differs from the text the cell had on focus
+    const [typed, setTyped] = useState(null);
     const focusValueRef = useRef(null);
     const commit = (e) => {
       const newValue = e.target.value;
       const changed = newValue !== focusValueRef.current;
       focusValueRef.current = newValue;
+      setTyped(null);
       if (!changed) return;
       // revalidate on every change, also when nothing was written (e.g. date text that
       // does not parse, or text typed back to what the raw cells hold)
@@ -78,7 +81,7 @@ const EditableCell = observer(
           <input
             type="text"
             className={`form-control form-control-sm rounded ${store.validationErrors?.[rowIndex]?.[columnId] ? "is-invalid" : ""}`}
-            value={store.spreadsheetData?.[rowIndex]?.[columnId] ?? ""}
+            value={typed ?? store.spreadsheetData?.[rowIndex]?.[columnId] ?? ""}
             title={value}
             readOnly={readOnly}
             onFocus={(e) => {
@@ -90,9 +93,7 @@ const EditableCell = observer(
                 commit(e);
               }
             }}
-            onChange={(e) =>
-              store.setDisplayValue(rowIndex, columnId, e.target.value)
-            }
+            onChange={(e) => setTyped(e.target.value)}
             onBlur={commit}
             style={{ minWidth: "100px", maxWidth: "250px" }}
           />

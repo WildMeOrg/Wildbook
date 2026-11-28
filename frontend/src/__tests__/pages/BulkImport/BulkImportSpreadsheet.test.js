@@ -590,6 +590,66 @@ describe("group keys and photo display mode (real parser)", () => {
     expect(rows[1][OTHER]).toBe(1);
   });
 
+  test("a row an edit gives its first key posts its untouched text cells as typed", async () => {
+    const LOCALITY = "Encounter.verbatimLocality";
+    const store = groupStore();
+    store.setMinimalFields({ ...MINIMAL, [OTHER]: "string" });
+    store._uploadedImages = ["a.jpg", "c.jpg"];
+    await parseCsv(
+      `${BASE},${A0},${OTHER},${LOCALITY}\n` +
+        ",2020,Megaptera,novaeangliae,L1,a.jpg,001,007\n" +
+        ",2020,Megaptera,novaeangliae,L1,c.jpg,002,\n",
+      2,
+      store,
+    );
+    // ungrouped rows keep today's values; the typed text is kept aside, and saved
+    expect(store.rawData[0][OTHER]).toBe(1);
+    expect(store.rawData[0][LOCALITY]).toBe(7);
+    expect(store.stateSnapshot.rawLiteral).toEqual({
+      0: { [OTHER]: "001", [LOCALITY]: "007" },
+      1: { [OTHER]: "002" },
+    });
+    // an edited cell keeps the edit
+    expect(store.updateCellValue(0, LOCALITY, "8")).toBe(true);
+
+    const resumed = groupStore();
+    resumed.setMinimalFields({ ...MINIMAL, [OTHER]: "string" });
+    resumed._uploadedImages = ["a.jpg", "c.jpg"];
+    resumed.hydrate(JSON.parse(JSON.stringify(store.stateSnapshot)));
+    expect(resumed.updateCellValue(0, GK, "G1")).toBe(true);
+    expect(resumed.rawData[0][OTHER]).toBe("001");
+    expect(resumed.spreadsheetData[0][OTHER]).toBe("001");
+    expect(resumed.rawData[0][LOCALITY]).toBe("8");
+    // the row that stays ungrouped keeps today's value
+    expect(resumed.rawData[1][OTHER]).toBe(2);
+    resumed.revalidate();
+    expect(resumed.validationErrors).toEqual({});
+    const { rows } = await startImport(resumed, submitMock);
+    expect(rows[0][OTHER]).toBe("001");
+    expect(rows[0][LOCALITY]).toBe("8");
+    expect(rows[1][OTHER]).toBe(2);
+  });
+
+  test("a whole number past 2^53 keeps its digits", async () => {
+    const MILLIS = "Encounter.dateInMilliseconds";
+    const LONG = "-9007199254740993";
+    const store = groupStore();
+    store._uploadedImages = ["a.jpg", "b.jpg"];
+    await parseCsv(
+      `${MILLIS},Encounter.genus,Encounter.specificEpithet,Encounter.locationID,${A0}\n` +
+        `${LONG},Megaptera,novaeangliae,L1,a.jpg\n` +
+        `1700000000000,Megaptera,novaeangliae,L1,b.jpg\n`,
+      2,
+      store,
+    );
+    expect(store.rawData[0][MILLIS]).toBe(LONG);
+    // a number JS holds exactly stays a number
+    expect(store.rawData[1][MILLIS]).toBe(1700000000000);
+    store.revalidate();
+    const { rows } = await startImport(store, submitMock);
+    expect(rows[0][MILLIS]).toBe(LONG);
+  });
+
   test("a CSV with no key or ID column is read once, as before", async () => {
     XLSX.read.mockClear();
     const store = await parseCsv(

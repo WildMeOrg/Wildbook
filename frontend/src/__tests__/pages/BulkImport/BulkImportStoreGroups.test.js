@@ -152,6 +152,20 @@ describe("photo slots", () => {
     expect(rows[0]["Encounter.keyword1"]).toBe("k");
   });
 
+  test("a first key Java does not trim (a non-breaking space) rebuilds the slots too", async () => {
+    const store = await parse(
+      `${BASE},${A0},${A1}\n,2020,Megaptera,novaeangliae,L1,a.jpg,b.jpg\n`,
+      1,
+      { uploaded: ["a.jpg", "b.jpg"] },
+    );
+    expect(store.keepsPhotoSlots).toBe(false);
+    expect(store.updateCellValue(0, GROUP_KEY, "\u00a0")).toBe(true);
+    expect(store.groups.keyOfRow).toEqual(["\u00a0"]);
+    expect(store.keepsPhotoSlots).toBe(true);
+    expect(store.spreadsheetData[0][A0]).toBe("a.jpg");
+    expect(store.spreadsheetData[0][A1]).toBe("b.jpg");
+  });
+
   test("upload refresh keeps a repeated-photo error", async () => {
     const store = await parse(
       `${BASE},${A0}\nG1,2020,Megaptera,novaeangliae,L1,a.jpg\nG1,,,,,a.jpg\n`,
@@ -340,6 +354,22 @@ describe("grouped validation", () => {
     expect(rows).toEqual(raw);
     expect(rows[0][GENUS]).toBe("Megaptera");
     expect(rows[0][EPITHET]).toBe("");
+  });
+
+  test("a millis string is trimmed at submit on an ungrouped row only", async () => {
+    const MILLIS = "Encounter.dateInMilliseconds";
+    const store = await parse(
+      `${GROUP_KEY},${MILLIS},${GENUS},${EPITHET},${LOC},${A0}\n` +
+        "G1,1700000000000,Megaptera,novaeangliae,L1,a.jpg\n" +
+        ",1700000000000,Megaptera,novaeangliae,L1,b.jpg\n",
+      2,
+      { uploaded: ["a.jpg", "b.jpg"] },
+    );
+    store.rawData[0][MILLIS] = " 1700000000000";
+    store.rawData[1][MILLIS] = " 1700000000000";
+    const rows = store.submittableRows;
+    expect(rows[0][MILLIS]).toBe(" 1700000000000");
+    expect(rows[1][MILLIS]).toBe("1700000000000");
   });
 
   test("whitespace-only cell on a grouped row abstains", async () => {
@@ -969,6 +999,24 @@ describe("server issues on cells", () => {
     expect(store.validationErrors).toEqual({});
     expect(store.unplacedServerIssues).toEqual([]);
     expect(renderReview(store)).toBeEnabled();
+  });
+
+  test("a bad file's issue follows the committed raw photo lists, not the display", async () => {
+    const store = await parse(
+      `${YEAR},${GENUS},${EPITHET},${LOC},${A0}\n` +
+        "2020,Megaptera,novaeangliae,L1,a.jpg\n",
+      1,
+      { uploaded: ["a.jpg", "b.jpg"] },
+    );
+    const issue = { type: "INVALID_IMAGE", filename: "a.jpg", details: "bad" };
+    store.setSubmissionErrors([issue]);
+    // the display already shows the new text (no cell shows the issue any more) when the
+    // edit commits: the raw cells still named the file, so the issue goes
+    store.setDisplayValue(0, A0, "b.jpg");
+    expect(store.unplacedServerIssues).toEqual([issue]);
+    expect(store.updateCellValue(0, A0, "b.jpg")).toBe(true);
+    expect(store.submissionErrors).toEqual([]);
+    expect(store.unplacedServerIssues).toEqual([]);
   });
 
   test("independent errors on two photo cells stay independent", async () => {

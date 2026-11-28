@@ -54,6 +54,8 @@ const BulkImport = observer(() => {
     }
   }, []);
 
+  // a committed edit changes the grid and the raw cells together (typing stays in the cell
+  // until then); a raw-only change (e.g. a key edit restoring a CSV cell as typed) saves too
   useEffect(() => {
     if (
       store.submissionId &&
@@ -61,7 +63,11 @@ const BulkImport = observer(() => {
     ) {
       store.saveState();
     }
-  }, [store.uploadedImages.length, JSON.stringify(store.spreadsheetData)]);
+  }, [
+    store.uploadedImages.length,
+    JSON.stringify(store.spreadsheetData),
+    JSON.stringify(store.rawData),
+  ]);
 
   return (
     <Container id="bulk-import-page">
