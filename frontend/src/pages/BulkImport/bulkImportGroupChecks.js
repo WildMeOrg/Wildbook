@@ -226,6 +226,7 @@ export const checkGroups = (rawRows, opts) => {
     keepsPhotoSlots: o.keepsPhotoSlots,
     dateDisplayColumnFor: o.dateDisplayColumnFor,
     photoDisplayColumnFor: o.photoDisplayColumnFor,
+    coordinatePairs: o.coordinatePairs,
   };
   const errors = {};
   // an error on a field the grid does not show goes on the row's group-key cell (always

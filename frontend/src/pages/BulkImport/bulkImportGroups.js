@@ -119,6 +119,36 @@ const COORDINATE_DISPLAY_COLUMNS = [
   "Sighting.decimalLatitude",
 ];
 
+// The longitude column each latitude display column shows and writes, resolved once from the
+// sheet's headers: its own prefix's when the sheet has that column, else a longitude column
+// the sheet has that no latitude of its own prefix claims (e.g. Sighting.decimalLatitude
+// with Encounter.decimalLongitude). A latitude the sheet lacks keeps its own longitude,
+// unless another latitude took it (null: it shows no pair).
+export const coordinatePairsFor = (columns) => {
+  const has = new Set(columns || []);
+  const own = (lat) =>
+    Object.keys(DISPLAY_COLUMN_OF).find(
+      (lon) => DISPLAY_COLUMN_OF[lon] === lat,
+    );
+  const unclaimed = COORDINATE_DISPLAY_COLUMNS.map(own).filter(
+    (lon) => has.has(lon) && !has.has(DISPLAY_COLUMN_OF[lon]),
+  );
+  const pairs = {};
+  COORDINATE_DISPLAY_COLUMNS.forEach((lat) => {
+    pairs[lat] =
+      has.has(lat) && !has.has(own(lat)) && unclaimed.length > 0
+        ? unclaimed.shift()
+        : own(lat);
+  });
+  const taken = COORDINATE_DISPLAY_COLUMNS.filter((lat) => has.has(lat)).map(
+    (lat) => pairs[lat],
+  );
+  COORDINATE_DISPLAY_COLUMNS.forEach((lat) => {
+    if (!has.has(lat) && taken.includes(pairs[lat])) pairs[lat] = null;
+  });
+  return pairs;
+};
+
 // the grid column that shows a field, or null when the grid shows nothing for it
 export const displayColumnFor = (fieldName, ctx, rowNumber) => {
   if (fieldName == null) return null;
@@ -133,6 +163,11 @@ export const displayColumnFor = (fieldName, ctx, rowNumber) => {
     if (col) return col;
   }
   if (columnsDef.includes(field)) return field;
+  // a longitude shows beside the latitude the sheet pairs it with
+  const pairedLat = Object.entries(ctx.coordinatePairs || {}).find(
+    ([lat, lon]) => lon === field && columnsDef.includes(lat),
+  );
+  if (pairedLat) return pairedLat[0];
   const candidates = [DISPLAY_COLUMN_OF[field]];
   if (isCoordinate(field)) candidates.push(...COORDINATE_DISPLAY_COLUMNS);
   const shown = candidates.find((c) => c && columnsDef.includes(c));

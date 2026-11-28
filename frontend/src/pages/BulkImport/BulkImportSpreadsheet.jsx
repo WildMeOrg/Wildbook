@@ -25,6 +25,7 @@ import {
   YEAR_COLUMNS,
 } from "./bulkImportHeaders";
 import {
+  coordinatePairsFor,
   GROUP_KEY,
   groupKeyOf,
   isNumericField,
@@ -240,6 +241,9 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
         // by that map, every other specified column by upload; removedColumns already
         // hides the other date parts, which stay in the source data.
         const dateDisplayMap = dateDisplayMapFor(rowKeys);
+        const coordinatePairs = Object.entries(
+          coordinatePairsFor(rowKeys),
+        ).filter(([, lon]) => lon !== null);
         const dateEntries = Object.entries(dateDisplayMap);
         const userUploadedCols = new Set(rowKeys);
         const includedSpecified = specifiedColumns.filter((col) =>
@@ -273,32 +277,11 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
                 normalizedRow["Encounter.mediaAsset0"] = mediaAssets;
               }
 
-              const Encounter_decimalLatitude = getLatLong(
-                row["Encounter.decimalLatitude"],
-                row["Encounter.decimalLongitude"],
-              );
-              if (Encounter_decimalLatitude) {
-                normalizedRow["Encounter.decimalLatitude"] =
-                  Encounter_decimalLatitude;
-              }
-
-              const Encounter_latitude = getLatLong(
-                row["Encounter.latitude"],
-                row["Encounter.longitude"],
-              );
-              if (Encounter_latitude) {
-                normalizedRow["Encounter.latitude"] = Encounter_latitude;
-              }
-
-              const Sighting_decimalLatitude = getLatLong(
-                row["Sighting.decimalLatitude"],
-                row["Sighting.decimalLongitude"],
-              );
-
-              if (Sighting_decimalLatitude) {
-                normalizedRow["Sighting.decimalLatitude"] =
-                  Sighting_decimalLatitude;
-              }
+              // each latitude cell shows the longitude the sheet pairs with it
+              coordinatePairs.forEach(([lat, lon]) => {
+                const combined = getLatLong(row[lat], row[lon]);
+                if (combined) normalizedRow[lat] = combined;
+              });
 
               dateEntries.forEach(([displayCol, prefix]) => {
                 normalizedRow[displayCol] = formatDate(

@@ -319,6 +319,40 @@ describe("display and commit", () => {
     expect(at(0, EPITHET)).toBe("novaeangliae");
   });
 
+  test("a mixed-prefix coordinate pair shows, writes and places errors as one pair", async () => {
+    const SLAT = "Sighting.decimalLatitude";
+    const ELON = "Encounter.decimalLongitude";
+    const store = await parse(
+      `${SLAT},${ELON},${YEAR},${GENUS},${EPITHET},${LOC}\n` +
+        "10,20,2020,Megaptera,novaeangliae,L1\n",
+      1,
+    );
+    expect(store.columnsDef).toContain(SLAT);
+    expect(store.columnsDef).not.toContain(ELON);
+    expect(store.spreadsheetData[0][SLAT]).toBe("10, 20");
+    expect(store.displayFromRaw(0, SLAT)).toBe("10, 20");
+    const lonIssue = {
+      rowNumber: 0,
+      fieldName: ELON,
+      type: "INVALID_VALUE",
+      details: "x",
+    };
+    store.setSubmissionErrors([lonIssue]);
+    expect(store.serverCellErrors[0][SLAT].issues).toEqual([lonIssue]);
+
+    expect(store.updateCellValue(0, SLAT, "11, 21")).toBe(true);
+    expect(store.rawData[0][SLAT]).toBe("11");
+    expect(store.rawData[0][ELON]).toBe("21");
+    expect(store.rawData[0]).not.toHaveProperty("Sighting.decimalLongitude");
+    // the edited pair's issue goes with the edit
+    expect(store.submissionErrors).toEqual([]);
+    store.revalidate();
+    const { fieldNames, at } = await startImport(store, submitMock);
+    expect(fieldNames).not.toContain("Sighting.decimalLongitude");
+    expect(at(0, SLAT)).toBe("11");
+    expect(at(0, ELON)).toBe("21");
+  });
+
   test("typing a year char by char adds no headers", async () => {
     const store = await parse(
       `${YEAR},${GENUS},${LOC}\n2019,Megaptera,L1\n`,

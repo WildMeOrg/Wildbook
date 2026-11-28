@@ -189,6 +189,30 @@ describe("old edited ungrouped drafts", () => {
     expect(rows[0][LON]).toBe("-122");
   });
 
+  test("old edited ungrouped draft: a cleared coordinate cell posts neither part", async () => {
+    const store = resume(
+      snapshot({
+        rawColumns: [EPITHET, A0, LAT, LON],
+        columnsDef: [A0, LAT],
+        // the user cleared the coordinates (was "44, -120"): the old editor blanked the
+        // raw latitude and kept the raw longitude
+        raw: {
+          [EPITHET]: "novaeangliae",
+          [A0]: "a.jpg",
+          [LAT]: "",
+          [LON]: -120,
+        },
+        grid: { [A0]: "a.jpg", [LAT]: "" },
+        uploaded: ["a.jpg"],
+      }),
+    );
+    expect(store.spreadsheetData[0][LAT]).toBe("");
+    expect(store.rawData[0][LON]).toBe("");
+    const { rows } = await startImport(store, submitMock);
+    expect(rows[0][LAT]).toBe("");
+    expect(rows[0][LON]).toBe("");
+  });
+
   test("old unboxed draft: replaced photo posts only the new file", async () => {
     const store = resume(
       snapshot({

@@ -40,6 +40,7 @@ import {
 } from "./bulkImportHeaders";
 import {
   buildGroups,
+  coordinatePairsFor,
   DISPLAY_COLUMN_OF,
   displayColumnFor,
   foldGroupKey,
@@ -68,7 +69,8 @@ const isRequiredError = (error) =>
     error.issues.some((issue) => issue.type === "REQUIRED_VALUE"));
 const GENUS = "Encounter.genus";
 const EPITHET = "Encounter.specificEpithet";
-// each displayed latitude column and the longitude column it shows beside it
+// each displayed latitude column and its own prefix's longitude column (the pairing the old
+// editor used; the sheet's actual pairing is store.longitudeOf)
 const LONGITUDE_OF = Object.fromEntries(
   Object.entries(DISPLAY_COLUMN_OF)
     .filter(([, shown]) => shown !== GENUS)
@@ -801,10 +803,16 @@ export class BulkImportStore {
       dateDisplayColumnFor: (field) => this.dateDisplayColumnFor(field),
       photoDisplayColumnFor: (row, field) =>
         this.photoDisplayColumnFor(row, field),
+      coordinatePairs: this.longitudeOf,
       rows: this._spreadsheetData,
       photoColumns: this.photoColumns,
       photoNames: (val, row) => this.photoNames(val, row),
     };
+  }
+
+  // each latitude display column and the longitude column the sheet pairs with it
+  get longitudeOf() {
+    return coordinatePairsFor(this._rawColumns);
   }
 
   // bulk-import boxes (spec 4.6): a sheet with box columns keeps every numbered photo slot
@@ -1295,6 +1303,18 @@ export class BulkImportStore {
       Object.keys(LONGITUDE_OF).forEach((col) => {
         if (typeof raw[col] === "string" && raw[col].includes(",")) {
           this.writeRawComponents(rowIndex, col, raw[col]);
+          return;
+        }
+        // a coordinate cell the old editor cleared: it blanked the raw latitude and kept
+        // the raw longitude, which its submit then sent; both are cleared
+        const ownLon = LONGITUDE_OF[col];
+        if (
+          col in grid &&
+          !isNonEmpty(grid[col]) &&
+          this.longitudeOf[col] === ownLon &&
+          getLatLong(raw[col], raw[ownLon]) !== ""
+        ) {
+          this.writeRawComponents(rowIndex, col, "");
         }
       });
       dateCols.forEach((col) => {
@@ -1995,7 +2015,8 @@ export class BulkImportStore {
     const prefix = this.dateDisplayMap[col];
     if (prefix) return DATE_PARTS.map((part) => `${prefix}.${part}`);
     if (col === GENUS) return [GENUS, EPITHET];
-    if (LONGITUDE_OF[col]) return [col, LONGITUDE_OF[col]];
+    const lon = this.longitudeOf[col];
+    if (lon) return [col, lon];
     if (col === PHOTO0 && !this.keepsPhotoSlots) {
       return Object.keys(this._rawData[rowIndex] || {}).filter(
         isPhotoSlotColumn,
@@ -2017,8 +2038,9 @@ export class BulkImportStore {
       );
     }
     if (col === GENUS) return speciesDisplay(raw[GENUS], raw[EPITHET]) || own;
-    if (LONGITUDE_OF[col]) {
-      return getLatLong(raw[col], raw[LONGITUDE_OF[col]]) || own;
+    const lon = this.longitudeOf[col];
+    if (lon) {
+      return getLatLong(raw[col], raw[lon]) || own;
     }
     if (col === PHOTO0 && !this.keepsPhotoSlots) {
       const slots = Object.keys(raw).filter(isPhotoSlotColumn);
@@ -2287,10 +2309,11 @@ export class BulkImportStore {
       put(EPITHET, i === -1 ? "" : val.substring(i + 1).trim());
       return;
     }
-    if (LONGITUDE_OF[col]) {
+    const lon = this.longitudeOf[col];
+    if (lon) {
       const i = text.indexOf(",");
       put(col, (i === -1 ? text : text.substring(0, i)).trim());
-      put(LONGITUDE_OF[col], i === -1 ? "" : text.substring(i + 1).trim());
+      put(lon, i === -1 ? "" : text.substring(i + 1).trim());
       return;
     }
     if (col === PHOTO0 && !this.keepsPhotoSlots) {
@@ -2411,7 +2434,7 @@ export class BulkImportStore {
     // on a grouped row these cells are checked on the group's merged values instead
     const groupChecked = new Set([
       GENUS,
-      ...Object.keys(LONGITUDE_OF),
+      ...Object.keys(this.longitudeOf),
       ...dateColumns,
     ]);
     const uncommittedDate = {}; // row -> date cells whose text did not parse
@@ -2534,6 +2557,7 @@ export class BulkImportStore {
         dateDisplayColumnFor: (field) => this.dateDisplayColumnFor(field),
         photoDisplayColumnFor: (r, field) =>
           this.photoDisplayColumnFor(r, field),
+        coordinatePairs: this.longitudeOf,
         labeledKeywordLabels: this._labeledKeywordAllowedKeys,
         photoColumns: this.photoColumns,
         validSpecies: this._validspecies,
