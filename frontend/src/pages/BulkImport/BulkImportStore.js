@@ -1259,9 +1259,33 @@ export class BulkImportStore {
         return true;
       }
       if ((state.draftFormat ?? 1) < DRAFT_FORMAT) {
+        if (this.legacyDraftHidesCoordinate()) {
+          this.resetSpreadsheet();
+          return true;
+        }
         this.migrateLegacyDisplayEdits();
       }
       return false;
+    });
+  }
+
+  // A draft saved before raw cells were written at edit, of a sheet that pairs a latitude
+  // with another prefix's longitude: a saved coordinate cell that is blank while that
+  // longitude still holds a value cannot be read (the old editor never showed that
+  // longitude), so the spreadsheet is uploaded again rather than sending the longitude
+  legacyDraftHidesCoordinate() {
+    return this._rawData.some((raw, rowIndex) => {
+      const grid = this._spreadsheetData[rowIndex] || {};
+      return Object.keys(LONGITUDE_OF).some((col) => {
+        const lon = this.longitudeOf[col];
+        return (
+          col in grid &&
+          !isNonEmpty(grid[col]) &&
+          lon != null &&
+          lon !== LONGITUDE_OF[col] &&
+          isNonEmpty(raw?.[lon])
+        );
+      });
     });
   }
 

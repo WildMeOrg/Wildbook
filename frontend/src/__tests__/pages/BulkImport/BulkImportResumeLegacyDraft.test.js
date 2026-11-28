@@ -213,6 +213,49 @@ describe("old edited ungrouped drafts", () => {
     expect(rows[0][LON]).toBe("");
   });
 
+  test("old mixed-prefix draft: a blank coordinate cell over a hidden longitude asks for the spreadsheet again", () => {
+    const SLAT = "Sighting.decimalLatitude";
+    const store = resume(
+      snapshot({
+        rawColumns: [EPITHET, A0, SLAT, LON],
+        columnsDef: [A0, SLAT],
+        // the grid shows a blank coordinate, but the raw row still holds the longitude
+        // the old editor never showed beside it
+        raw: {
+          [EPITHET]: "novaeangliae",
+          [A0]: "a.jpg",
+          [SLAT]: "",
+          [LON]: -120,
+        },
+        grid: { [A0]: "a.jpg", [SLAT]: "" },
+        uploaded: ["a.jpg"],
+      }),
+    );
+    expect(store.spreadsheetData).toEqual([]);
+    expect(store.rawData).toEqual([]);
+    expect(store.activeStep).toBe(1);
+    expect(store.uploadedImages).toEqual(["a.jpg"]);
+  });
+
+  test("old mixed-prefix draft with a blank coordinate and no hidden longitude resumes", () => {
+    const SLAT = "Sighting.decimalLatitude";
+    const store = resume(
+      snapshot({
+        rawColumns: [EPITHET, A0, SLAT, LON],
+        columnsDef: [A0, SLAT],
+        raw: {
+          [EPITHET]: "novaeangliae",
+          [A0]: "a.jpg",
+          [SLAT]: "",
+          [LON]: "",
+        },
+        grid: { [A0]: "a.jpg", [SLAT]: "" },
+        uploaded: ["a.jpg"],
+      }),
+    );
+    expect(store.spreadsheetData.length).toBe(1);
+  });
+
   test("old unboxed draft: replaced photo posts only the new file", async () => {
     const store = resume(
       snapshot({
