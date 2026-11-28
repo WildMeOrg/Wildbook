@@ -5,6 +5,7 @@ import { BulkImportSetLocation } from "../../../pages/BulkImport/BulkImportSetLo
 import { client } from "../../../api/client";
 import { renderWithProviders } from "../../../utils/utils";
 import { CAPABLE } from "../../../__fixtures__/bulkImportUpload";
+import { setSheet } from "../../../__fixtures__/bulkImportSheet";
 
 jest.mock("@flowjs/flow.js", () =>
   jest.fn().mockImplementation(() => ({
@@ -70,8 +71,7 @@ const boxedStore = (rows, extraCols = []) => {
   store.setIndexableFields(CAPABLE);
   store._columnsDef = cols;
   store._rawColumns = [...cols];
-  store._spreadsheetData = rows.map((r) => ({ ...r }));
-  store._rawData = rows.map((r) => ({ ...r }));
+  setSheet(store, rows);
   store.setValidViewpoints(["left", "right"]);
   store.setMatchableClasses({ "Giraffa giraffa": ["giraffe_whole"] });
   return store;
@@ -179,10 +179,9 @@ describe("BulkImportStore with box columns", () => {
   test("un-boxed missing photos use the names the row posts", () => {
     const store = new BulkImportStore();
     store._columnsDef = [A0];
-    store._spreadsheetData = [{ [A0]: "a.jpg, b.jpg, c.jpg" }];
-    store._rawData = [
+    setSheet(store, [
       { [A0]: "a.jpg", "Encounter.mediaAsset1": "b.jpg, c.jpg" },
-    ];
+    ]);
     store._uploadedImages = ["a.jpg", "b.jpg"];
     // the same trimmed comma split as the POST (photoListOf), not " b.jpg"
     expect(store.missingPhotos).toEqual(["c.jpg"]);
@@ -192,18 +191,18 @@ describe("BulkImportStore with box columns", () => {
     const store = new BulkImportStore();
     store.setIndexableFields(CAPABLE);
     store._columnsDef = [A0, `${A0}.bboxSource`];
-    store._spreadsheetData = [{ [A0]: "a.jpg", [`${A0}.bboxSource`]: "md-v5" }];
+    setSheet(store, [{ [A0]: "a.jpg", [`${A0}.bboxSource`]: "md-v5" }]);
     store.applyDynamicValidationRules();
     expect(store._validationRules[`${A0}.bboxSource`]).toBeDefined();
 
     store._columnsDef = [A0, `${A0}.bbox`, `${A0}.bboxSource`];
-    store._spreadsheetData = [
+    setSheet(store, [
       {
         [A0]: "a.jpg",
         [`${A0}.bbox`]: "1,1,5,5",
         [`${A0}.bboxSource`]: "md-v5",
       },
-    ];
+    ]);
     store.revalidate();
     expect(store.validationErrors[0]?.[`${A0}.bboxSource`]).toBeUndefined();
   });
@@ -263,8 +262,7 @@ describe("BulkImportStore with box columns", () => {
     const cols = Object.keys(VALID);
     store._columnsDef = [...cols, A0];
     store._rawColumns = [...cols, A0, A2];
-    store._spreadsheetData = [{ ...VALID, [A0]: "a.jpg, b.jpg" }];
-    store._rawData = [{ ...VALID, [A0]: "", [A2]: "a.jpg, b.jpg" }];
+    setSheet(store, [{ ...VALID, [A0]: "", [A2]: "a.jpg, b.jpg" }]);
     validate(store, ["a.jpg", "b.jpg"]);
     expect(store.isBoxedSheet).toBe(false);
     const { fieldNames, at } = await postOf(store);

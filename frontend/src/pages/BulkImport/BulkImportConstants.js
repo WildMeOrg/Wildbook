@@ -261,6 +261,9 @@ const allColumns_occurrence = allColumns_sighting
 
 const allColumns = allColumns_occurrence.concat(allColumns_sighting);
 
+// a coordinate cell's "latitude, longitude" pair; shared by validation and write-back
+const LATLONG_PAIR_RE = /^\s*([-+]?\d+(\.\d+)?)\s*,\s*([-+]?\d+(\.\d+)?)\s*$/;
+
 const latlongRule = {
   required: false,
   validate: (val) => {
@@ -268,8 +271,7 @@ const latlongRule = {
       return true;
     }
 
-    const re = /^\s*([-+]?\d+(\.\d+)?)\s*,\s*([-+]?\d+(\.\d+)?)\s*$/;
-    const m = re.exec(val);
+    const m = LATLONG_PAIR_RE.exec(val);
     if (!m) {
       return false;
     }
@@ -320,6 +322,7 @@ export {
   extraStringCols,
   allColumns,
   latlongRule,
+  LATLONG_PAIR_RE,
   parseEncounterDateString,
   FLEXIBLE_DATE_RE,
 };

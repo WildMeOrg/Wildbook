@@ -2,6 +2,7 @@ import React from "react";
 import { act, render, fireEvent, screen } from "@testing-library/react";
 import SelectCell from "../../components/SelectCell";
 import BulkImportStore from "../../pages/BulkImport/BulkImportStore";
+import { setSheet } from "../../__fixtures__/bulkImportSheet";
 
 jest.mock("react-select", () => {
   const MockSelect = ({ onChange, options }) => (
@@ -64,8 +65,7 @@ describe("SelectCell", () => {
     const store = new BulkImportStore();
     store.setValidLocationIDs(["L1"]);
     store._columnsDef = [LOC];
-    store._rawData = [{ [LOC]: "" }];
-    store._spreadsheetData = [{ [LOC]: "" }];
+    setSheet(store, [{ [LOC]: "" }]);
     render(
       <SelectCell
         store={store}

@@ -21,9 +21,6 @@ import {
   YEAR_COLUMNS,
 } from "./bulkImportHeaders";
 import {
-  coordinatePairsFor,
-  displayRow,
-  effectiveRow,
   GROUP_KEY,
   groupKeyOf,
   isNumericField,
@@ -189,8 +186,8 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
             if (Object.keys(aside).length > 0) literalByRow[i] = aside;
           });
         }
-        // whitespace-only rows are dropped here, once, so rawData and
-        // spreadsheetData stay index-aligned (and rawLiteral with them)
+        // whitespace-only rows are dropped here, once, so rawData and rawLiteral
+        // stay index-aligned with the source rows the server numbers
         const kept = allJsonDataRaw
           .map((row, i) => {
             const normalizedRow = {};
@@ -207,7 +204,6 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
           if (literal) rawLiteral[i] = literal;
         });
         const processRows = allJsonData.length;
-        const processedData = [];
         let currentIndex = 0;
 
         // a sheet whose rows are all blank still keeps its headers
@@ -251,42 +247,26 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
           rawColumns.unshift("Encounter.mediaAsset0");
         }
 
-        // the grid is the store's formatter (displayRow) over each effective row
-        const displayContext = {
-          dateDisplayMap,
-          longitudeOf: coordinatePairsFor(rowKeys),
-          commaPhotos: !(boxed || grouped),
-        };
+        // the store derives the grid from the raw rows; a parse shows at most 99% until
+        // setParsedSheet publishes the rows together with 100%
         const processChunk = () => {
           if (!isCurrent()) return;
           try {
-            const end = Math.min(currentIndex + CHUNK_SIZE, processRows);
-            for (let i = currentIndex; i < end; i++) {
-              processedData.push(
-                displayRow(
-                  effectiveRow(allJsonData[i], rawLiteral[i]),
-                  columnsDef,
-                  displayContext,
-                ),
-              );
-            }
             currentIndex += CHUNK_SIZE;
-
-            store.setSpreadsheetUploadProgress(
-              Math.min(100, Math.round((currentIndex / processRows) * 100)),
-            );
             if (currentIndex < processRows) {
+              store.setSpreadsheetUploadProgress(
+                Math.min(99, Math.round((currentIndex / processRows) * 100)),
+              );
               setTimeout(processChunk, 0);
             } else if (store && store.setParsedSheet) {
-              // raw rows, typed text, columns and grid together (the comma-joined photo
-              // cell until a row gets a group key)
+              // raw rows, typed text and columns together (the comma-joined photo cell
+              // until a row gets a group key)
               store.setParsedSheet({
                 rawData: allJsonData,
                 rawLiteral,
                 rawColumns,
                 columnsDef,
                 photoSlotsKept: grouped,
-                spreadsheetData: processedData,
               });
               store.revalidate();
               store.setActiveStep(2);

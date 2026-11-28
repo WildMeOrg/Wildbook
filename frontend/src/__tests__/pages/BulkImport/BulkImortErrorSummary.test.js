@@ -2,6 +2,7 @@ import React from "react";
 import { render, screen } from "@testing-library/react";
 import ErrorSummaryBar from "../../../pages/BulkImport/BulkImportErrorSummaryBar";
 import { BulkImportStore } from "../../../pages/BulkImport/BulkImportStore";
+import { setSheet } from "../../../__fixtures__/bulkImportSheet";
 
 jest.mock("react-intl", () => ({
   FormattedMessage: ({ id }) => <span>{id}</span>,
@@ -70,12 +71,11 @@ describe("ErrorSummaryBar", () => {
   test("summary bar counts conflicts and unavailable IDs", () => {
     const store = new BulkImportStore();
     store._columnsDef = ["Encounter.sex", "Encounter.catalogNumber"];
-    store._spreadsheetData = [
+    setSheet(store, [
       { "Encounter.sex": "male", "Encounter.catalogNumber": "" },
       { "Encounter.sex": "female", "Encounter.catalogNumber": "" },
       { "Encounter.sex": "", "Encounter.catalogNumber": "x" },
-    ];
-    store._rawData = store._spreadsheetData.map((row) => ({ ...row }));
+    ]);
     store.setValidationErrors({
       2: { "Encounter.sex": "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD" },
     });

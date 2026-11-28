@@ -1,4 +1,10 @@
-import { makeAutoObservable, observable, runInAction, toJS } from "mobx";
+import {
+  computed,
+  makeAutoObservable,
+  observable,
+  runInAction,
+  toJS,
+} from "mobx";
 import Flow from "@flowjs/flow.js";
 import { v4 as uuidv4 } from "uuid";
 import dayjs from "dayjs";
@@ -11,6 +17,7 @@ import {
   stringRule,
   allColumns,
   latlongRule,
+  LATLONG_PAIR_RE,
   parseEncounterDateString,
   FLEXIBLE_DATE_RE,
 } from "./BulkImportConstants";
@@ -45,6 +52,7 @@ import {
   coordinatePairsFor,
   displayCell,
   displayColumnFor,
+  displayRow,
   effectiveRow,
   foldGroupKey,
   GROUP_KEY,
@@ -143,7 +151,6 @@ export class BulkImportStore {
   _imageCountGenerateThumbnail = 50;
   _flow = null;
   _submissionId = null;
-  _spreadsheetData = [];
   _spreadsheetFileName = "";
   _rawData = [];
   _activeStep = 0;
@@ -193,6 +200,10 @@ export class BulkImportStore {
   // (effectiveRow), an ungrouped row with the parsed value. An edit drops the entries of
   // the cells it writes.
   _rawLiteral = {};
+  // text a cell shows that its raw parts cannot hold ({ row: { column: text } }): date
+  // text that does not parse, coordinate text that is not a pair. The grid shows it in
+  // place of the derived value and validation reports it until the cell is committed again.
+  _displayOverrides = {};
   // the server's tables the group checks use (site settings)
   _groupTables = {
     aliases: [],
@@ -356,8 +367,11 @@ export class BulkImportStore {
 
   constructor() {
     // the issue array is replaced, never mutated, and its objects keep their identity (an
-    // edit filters them by reference)
-    makeAutoObservable(this, { _submissionErrors: observable.ref });
+    // edit filters them by reference); the grid stays cached between reads
+    makeAutoObservable(this, {
+      _submissionErrors: observable.ref,
+      spreadsheetData: computed({ keepAlive: true }),
+    });
 
     this._validationRules = {
       ...this._validationRules,
@@ -385,7 +399,6 @@ export class BulkImportStore {
       imageUploadProgress: "100%",
       uploadedImages: toJS(this._uploadedImages),
 
-      spreadsheetData: committed ? toJS(this._spreadsheetData) : [],
       spreadsheetUploadProgress: committed ? 100 : 0,
       spreadsheetFileName: committed ? this._spreadsheetFileName : "",
 
@@ -403,6 +416,7 @@ export class BulkImportStore {
       validationErrors: committed ? toJS(this._validationErrors) : {},
       photoSlotsKept: committed && this._photoSlotsKept,
       rawLiteral: committed ? toJS(this._rawLiteral) : {},
+      displayOverrides: committed ? toJS(this._displayOverrides) : {},
       draftFormat: DRAFT_FORMAT,
     };
   }
@@ -427,8 +441,16 @@ export class BulkImportStore {
     return this._flow;
   }
 
+  // the grid: the one formatter (displayRow) over each effective row, with the row's
+  // display overrides on top; never written
   get spreadsheetData() {
-    return this._spreadsheetData;
+    const ctx = this.displayContext;
+    return this._rawData.map((_, rowIndex) =>
+      Object.assign(
+        displayRow(this.effectiveRow(rowIndex) || {}, this._columnsDef, ctx),
+        this._displayOverrides[rowIndex],
+      ),
+    );
   }
 
   get rawData() {
@@ -708,7 +730,7 @@ export class BulkImportStore {
   get missingPhotos() {
     const missing = new Set();
 
-    this._spreadsheetData.forEach((row, rowIndex) => {
+    this.spreadsheetData.forEach((row, rowIndex) => {
       this.photoColumns.forEach((col) => {
         const mediaAssets = row[col];
         if (!mediaAssets) return;
@@ -836,7 +858,7 @@ export class BulkImportStore {
       photoDisplayColumnFor: (row, field) =>
         this.photoDisplayColumnFor(row, field),
       coordinatePairs: this.longitudeOf,
-      rows: this._spreadsheetData,
+      rows: this.spreadsheetData,
       photoColumns: this.photoColumns,
       photoNames: (val, row) => this.photoNames(val, row),
     };
@@ -872,12 +894,13 @@ export class BulkImportStore {
   get unboxedPhotoCount() {
     if (!this.isBoxedSheet) return 0;
     const filled = (row, col) => javaTrim(row[col]) !== "";
-    const anyBox = this._spreadsheetData.some((row) =>
+    const grid = this.spreadsheetData;
+    const anyBox = grid.some((row) =>
       this.photoColumns.some((col) => filled(row, `${col}.bbox`)),
     );
     if (!anyBox) return 0;
     let count = 0;
-    this._spreadsheetData.forEach((row) => {
+    grid.forEach((row) => {
       this.photoColumns.forEach((col) => {
         if (filled(row, col) && !filled(row, `${col}.bbox`)) count++;
       });
@@ -887,7 +910,7 @@ export class BulkImportStore {
 
   get emptyFieldCount() {
     let count = 0;
-    this._spreadsheetData.forEach((row) => {
+    this.spreadsheetData.forEach((row) => {
       Object.values(row).forEach((cell) => {
         if (String(cell ?? "").trim() === "") {
           count++;
@@ -910,7 +933,7 @@ export class BulkImportStore {
         .map((p) => p.fileName),
     );
 
-    this._spreadsheetData.forEach((row, rowIdx) => {
+    this.spreadsheetData.forEach((row, rowIdx) => {
       let rowHasPendingUpload = false;
       this._columnsDef.forEach((col) => {
         const rules = this._validationRules[col] ?? {};
@@ -995,7 +1018,7 @@ export class BulkImportStore {
   resetSpreadsheet() {
     this.setSpreadsheetUploadProgress(0);
     this.setSpreadsheetFileName("");
-    this.setSpreadsheetData([]);
+    this._displayOverrides = {};
     this.setRawData([]);
     this.setRawColumns([]);
     this.setColumnsDef([]);
@@ -1005,10 +1028,6 @@ export class BulkImportStore {
     this.setPhotoSlotsKept(false);
     this.setRawLiteral({});
     this.clearSubmissionErrors();
-  }
-
-  setSpreadsheetData(data) {
-    this._spreadsheetData = data;
     this.invalidateValidation();
   }
 
@@ -1020,22 +1039,22 @@ export class BulkImportStore {
     this._rawLiteral = literal || {};
   }
 
-  // the parsed sheet, published in one action when the parse finishes, so an autosave
-  // never sees raw rows without their grid
+  // the parsed sheet, published in one action when the parse finishes, together with
+  // progress 100, so an autosave never sees a complete parse without its rows
   setParsedSheet({
     rawData,
     rawLiteral,
     rawColumns,
     columnsDef,
     photoSlotsKept,
-    spreadsheetData,
   }) {
     this._rawData = rawData;
     this._rawLiteral = rawLiteral || {};
     this._rawColumns = rawColumns;
     this._columnsDef = columnsDef;
     this._photoSlotsKept = photoSlotsKept;
-    this._spreadsheetData = spreadsheetData;
+    this._displayOverrides = {};
+    this._spreadsheetUploadProgress = 100;
     this.invalidateValidation();
     this.applyDynamicValidationRules();
   }
@@ -1256,20 +1275,18 @@ export class BulkImportStore {
       if (Array.isArray(state.rawColumns)) {
         this._rawColumns = [...new Set(this._rawColumns)];
       }
-      // ...and dropped whitespace-only rows from the grid but not from rawData, so its
-      // edits could land on the wrong record: such a draft's spreadsheet is cleared
-      const mismatch =
-        (this._rawData?.length ?? 0) !== (this._spreadsheetData?.length ?? 0);
-      if (mismatch) {
-        this.resetSpreadsheet();
-        return true;
-      }
+      // ...and dropped whitespace-only rows from its saved grid but not from rawData, so
+      // its edits could land on the wrong record: such a draft's spreadsheet is cleared
       if ((state.draftFormat ?? 1) < DRAFT_FORMAT) {
-        if (this.legacyDraftHidesCoordinate()) {
+        const grid = state.spreadsheetData || [];
+        if (
+          (this._rawData?.length ?? 0) !== grid.length ||
+          this.legacyDraftHidesCoordinate(grid)
+        ) {
           this.resetSpreadsheet();
           return true;
         }
-        this.migrateLegacyDisplayEdits();
+        this.migrateLegacyDisplayEdits(grid);
       }
       return false;
     });
@@ -1279,9 +1296,9 @@ export class BulkImportStore {
   // with another prefix's longitude: a saved coordinate cell that is blank while that
   // longitude still holds a value cannot be read (the old editor never showed that
   // longitude), so the spreadsheet is uploaded again rather than sending the longitude
-  legacyDraftHidesCoordinate() {
+  legacyDraftHidesCoordinate(savedGrid) {
     return this._rawData.some((raw, rowIndex) => {
-      const grid = this._spreadsheetData[rowIndex] || {};
+      const grid = savedGrid[rowIndex] || {};
       return Object.keys(LONGITUDE_OF).some((col) => {
         const lon = this.longitudeOf[col];
         return (
@@ -1299,14 +1316,15 @@ export class BulkImportStore {
   // wrote the grid's combined text into the raw row and the old submit split it again;
   // this repairs what that submit repaired. Combined text is recognized in the raw cells
   // (not by comparing with displayFromRaw, which shows the same text for "Genus species"
-  // written into the raw genus); a date shown in the grid but held in no raw cell (old
-  // drafts whose raw row kept another prefix's parts) is copied from the grid.
-  migrateLegacyDisplayEdits() {
+  // written into the raw genus); a date shown in the saved grid but held in no raw cell
+  // (old drafts whose raw row kept another prefix's parts) is copied from the grid, or kept
+  // as a display override when it does not parse.
+  migrateLegacyDisplayEdits(savedGrid) {
     const dateCols = Object.keys(this.dateDisplayMap);
     const parses = (text) => FLEXIBLE_DATE_RE.test(String(text ?? "").trim());
     this._rawData.forEach((raw, rowIndex) => {
       if (!raw) return;
-      const grid = this._spreadsheetData[rowIndex] || {};
+      const grid = savedGrid[rowIndex] || {};
       if (typeof raw[GENUS] === "string" && raw[GENUS].trim().includes(" ")) {
         this.writeRawComponents(rowIndex, GENUS, raw[GENUS]);
       }
@@ -1339,14 +1357,15 @@ export class BulkImportStore {
         }
       });
       dateCols.forEach((col) => {
-        const shown = grid[col];
+        const shown = String(grid[col] ?? "");
         if (
-          isNonEmpty(shown) &&
-          String(shown) !== this.displayFromRaw(rowIndex, col) &&
-          parses(shown)
+          !isNonEmpty(shown) ||
+          shown === this.displayFromRaw(rowIndex, col)
         ) {
-          this.writeRawComponents(rowIndex, col, String(shown));
+          return;
         }
+        if (parses(shown)) this.writeRawComponents(rowIndex, col, shown);
+        else this.setDisplayOverride(rowIndex, col, shown);
       });
       // an unboxed sheet: the bare slots are rebuilt from the grid's photo cell
       if (!this.keepsPhotoSlots) {
@@ -1372,7 +1391,7 @@ export class BulkImportStore {
       this._activeStep = 0;
       this._uploadedImages = [];
       this._rawData = [];
-      this._spreadsheetData = [];
+      this._displayOverrides = {};
       this._columnsDef = [];
       this._rawColumns = [];
       this._photoSlotsKept = false;
@@ -1852,7 +1871,7 @@ export class BulkImportStore {
 
   // apply-to-all: commits the value in every row, then validates once
   applyToAllRows(col, value) {
-    this._spreadsheetData.forEach((_, rowIndex) =>
+    this._rawData.forEach((_, rowIndex) =>
       this.updateCellValue(rowIndex, col, value),
     );
     this.revalidate();
@@ -2072,73 +2091,55 @@ export class BulkImportStore {
     );
   }
 
-  // date text the grid shows but the raw cells do not hold, because it did not parse: the
-  // only display cell not derived from the raw cells
-  isUnparsedDateText(rowIndex, col, text) {
-    const shown = String(text ?? "");
-    return (
-      !!this.dateDisplayMap[col] &&
-      isNonEmpty(shown) &&
-      shown !== String(this.displayFromRaw(rowIndex, col)) &&
-      !FLEXIBLE_DATE_RE.test(shown.trim())
-    );
+  // nonblank text a cell's raw parts cannot hold: date text that does not parse, or
+  // coordinate text that is not a pair of numbers
+  cannotHold(col, text) {
+    if (!isNonEmpty(text)) return false;
+    if (this.dateDisplayMap[col]) return !FLEXIBLE_DATE_RE.test(text.trim());
+    return !!this.longitudeOf[col] && !LATLONG_PAIR_RE.test(text);
   }
 
-  // the row's grid cells derived from its effective row; a date cell holding unparsed text
-  // keeps it, unless it is the cell just committed
-  showDerivedRow(rowIndex, committed) {
-    const grid = this._spreadsheetData[rowIndex];
-    if (!grid) return;
-    const raw = this.effectiveRow(rowIndex) || {};
-    const ctx = this.displayContext;
-    const columns = new Set(this._columnsDef);
-    if (committed) columns.add(committed);
-    columns.forEach((col) => {
-      if (
-        col !== committed &&
-        this.isUnparsedDateText(rowIndex, col, grid[col])
-      )
-        return;
-      grid[col] = displayCell(raw, col, ctx);
-    });
-  }
-
-  // what the grid shows while the user types: the display cell only
-  setDisplayValue(rowIndex, col, value) {
-    if (this._spreadsheetData[rowIndex]) {
-      this._spreadsheetData[rowIndex][col] = value;
-    }
+  // the text a cell shows in place of its derived value; null removes it
+  setDisplayOverride(rowIndex, col, text) {
+    const row = this._displayOverrides[rowIndex] || {};
+    if (text === null) delete row[col];
+    else row[col] = text;
+    if (Object.keys(row).length > 0) this._displayOverrides[rowIndex] = row;
+    else delete this._displayOverrides[rowIndex];
+    this.invalidateValidation();
   }
 
   // The commit of a cell edit (a changed blur or Enter, apply-to-all, a select): writes the
-  // raw components, then shows the row as derived from them. Returns false, and writes no
-  // raw cell, for a read-only cell, an unchanged value, or date text that does not parse
-  // (the grid keeps that text; validateSpreadsheet reports it on every pass).
+  // raw components, which the grid shows. Returns false, and writes no raw cell, for a
+  // read-only cell, an unchanged value, or text the raw parts cannot hold (cannotHold): that
+  // text is shown as typed (a display override) and validateSpreadsheet reports it.
   updateCellValue(rowIndex, col, value) {
-    if (!this.isCellEditable(col) || !this._spreadsheetData[rowIndex]) {
+    if (!this.isCellEditable(col) || !this._rawData[rowIndex]) {
       return false;
     }
-    if (String(value ?? "") === String(this.displayFromRaw(rowIndex, col))) {
-      this.showDerivedRow(rowIndex, col);
+    const text = String(value ?? "");
+    const unchanged = text === String(this.displayFromRaw(rowIndex, col));
+    if (unchanged || this.cannotHold(col, text)) {
+      this.setDisplayOverride(rowIndex, col, unchanged ? null : text);
       return false;
     }
-    if (this.isUnparsedDateText(rowIndex, col, value)) {
-      this.setDisplayValue(rowIndex, col, value);
-      return false;
-    }
-    const raw = this._rawData[rowIndex] || {};
-    // the rejected files (filename-only issues) the committed raw photo lists name, for an
-    // edit that can change a row's photo list: a photo slot, or the key (which decides how
-    // the row's photo cells are read)
+    this.setDisplayOverride(rowIndex, col, null);
+    const raw = this._rawData[rowIndex];
+    // the rejected files (filename-only issues) the edited row's photo list names, for an
+    // edit that can change it: a photo slot, or the key (which decides how the row's photo
+    // cells are read)
+    const rejected = new Set(
+      this._submissionErrors
+        .filter((i) => typeof i.rowNumber !== "number" && i.filename)
+        .map((i) => i.filename),
+    );
     const namedFiles =
       col === GROUP_KEY ||
       this.componentsOf(rowIndex, col).some(isPhotoSlotColumn)
-        ? this.photoFilesNamed(
-            new Set(
-              this._submissionErrors
-                .filter((i) => typeof i.rowNumber !== "number" && i.filename)
-                .map((i) => i.filename),
-            ),
+        ? new Set(
+            this.photoListOf(rowIndex)
+              .map(({ name }) => name)
+              .filter((name) => rejected.has(name)),
           )
         : null;
     const before = {
@@ -2156,7 +2157,6 @@ export class BulkImportStore {
       this.rebuildPhotoSlotsFromRaw();
     }
     this.writeRawComponents(rowIndex, col, value);
-    this.showDerivedRow(rowIndex, col);
     this.invalidateServerIssuesForCell(rowIndex, col, before);
     this.invalidateValidation();
     return true;
@@ -2337,8 +2337,8 @@ export class BulkImportStore {
       });
     }
 
-    // (h) a rejected file (filename-only issue) the committed raw photo lists named before
-    // the edit: gone once none names it any more, rather than moving to the unplaced list
+    // (h) a rejected file (filename-only issue) the edited row named before the edit: gone
+    // once no row's photo list names it any more, rather than moving to the unplaced list
     if (before.namedFiles) {
       const namedBefore = before.namedFiles;
       const namedAfter = this.photoFilesNamed(namedBefore);
@@ -2448,9 +2448,6 @@ export class BulkImportStore {
       ...rest.slice(insertAt),
       ...perPhoto,
     ];
-    this._spreadsheetData.forEach((_, rowIndex) =>
-      this.showDerivedRow(rowIndex),
-    );
     this.applyDynamicValidationRules();
     this.revalidate();
   }
@@ -2490,20 +2487,19 @@ export class BulkImportStore {
       ...Object.keys(this.longitudeOf),
       ...dateColumns,
     ]);
-    const uncommittedDate = {}; // row -> date cells whose text did not parse
-    // the grid's cells are derived from the effective rows (showDerivedRow)
-    this._spreadsheetData.forEach((row, rowIndex) => {
+    const grid = this.spreadsheetData;
+    grid.forEach((row, rowIndex) => {
       const grouped = keyOfRow[rowIndex] != null;
       this._columnsDef.forEach((col) => {
         const text = String(row[col] ?? "");
 
-        // date text the grid shows but the raw cells do not hold (it did not parse): an
-        // error on every pass, grouped or not, so Next stays disabled while it is shown
-        if (this.isUnparsedDateText(rowIndex, col, text)) {
+        // text the raw parts do not hold (a display override): an error on every pass,
+        // grouped or not, so Next stays disabled while it is shown
+        if (this._displayOverrides[rowIndex]?.[col] !== undefined) {
           if (!errors[rowIndex]) errors[rowIndex] = {};
-          errors[rowIndex][col] = "BULKIMPORT_ERROR_INVALID_DATEFORMAT";
-          if (!uncommittedDate[rowIndex]) uncommittedDate[rowIndex] = new Set();
-          uncommittedDate[rowIndex].add(col);
+          errors[rowIndex][col] = this.dateDisplayMap[col]
+            ? "BULKIMPORT_ERROR_INVALID_DATEFORMAT"
+            : latlongRule.message;
           return;
         }
         // a blank cell on a grouped row abstains, as on the server (header checks still run)
@@ -2598,7 +2594,7 @@ export class BulkImportStore {
     });
 
     // grouped rows: the server's group checks on the raw cells; a group error replaces the
-    // cell's own error, except the shown-but-unparsed date text, which the raw cells lack
+    // cell's own error, except on a display override, which the raw cells lack
     if (anyGrouped) {
       const groupErrors = checkGroups(this.effectiveRows, {
         groups,
@@ -2621,7 +2617,7 @@ export class BulkImportStore {
       });
       Object.entries(groupErrors).forEach(([rowIndex, byCol]) => {
         Object.entries(byCol).forEach(([col, error]) => {
-          if (uncommittedDate[rowIndex]?.has(col)) return;
+          if (this._displayOverrides[rowIndex]?.[col] !== undefined) return;
           if (!errors[rowIndex]) errors[rowIndex] = {};
           errors[rowIndex][col] = error;
         });
@@ -2638,7 +2634,7 @@ export class BulkImportStore {
       const cells = [
         ...new Set(present.map((col) => this.dateDisplayColumnFor(col) ?? col)),
       ];
-      this._spreadsheetData.forEach((_, rowIndex) => {
+      this._rawData.forEach((_, rowIndex) => {
         if (!errors[rowIndex]) errors[rowIndex] = {};
         cells.forEach((cell) => {
           errors[rowIndex][cell] = {
@@ -2693,7 +2689,7 @@ export class BulkImportStore {
       }
     });
 
-    this._spreadsheetData.forEach((row, rowIndex) => {
+    grid.forEach((row, rowIndex) => {
       if (keyOfRow[rowIndex] != null) return;
       allIdx.forEach((idx) => {
         if (!prefixIdx.has(idx) || !nameIdx.has(idx)) return;

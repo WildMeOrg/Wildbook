@@ -1,7 +1,7 @@
 import React from "react";
 import { BulkImportSpreadsheet } from "../../../pages/BulkImport/BulkImportSpreadsheet";
 import { renderWithProviders } from "../../../utils/utils";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import * as XLSX from "xlsx";
 import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
 import { checkGroups } from "../../../pages/BulkImport/bulkImportGroupChecks";
@@ -40,7 +40,6 @@ const mockStore = {
   setRawColumns: jest.fn(),
   setColumnsDef: jest.fn(),
   setWorksheetInfo: jest.fn(),
-  setSpreadsheetData: jest.fn(),
   setParsedSheet: jest.fn(),
   validateSpreadsheet: jest.fn(() => ({ errors: {}, warnings: {} })),
   setValidationErrors: jest.fn(),
@@ -305,7 +304,7 @@ describe("BulkImportSpreadsheet", () => {
 
     await waitFor(() => {
       expect(mockStore.setParsedSheet).toHaveBeenCalledWith(
-        expect.objectContaining({ rawData: [], spreadsheetData: [] }),
+        expect.objectContaining({ rawData: [] }),
       );
     });
   });
@@ -752,6 +751,55 @@ describe("group keys and photo display mode (real parser)", () => {
     }
   });
 
+  test("an autosave while the last chunk is pending never saves a complete parse without rows", async () => {
+    const store = groupStore();
+    store.setSubmissionId("s1");
+    // hold the chunk scheduled once the parse looks (nearly) done: on a 201-row sheet the
+    // chunk before the last one has read 200 rows, which rounds to 100%
+    const held = [];
+    const realSetTimeout = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => {
+      if (
+        fn.name === "processChunk" &&
+        held.length === 0 &&
+        store.spreadsheetUploadProgress >= 99
+      ) {
+        held.push(fn);
+        return 0;
+      }
+      return realSetTimeout(fn, ms, ...args);
+    };
+    try {
+      const rows = Array.from(
+        { length: 201 },
+        (_, i) => `,2020,Megaptera,novaeangliae,L1,a${i}.jpg\n`,
+      ).join("");
+      const view = renderWithProviders(<BulkImportSpreadsheet store={store} />);
+      fireEvent.change(screen.getByTestId("spreadsheet-input"), {
+        target: { files: [new File([`${BASE},${A0}\n${rows}`], "a.csv")] },
+      });
+      await waitFor(() => expect(held.length).toBe(1), { timeout: 5000 });
+      store.saveState();
+      const saved = JSON.parse(localStorage.getItem("BulkImportStore"));
+      expect(saved.rawData).toEqual([]);
+      expect(saved.spreadsheetUploadProgress).toBe(0);
+      expect(store.spreadsheetUploadProgress).toBe(99);
+      expect(document.getElementById("next-button")).toBeDisabled();
+      // the last chunk publishes the rows and 100% together
+      act(() => held[0]());
+      expect(store.spreadsheetUploadProgress).toBe(100);
+      expect(store.rawData.length).toBe(201);
+      store.saveState();
+      const done = JSON.parse(localStorage.getItem("BulkImportStore"));
+      expect(done.spreadsheetUploadProgress).toBe(100);
+      expect(done.rawData.length).toBe(201);
+      view.unmount();
+    } finally {
+      window.setTimeout = realSetTimeout;
+      localStorage.removeItem("BulkImportStore");
+    }
+  });
+
   test("a draft saved while a sheet parses resumes at the upload with its images", async () => {
     const store = groupStore();
     store.setSubmissionId("s1");
@@ -768,7 +816,7 @@ describe("group keys and photo display mode (real parser)", () => {
     const saved = JSON.parse(JSON.stringify(store.stateSnapshot));
     expect(saved.spreadsheetUploadProgress).toBe(0);
     expect(saved.rawData).toEqual([]);
-    expect(saved.spreadsheetData).toEqual([]);
+    expect(saved.displayOverrides).toEqual({});
     expect(saved.uploadedImages).toEqual(["a.jpg", "b.jpg"]);
 
     const resumed = groupStore();

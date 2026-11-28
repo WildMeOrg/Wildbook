@@ -5,6 +5,7 @@ import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
 import { BulkImportStore } from "../../../pages/BulkImport/BulkImportStore";
 import { allRequiredColumns } from "../../../pages/BulkImport/BulkImportConstants";
 import { BulkImportTableReview } from "../../../pages/BulkImport/BulkImportTableReview";
+import { setSheet } from "../../../__fixtures__/bulkImportSheet";
 
 jest.mock("../../../models/bulkImport/usePostBulkImport");
 jest.mock("antd/es/tree-select", () => {
@@ -156,24 +157,6 @@ describe("BulkImportSetLocation", () => {
     expect(localStorage.getItem("lastBulkImportTask")).toBe("123");
   });
 
-  it("does not submit when the grid and source rows differ", async () => {
-    store.spreadsheetData = [
-      { "Encounter.locationID": "loc1" },
-      { "Encounter.locationID": "loc1" },
-    ];
-    store.rawData = [{ "Encounter.locationID": "loc1" }];
-    localStorage.setItem("BulkImportStore", "{}");
-    render(<BulkImportSetLocation store={store} />);
-    const startBtn = screen.getByText(/START_BULK_IMPORT/).closest("button");
-    expect(startBtn).toBeDisabled();
-    await act(async () => {
-      fireEvent.click(startBtn);
-    });
-    expect(submitMock).not.toHaveBeenCalled();
-    expect(localStorage.getItem("BulkImportStore")).toBe("{}");
-    localStorage.removeItem("BulkImportStore");
-  });
-
   it("submits import and shows failure modal on status 400", async () => {
     // Axios rejects every non-2xx response, so a 400 arrives in the catch
     const errors = [
@@ -306,7 +289,7 @@ describe("BulkImportSetLocation duplicate submission (409)", () => {
     store._rawColumns = ["col1"];
     store._columnsDef = [...allRequiredColumns];
     store._spreadsheetUploadProgress = 100;
-    store._rawData = [["data1"]];
+    setSheet(store, [{ col1: "data1" }]);
     store.setActiveStep(3);
     store.saveState();
     usePostBulkImport.mockReturnValue({

@@ -4,6 +4,7 @@ import { PRODUCTION_SYNONYMS } from "../../../__fixtures__/productionSynonyms";
 import React from "react";
 import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
 import { startImport, uploadCsv } from "../../../__fixtures__/bulkImportUpload";
+import { setSheet } from "../../../__fixtures__/bulkImportSheet";
 import {
   INDEXABLE,
   SPECIES,
@@ -107,8 +108,7 @@ describe("BulkImportStore tests part 1", () => {
   });
 
   test("updateCellValue updates spreadsheetData and rawData", () => {
-    store._spreadsheetData = [{ x: 1 }];
-    store._rawData = [{ x: 1 }];
+    setSheet(store, [{ x: 1 }]);
     store.updateCellValue(0, "x", 5);
     expect(store.spreadsheetData[0].x).toBe(5);
     expect(store.rawData[0].x).toBe(5);
@@ -117,7 +117,7 @@ describe("BulkImportStore tests part 1", () => {
   test("validateSpreadsheet uses dynamic rules and caches result", () => {
     store._minimalFields = { a: "string" };
     store._columnsDef = ["a"];
-    store._spreadsheetData = [{ a: "" }, { a: "val" }];
+    setSheet(store, [{ a: "" }, { a: "val" }]);
     const first = store.validateSpreadsheet();
     const second = store.validateSpreadsheet();
     expect(first).toBe(second);
@@ -164,7 +164,7 @@ describe("BulkImportStore tests part 1", () => {
   test("resetToDefaults clears state and localStorage", () => {
     store._submissionId = "S";
     localStorage.setItem("BulkImportStore", "xyz");
-    store._spreadsheetData = [1];
+    setSheet(store, [1]);
     store._uploadedImages = ["a"];
     store.resetToDefaults();
     expect(store.submissionId).toBeNull();
@@ -237,8 +237,7 @@ describe("BulkImportStore tests part 1", () => {
   });
 
   test("applyToAllRows updates every row", () => {
-    store._spreadsheetData = [{ col1: "x" }, { col1: "y" }];
-    store._rawData = [{ col1: "x" }, { col1: "y" }];
+    setSheet(store, [{ col1: "x" }, { col1: "y" }]);
     store.applyToAllRows("col1", "Z");
     expect(store.spreadsheetData).toEqual([{ col1: "Z" }, { col1: "Z" }]);
     expect(store.rawData).toEqual([{ col1: "Z" }, { col1: "Z" }]);
@@ -257,7 +256,7 @@ describe("BulkImportStore tests part 1", () => {
     store._columnsDef = ["a"];
     store._imagePreview = [{ fileName: "f", progress: 50 }];
     store._uploadedImages = ["f"];
-    store._spreadsheetData = [{ a: 1 }];
+    setSheet(store, [{ a: 1 }]);
     store._spreadsheetUploadProgress = 100;
     store._spreadsheetFileName = "sheet.xlsx";
     store._worksheetInfo = {
@@ -275,7 +274,6 @@ describe("BulkImportStore tests part 1", () => {
     expect(snap.rawData).toEqual([{ a: 1 }]);
     expect(snap.columnsDef).toEqual(["a"]);
     expect(snap.uploadedImages).toEqual(["f"]);
-    expect(snap.spreadsheetData).toEqual([{ a: 1 }]);
     expect(snap.spreadsheetUploadProgress).toBe(100);
     expect(snap.spreadsheetFileName).toBe("sheet.xlsx");
     expect(snap.worksheetInfo).toMatchObject({
@@ -293,10 +291,10 @@ describe("BulkImportStore tests part 1", () => {
   });
 
   test("emptyFieldCount counts blank cells", () => {
-    store._spreadsheetData = [
+    setSheet(store, [
       { a: "", b: "x" },
       { a: " ", b: "" },
-    ];
+    ]);
     expect(store.emptyFieldCount).toBe(3);
   });
 
@@ -338,8 +336,7 @@ describe("BulkImportStore tests part 1", () => {
       "Encounter.hour",
       "Encounter.minutes",
     ];
-    store._spreadsheetData = [{ "Encounter.year": "0-01-02T03:04" }];
-    store._rawData = [
+    setSheet(store, [
       {
         "Encounter.year": 0,
         "Encounter.month": 1,
@@ -347,7 +344,7 @@ describe("BulkImportStore tests part 1", () => {
         "Encounter.hour": 3,
         "Encounter.minutes": 4,
       },
-    ];
+    ]);
     expect(store.updateCellValue(0, "Encounter.year", "2025")).toBe(true);
     const raw = store._rawData[0];
     expect(raw["Encounter.year"]).toBe(2025);
@@ -358,22 +355,20 @@ describe("BulkImportStore tests part 1", () => {
   });
 
   test("committing a species splits genus and epithet", () => {
-    store._spreadsheetData = [{}];
-    store._rawData = [{}];
+    setSheet(store, [{}]);
     store.updateCellValue(0, "Encounter.genus", "Genus species");
     expect(store._rawData[0]["Encounter.genus"]).toBe("Genus");
     expect(store._rawData[0]["Encounter.specificEpithet"]).toBe("species");
   });
 
   test("committing a photo list renumbers the photo slots", () => {
-    store._spreadsheetData = [{ "Encounter.mediaAsset0": "old0, old1" }];
-    store._rawData = [
+    setSheet(store, [
       {
         "Encounter.mediaAsset0": "old0",
         "Encounter.mediaAsset1": "old1",
         "Encounter.mediaAsset2": "old2",
       },
-    ];
+    ]);
     store.updateCellValue(0, "Encounter.mediaAsset0", "img1,img2");
     const raw = store._rawData[0];
     expect(raw["Encounter.mediaAsset0"]).toBe("img1");
@@ -382,8 +377,7 @@ describe("BulkImportStore tests part 1", () => {
   });
 
   test("committing a coordinate pair splits latitude and longitude", () => {
-    store._spreadsheetData = [{}];
-    store._rawData = [{}];
+    setSheet(store, [{}]);
     store.updateCellValue(0, "Encounter.decimalLatitude", "12.3,45.6");
     expect(store._rawData[0]["Encounter.decimalLatitude"]).toBe("12.3");
     expect(store._rawData[0]["Encounter.decimalLongitude"]).toBe("45.6");
@@ -445,10 +439,10 @@ describe("BulkImportStore tests part 1", () => {
       { fileName: "f2", progress: 100 },
     ];
     store._columnsDef = ["a", "b"];
-    store._spreadsheetData = [
+    setSheet(store, [
       { a: "", b: "" },
       { a: "x", b: "y" },
-    ];
+    ]);
     store._submissionErrors = [];
 
     const summary = store.errorSummary;
@@ -578,8 +572,7 @@ describe("BulkImportStore tests part 1", () => {
       "Sighting.minutes",
       "Sighting.seconds",
     ];
-    store._spreadsheetData = [{}];
-    store._rawData = [
+    setSheet(store, [
       {
         "Sighting.year": 0,
         "Sighting.month": 1,
@@ -588,7 +581,7 @@ describe("BulkImportStore tests part 1", () => {
         "Sighting.minutes": 4,
         "Sighting.seconds": 5,
       },
-    ];
+    ]);
     store.updateCellValue(0, "Encounter.year", "2022-05-10T14:30");
     const raw = store._rawData[0];
     expect(raw["Sighting.year"]).toBe(2022);
@@ -637,7 +630,7 @@ describe("BulkImportStore tests part 1", () => {
   test("validateSpreadsheet caching", () => {
     store._minimalFields = { a: "string" };
     store._columnsDef = ["a"];
-    store._spreadsheetData = [{ a: "" }];
+    setSheet(store, [{ a: "" }]);
     const vs1 = store.validateSpreadsheet();
     const vs2 = store.validateSpreadsheet();
     expect(vs1).toBe(vs2);
@@ -646,8 +639,7 @@ describe("BulkImportStore tests part 1", () => {
   });
 
   test("applyToAllRows updates sheet and raw", () => {
-    store._spreadsheetData = [{ x: 0 }];
-    store._rawData = [{ x: 0 }];
+    setSheet(store, [{ x: 0 }]);
     store.applyToAllRows("x", 5);
     expect(store.spreadsheetData[0].x).toBe(5);
   });
@@ -696,10 +688,10 @@ describe("BulkImportStore tests part 2", () => {
 
   test("missingPhotos returns names not in uploadedImages", () => {
     store._uploadedImages = ["img1.jpg", "img3.png"];
-    store._spreadsheetData = [
+    setSheet(store, [
       { "Encounter.mediaAsset0": "img1.jpg,img2.jpg" },
       { "Encounter.mediaAsset0": "img2.jpg,img4.png" },
-    ];
+    ]);
     const missing = store.missingPhotos;
     expect(missing.sort()).toEqual(["img2.jpg", "img4.png"].sort());
   });
@@ -721,7 +713,7 @@ describe("BulkImportStore tests part 2", () => {
   test("validateSpreadsheet flags unknown columns", () => {
     store._columnsDef = ["UnknownCol"];
     store._minimalFields = {};
-    store._spreadsheetData = [{ UnknownCol: "val" }];
+    setSheet(store, [{ UnknownCol: "val" }]);
     const { warnings, errors } = store.validateSpreadsheet();
     expect(errors).toEqual({});
     expect(warnings[0]).toHaveProperty(
@@ -733,7 +725,7 @@ describe("BulkImportStore tests part 2", () => {
   test("validateSpreadsheet flags synonym field conflicts", () => {
     store._columnsDef = ["A", "B", "C"];
     store._rawColumns = ["A", "B", "C"];
-    store._spreadsheetData = [{ A: "x", B: "y", C: "z" }];
+    setSheet(store, [{ A: "x", B: "y", C: "z" }]);
     store._synonymFields = [["A", "B", "C"]];
     const { errors } = store.validateSpreadsheet();
     expect(errors[0]).toBeDefined();
@@ -794,7 +786,7 @@ describe("BulkImportStore tests part 3", () => {
       { fileName: "f2", progress: 100 },
     ];
     store._columnsDef = ["Encounter.mediaAsset0"];
-    store._spreadsheetData = [{ "Encounter.mediaAsset0": "f1" }];
+    setSheet(store, [{ "Encounter.mediaAsset0": "f1" }]);
     store._validationRules = {};
     const summary = store.errorSummary;
     expect(summary.imgVerifyPending).toBe(1);
@@ -839,18 +831,14 @@ describe("BulkImportStore file-tree and triggerUpload branches", () => {
   });
 
   test("committing a Sighting coordinate pair splits it", () => {
-    store._spreadsheetData = [{}];
-    store._rawData = [{}];
+    setSheet(store, [{}]);
     store.updateCellValue(0, "Sighting.decimalLatitude", "1.2,3.4");
     expect(store._rawData[0]["Sighting.decimalLatitude"]).toBe("1.2");
     expect(store._rawData[0]["Sighting.decimalLongitude"]).toBe("3.4");
   });
 
   test("clearingARowKeepsIndicesAligned", () => {
-    store.setSpreadsheetData([
-      { "Encounter.sex": "male" },
-      { "Encounter.sex": "" },
-    ]);
+    setSheet(store, [{ "Encounter.sex": "male" }, { "Encounter.sex": "" }]);
     expect(store.spreadsheetData.length).toBe(2);
   });
 });
@@ -865,18 +853,12 @@ describe("BulkImportStore dates keep their source columns", () => {
 
   test("millisSheetSubmitsNoCalendarColumns", () => {
     store._rawColumns = ["Encounter.dateInMilliseconds", "Encounter.genus"];
-    store._spreadsheetData = [
-      {
-        "Encounter.dateInMilliseconds": "1700000000000",
-        "Encounter.genus": "Tursiops truncatus",
-      },
-    ];
-    store._rawData = [
+    setSheet(store, [
       {
         "Encounter.dateInMilliseconds": "1700000000000",
         "Encounter.genus": "Tursiops",
       },
-    ];
+    ]);
     expect(
       store.submittableColumns.filter((c) =>
         /\.(year|month|day|hour|minutes|seconds)$/.test(c),
@@ -886,15 +868,13 @@ describe("BulkImportStore dates keep their source columns", () => {
 
   test("year-only sheet adds no month or seconds columns", () => {
     store._rawColumns = ["Encounter.year"];
-    store._spreadsheetData = [{ "Encounter.year": "2025" }];
-    store._rawData = [{ "Encounter.year": 2025 }];
+    setSheet(store, [{ "Encounter.year": 2025 }]);
     expect(store.submittableColumns).toEqual(["Encounter.year"]);
   });
 
   test("edited datetime adds hour and minutes, never seconds", () => {
     store._rawColumns = ["Encounter.year"];
-    store._spreadsheetData = [{ "Encounter.year": "2022" }];
-    store._rawData = [{ "Encounter.year": 2022 }];
+    setSheet(store, [{ "Encounter.year": 2022 }]);
     store.updateCellValue(0, "Encounter.year", "2022-05-10T14:30");
     expect(store.submittableColumns).toEqual(
       expect.arrayContaining([
@@ -910,8 +890,7 @@ describe("BulkImportStore dates keep their source columns", () => {
 
   test("an edit that is undone leaves no date column behind", () => {
     store._rawColumns = ["Encounter.year", "Encounter.genus"];
-    store._spreadsheetData = [{ "Encounter.year": "2021" }];
-    store._rawData = [{ "Encounter.year": 2021, "Encounter.genus": "T" }];
+    setSheet(store, [{ "Encounter.year": 2021, "Encounter.genus": "T" }]);
     store.updateCellValue(0, "Encounter.year", "2021-03");
     expect(store.submittableColumns).toEqual([
       "Encounter.year",
@@ -979,12 +958,9 @@ describe("BulkImportStore dates keep their source columns", () => {
 
   test("both prefixes get their own display column and write-back", () => {
     store._rawColumns = ["Encounter.year", "Sighting.year", "Sighting.month"];
-    store._spreadsheetData = [
-      { "Encounter.year": "2020", "Sighting.year": "2021-03" },
-    ];
-    store._rawData = [
+    setSheet(store, [
       { "Encounter.year": 2020, "Sighting.year": 2021, "Sighting.month": 3 },
-    ];
+    ]);
     // each display cell is edited; each edit lands on its own prefix only
     store.updateCellValue(0, "Encounter.year", "2019-07-08");
     store.updateCellValue(0, "Sighting.year", "2018-02");
@@ -1038,10 +1014,10 @@ describe("BulkImportStore dates keep their source columns", () => {
     store.setSynonymFields(PRODUCTION_SYNONYMS);
     store._rawColumns = ["Encounter.year", "Sighting.year"];
     store._columnsDef = ["Encounter.year", "Sighting.year"];
-    store._spreadsheetData = [
+    setSheet(store, [
       { "Encounter.year": "2020", "Sighting.year": "2020" },
       { "Encounter.year": "2021", "Sighting.year": "2021" },
-    ];
+    ]);
     const { errors } = store.validateSpreadsheet();
     [0, 1].forEach((row) => {
       expect(errors[row]["Encounter.year"].id).toBe(SYNONYM_ERROR);
@@ -1053,9 +1029,9 @@ describe("BulkImportStore dates keep their source columns", () => {
     store.setSynonymFields(PRODUCTION_SYNONYMS);
     store._rawColumns = ["Encounter.month", "Sighting.month"];
     store._columnsDef = ["Encounter.year", "Sighting.year"];
-    store._spreadsheetData = [
+    setSheet(store, [
       { "Encounter.year": "2020-01", "Sighting.year": "2020-01" },
-    ];
+    ]);
     const { errors } = store.validateSpreadsheet();
     expect(errors[0]["Encounter.year"].id).toBe(SYNONYM_ERROR);
     expect(errors[0]["Sighting.year"].id).toBe(SYNONYM_ERROR);

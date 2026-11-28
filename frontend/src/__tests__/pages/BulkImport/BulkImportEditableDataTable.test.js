@@ -27,7 +27,6 @@ const mockStore = {
   validationErrors: {},
   validationWarnings: {},
   updateCellValue: jest.fn(() => true),
-  setDisplayValue: jest.fn(),
   isCellEditable: jest.fn(() => true),
   setGroupTables: jest.fn(),
   invalidateValidation: jest.fn(),
@@ -110,14 +109,12 @@ describe("EditableDataTable", () => {
 
   test("typing shows the text in the cell only; blurring a changed cell commits it", () => {
     mockStore.updateCellValue.mockClear();
-    mockStore.setDisplayValue.mockClear();
     renderWithProviders(<DataTable store={mockStore} />);
     mockStore.revalidate.mockClear(); // the mount's upload check
     const input = screen.getByDisplayValue("Alice");
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "Alicia" } });
     expect(input.value).toBe("Alicia");
-    expect(mockStore.setDisplayValue).not.toHaveBeenCalled();
     expect(mockStore.spreadsheetData[0].name).toBe("Alice");
     expect(mockStore.updateCellValue).not.toHaveBeenCalled();
     fireEvent.blur(input, { target: { value: "Alicia" } });

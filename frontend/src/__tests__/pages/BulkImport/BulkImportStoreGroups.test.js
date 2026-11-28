@@ -352,15 +352,58 @@ describe("display and commit", () => {
     expect(at(0, ELON)).toBe("21");
   });
 
-  test("typing a year char by char adds no headers", async () => {
+  test("a species edit shows every part it wrote, hidden ones too", async () => {
+    const store = await parse(
+      `${YEAR},${GENUS},${EPITHET},${LOC}\n2019,Megaptera,novaeangliae,L1\n`,
+      1,
+    );
+    expect(store.columnsDef).not.toContain(EPITHET);
+    expect(store.updateCellValue(0, GENUS, "Balaenoptera musculus")).toBe(true);
+    expect(store.rawData[0][EPITHET]).toBe("musculus");
+    expect(store.spreadsheetData[0][GENUS]).toBe("Balaenoptera musculus");
+    expect(store.spreadsheetData[0][EPITHET]).toBe("musculus");
+  });
+
+  test("coordinate text that is not a pair stays shown as an error; only a clear empties the pair", async () => {
+    const LAT = "Encounter.decimalLatitude";
+    const LON = "Encounter.decimalLongitude";
+    const store = await parse(
+      `${YEAR},${GENUS},${EPITHET},${LOC},${LAT},${LON}\n` +
+        "2019,Megaptera,novaeangliae,L1,12,34\n",
+      1,
+    );
+    store.revalidate();
+    expect(store.spreadsheetData[0][LAT]).toBe("12, 34");
+    expect(isReadyToImport(store)).toBe(true);
+    [",", "12", "12, abc"].forEach((text) => {
+      expect(store.updateCellValue(0, LAT, text)).toBe(false);
+      store.revalidate();
+      expect(store.spreadsheetData[0][LAT]).toBe(text);
+      expect(store.validationErrors[0][LAT]).toBe(
+        "BULKIMPORT_ERROR_INVALID_INVALIDLATLONG",
+      );
+      expect(isReadyToImport(store)).toBe(false);
+      expect(store.rawData[0][LAT]).toBe(12);
+      expect(store.rawData[0][LON]).toBe(34);
+    });
+    // an explicit clear empties both parts
+    expect(store.updateCellValue(0, LAT, "")).toBe(true);
+    store.revalidate();
+    expect(store.spreadsheetData[0][LAT]).toBe("");
+    expect(store.rawData[0][LAT]).toBe("");
+    expect(store.rawData[0][LON]).toBe("");
+    expect(isReadyToImport(store)).toBe(true);
+  });
+
+  test("committing a partly typed year adds no headers", async () => {
     const store = await parse(
       `${YEAR},${GENUS},${LOC}\n2019,Megaptera,L1\n`,
       1,
     );
     const columns = [...store.rawColumns];
     const keys = Object.keys(store.rawData[0]);
-    ["2", "20", "202", "2020"].forEach((text) => {
-      store.setDisplayValue(0, YEAR, text);
+    ["2", "20", "202"].forEach((text) => {
+      expect(store.updateCellValue(0, YEAR, text)).toBe(false);
       expect(store.spreadsheetData[0][YEAR]).toBe(text);
       expect(store.rawColumns).toEqual(columns);
       expect(store.rawData[0][YEAR]).toBe(2019);
@@ -412,11 +455,6 @@ describe("grouped validation", () => {
       { uploaded: ["a.jpg", "b.jpg"] },
     );
     store.rawData[1][LOC] = "  ";
-    store.setSpreadsheetData(
-      store.spreadsheetData.map((row, i) =>
-        i === 1 ? { ...row, [LOC]: "  " } : row,
-      ),
-    );
     store.revalidate();
     expect(store.validationErrors).toEqual({});
   });
@@ -1439,10 +1477,8 @@ describe("server issues on cells", () => {
     );
     const issue = { type: "INVALID_IMAGE", filename: "a.jpg", details: "bad" };
     store.setSubmissionErrors([issue]);
-    // the display already shows the new text (no cell shows the issue any more) when the
-    // edit commits: the raw cells still named the file, so the issue goes
-    store.setDisplayValue(0, A0, "b.jpg");
-    expect(store.unplacedServerIssues).toEqual([issue]);
+    // the edited row's raw cells named the file and no row names it after the edit, so
+    // the issue goes
     expect(store.updateCellValue(0, A0, "b.jpg")).toBe(true);
     expect(store.submissionErrors).toEqual([]);
     expect(store.unplacedServerIssues).toEqual([]);
