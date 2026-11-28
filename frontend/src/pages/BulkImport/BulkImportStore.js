@@ -2144,9 +2144,28 @@ export class BulkImportStore {
     }
     this.setDisplayValue(rowIndex, col, value);
     this.writeRawComponents(rowIndex, col, value);
+    if (
+      col === GROUP_KEY &&
+      (before.oldKey === null) !== (groupKeyOf(raw) === null)
+    ) {
+      this.showEffectiveCells(rowIndex);
+    }
     this.invalidateServerIssuesForCell(rowIndex, col, before);
     this.invalidateValidation();
     return true;
+  }
+
+  // A key edit that groups or ungroups a row: each of its cells with typed text (an untouched
+  // cell whose CSV text differs from the parsed value) shows the value the row now posts
+  showEffectiveCells(rowIndex) {
+    const literal = this._rawLiteral[rowIndex];
+    const grid = this._spreadsheetData[rowIndex];
+    if (!literal || !grid) return;
+    this._columnsDef.forEach((col) => {
+      if (this.componentsOf(rowIndex, col).some((c) => c in literal)) {
+        grid[col] = this.displayFromRaw(rowIndex, col);
+      }
+    });
   }
 
   // The fields a display column stands for, with their alias-row and same-target partners

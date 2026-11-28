@@ -673,6 +673,28 @@ describe("group keys and photo display mode (real parser)", () => {
     expect((await startImport(again, submitMock)).rows[0][OTHER]).toBe(before);
   });
 
+  test("a key edit shows each untouched cell as it will be posted", async () => {
+    const store = groupStore();
+    store.setMinimalFields({ ...MINIMAL, [OTHER]: "string" });
+    store._uploadedImages = ["a.jpg"];
+    await parseCsv(
+      `${BASE},${A0},${OTHER}\n,2020,Megaptera,novaeangliae,L1,a.jpg,001\n`,
+      1,
+      store,
+    );
+    expect(store.spreadsheetData[0][OTHER]).toBe(1);
+
+    expect(store.updateCellValue(0, GK, "G1")).toBe(true);
+    store.revalidate();
+    expect(store.spreadsheetData[0][OTHER]).toBe("001");
+    expect((await startImport(store, submitMock)).rows[0][OTHER]).toBe("001");
+
+    expect(store.updateCellValue(0, GK, "")).toBe(true);
+    store.revalidate();
+    expect(String(store.spreadsheetData[0][OTHER])).toBe("1");
+    expect((await startImport(store, submitMock)).rows[0][OTHER]).toBe(1);
+  });
+
   test("a photo-list edit that removes a slot: grouping the row does not bring the file back", async () => {
     const store = groupStore();
     store._uploadedImages = ["a.jpg", "007"];
