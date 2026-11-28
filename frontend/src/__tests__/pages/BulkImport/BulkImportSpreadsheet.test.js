@@ -691,8 +691,36 @@ describe("group keys and photo display mode (real parser)", () => {
 
     expect(store.updateCellValue(0, GK, "")).toBe(true);
     store.revalidate();
-    expect(String(store.spreadsheetData[0][OTHER])).toBe("1");
+    // the parsed number again, as at parse time (not its text)
+    expect(store.spreadsheetData[0][OTHER]).toBe(1);
     expect((await startImport(store, submitMock)).rows[0][OTHER]).toBe(1);
+  });
+
+  test("date text that does not parse stays shown while other cells of the row are edited", async () => {
+    const LOCALITY = "Encounter.verbatimLocality";
+    const store = groupStore();
+    store._uploadedImages = ["a.jpg"];
+    await parseCsv(
+      `${BASE},${A0},${LOCALITY}\n,2020,Megaptera,novaeangliae,L1,a.jpg,Bay\n`,
+      1,
+      store,
+    );
+    expect(store.updateCellValue(0, "Encounter.year", "not a date")).toBe(
+      false,
+    );
+    expect(store.updateCellValue(0, LOCALITY, "Cove")).toBe(true);
+    store.revalidate();
+    expect(store.spreadsheetData[0]["Encounter.year"]).toBe("not a date");
+    expect(store.validationErrors[0]["Encounter.year"]).toBe(
+      "BULKIMPORT_ERROR_INVALID_DATEFORMAT",
+    );
+    // a date that parses replaces it, shown as the raw parts give it
+    expect(store.updateCellValue(0, "Encounter.year", "2021")).toBe(true);
+    store.revalidate();
+    expect(store.spreadsheetData[0]["Encounter.year"]).toBe(
+      store.displayFromRaw(0, "Encounter.year"),
+    );
+    expect(store.validationErrors).toEqual({});
   });
 
   test("a photo-list edit that removes a slot: grouping the row does not bring the file back", async () => {

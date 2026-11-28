@@ -16,16 +16,14 @@ import {
   datePrefixOf,
   dateDisplayMapFor,
   findHeaderCollision,
-  formatDate,
-  getLatLong,
   hasAnyValue,
   normalizeHeader,
-  photoListDisplay,
-  speciesDisplay,
   YEAR_COLUMNS,
 } from "./bulkImportHeaders";
 import {
   coordinatePairsFor,
+  displayRow,
+  effectiveRow,
   GROUP_KEY,
   groupKeyOf,
   isNumericField,
@@ -44,7 +42,6 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
 
   const CHUNK_SIZE = 5;
   const [isDragging, setIsDragging] = React.useState(false);
-
   const processFile = (file) => {
     if (!file) return;
     const reader = new FileReader();
@@ -203,12 +200,6 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
           if (literal) rawLiteral[i] = literal;
         });
         const processRows = allJsonData.length;
-        // the grid shows a grouped row's cells as typed, as it is read
-        const displayRows = allJsonData.map((row, i) =>
-          rawLiteral[i] && groupKeyOf(row) !== null
-            ? { ...row, ...rawLiteral[i] }
-            : row,
-        );
         const processedData = [];
         let currentIndex = 0;
 
@@ -237,10 +228,6 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
         // by that map, every other specified column by upload; removedColumns already
         // hides the other date parts, which stay in the source data.
         const dateDisplayMap = dateDisplayMapFor(rowKeys);
-        const coordinatePairs = Object.entries(
-          coordinatePairsFor(rowKeys),
-        ).filter(([, lon]) => lon !== null);
-        const dateEntries = Object.entries(dateDisplayMap);
         const userUploadedCols = new Set(rowKeys);
         const includedSpecified = specifiedColumns.filter((col) =>
           YEAR_COLUMNS.includes(col)
@@ -257,47 +244,24 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
           rawColumns.unshift("Encounter.mediaAsset0");
         }
 
+        // the grid is the store's formatter (displayRow) over each effective row
+        const displayContext = {
+          dateDisplayMap,
+          longitudeOf: coordinatePairsFor(rowKeys),
+          commaPhotos: !(boxed || grouped),
+        };
         const processChunk = () => {
           try {
-            const chunk = displayRows.slice(
-              currentIndex,
-              currentIndex + CHUNK_SIZE,
-            );
-            const normalizedChunk = chunk.map((row) => {
-              const normalizedRow = { ...row };
-              const mediaAssets = photoListDisplay(row, mediaAssetsCols);
-              if (mediaAssets) {
-                normalizedRow["Encounter.mediaAsset0"] = mediaAssets;
-              }
-
-              // each latitude cell shows the longitude the sheet pairs with it
-              coordinatePairs.forEach(([lat, lon]) => {
-                const combined = getLatLong(row[lat], row[lon]);
-                if (combined) normalizedRow[lat] = combined;
-              });
-
-              dateEntries.forEach(([displayCol, prefix]) => {
-                normalizedRow[displayCol] = formatDate(
-                  row[`${prefix}.year`] ?? "",
-                  row[`${prefix}.month`] ?? "",
-                  row[`${prefix}.day`] ?? "",
-                  row[`${prefix}.hour`] ?? "",
-                  row[`${prefix}.minutes`] ?? "",
-                );
-              });
-
-              const genusCombined = speciesDisplay(
-                row["Encounter.genus"],
-                row["Encounter.specificEpithet"],
+            const end = Math.min(currentIndex + CHUNK_SIZE, processRows);
+            for (let i = currentIndex; i < end; i++) {
+              processedData.push(
+                displayRow(
+                  effectiveRow(allJsonData[i], rawLiteral[i]),
+                  columnsDef,
+                  displayContext,
+                ),
               );
-              if (genusCombined) {
-                normalizedRow["Encounter.genus"] = genusCombined;
-              }
-
-              return normalizedRow;
-            });
-
-            processedData.push(...normalizedChunk);
+            }
             currentIndex += CHUNK_SIZE;
 
             store.setSpreadsheetUploadProgress(

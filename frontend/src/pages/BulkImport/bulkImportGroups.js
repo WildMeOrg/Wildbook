@@ -7,7 +7,15 @@ import {
   javaIntToken,
   ORDINAL_META_RE,
 } from "./bulkImportSlots";
-import { normalizeHeader, datePrefixOf } from "./bulkImportHeaders";
+import {
+  DATE_PARTS,
+  datePrefixOf,
+  formatDate,
+  getLatLong,
+  normalizeHeader,
+  photoListDisplay,
+  speciesDisplay,
+} from "./bulkImportHeaders";
 
 export { javaIntToken };
 
@@ -22,6 +30,45 @@ export const foldGroupKey = (text) =>
 export const groupKeyOf = (row) => {
   const key = javaTrim(String(row?.[GROUP_KEY] ?? ""));
   return key === "" ? null : key;
+};
+
+// A row's cells as validated, shown and sent: a grouped row takes the CSV text as typed
+// (literal) for each cell whose text differs from the parsed value; an ungrouped row is the
+// parsed row itself. Follows membership: clearing a key gives back the parsed values.
+export const effectiveRow = (raw, literal) =>
+  raw && literal && groupKeyOf(raw) !== null ? { ...raw, ...literal } : raw;
+
+// The one grid formatter: what a column shows for an (effective) row. A date, species,
+// coordinate pair or comma-joined photo list is combined from its parts; any other column
+// shows its cell as parsed (a number stays a number).
+// ctx: { dateDisplayMap, longitudeOf, commaPhotos }
+export const displayCell = (raw, col, ctx) => {
+  const own = raw[col] ?? "";
+  const prefix = ctx.dateDisplayMap[col];
+  if (prefix) {
+    return formatDate(
+      ...DATE_PARTS.map((part) => raw[`${prefix}.${part}`] ?? ""),
+    );
+  }
+  if (col === "Encounter.genus") {
+    return speciesDisplay(raw[col], raw["Encounter.specificEpithet"]) || own;
+  }
+  const lon = ctx.longitudeOf[col];
+  if (lon) return getLatLong(raw[col], raw[lon]) || own;
+  if (col === "Encounter.mediaAsset0" && ctx.commaPhotos) {
+    const slots = Object.keys(raw).filter(isPhotoSlotColumn);
+    return photoListDisplay(raw, slots) || own;
+  }
+  return own;
+};
+
+// a grid row: the effective row with each shown column formatted
+export const displayRow = (raw, columns, ctx) => {
+  const row = { ...raw };
+  columns.forEach((col) => {
+    row[col] = displayCell(raw, col, ctx);
+  });
+  return row;
 };
 
 export const buildGroups = (rows) => {
