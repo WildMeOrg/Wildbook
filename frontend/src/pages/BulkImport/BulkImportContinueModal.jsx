@@ -39,10 +39,14 @@ export const BulkImportContinueModal = observer(({ store, setRenderMode1 }) => {
     const submissionId = savedStore?.submissionId;
     if (submissionId) {
       setRenderMode1("list");
-      // an old draft whose rows no longer line up comes back without its spreadsheet
+      // an old draft whose rows no longer line up comes back without its spreadsheet; a
+      // draft with images and no complete sheet continues at the spreadsheet upload
       const spreadsheetCleared = store.hydrate(savedStore);
       if (reuploadSpreadsheet) store.resetSpreadsheet();
-      store.setActiveStep(spreadsheetCleared ? 1 : 0);
+      const needsSheet =
+        store.uploadedImages.length > 0 &&
+        store.spreadsheetUploadProgress !== 100;
+      store.setActiveStep(spreadsheetCleared || needsSheet ? 1 : 0);
       store.fetchAndApplyUploaded();
     }
     setShow(false);

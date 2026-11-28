@@ -42,6 +42,7 @@ describe("BulkImportContinueModal", () => {
 
     storeMock = {
       hydrate: jest.fn(),
+      uploadedImages: [],
       setActiveStep: jest.fn(),
       fetchAndApplyUploaded: jest.fn(),
       resetToDefaults: jest.fn(),

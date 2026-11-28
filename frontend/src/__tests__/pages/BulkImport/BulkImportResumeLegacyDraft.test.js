@@ -8,9 +8,25 @@ import { renderWithProviders } from "../../../utils/utils";
 import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
 import { isPhotoSlotColumn } from "../../../pages/BulkImport/bulkImportSlots";
 import { startImport } from "../../../__fixtures__/bulkImportUpload";
-import { groupStore } from "../../../__fixtures__/bulkImportGroupSettings";
+import {
+  groupSiteData,
+  groupStore,
+} from "../../../__fixtures__/bulkImportGroupSettings";
+import BulkImport from "../../../pages/BulkImport/BulkImport";
+import useGetBulkImportTask from "../../../models/bulkImport/useGetBulkImportTask";
+import { useSiteSettings } from "../../../SiteSettingsContext";
 
 jest.mock("../../../models/bulkImport/usePostBulkImport");
+jest.mock("../../../models/bulkImport/useGetBulkImportTask");
+jest.mock("../../../SiteSettingsContext", () => ({
+  useSiteSettings: jest.fn(),
+}));
+jest.mock("../../../pages/BulkImport/BulkImportImageUpload", () => ({
+  BulkImportImageUpload: () => <div data-testid="image-upload" />,
+}));
+jest.mock("../../../pages/BulkImport/BulkImportUploadProgress", () => ({
+  BulkImportUploadProgress: () => <div data-testid="upload-progress" />,
+}));
 jest.mock("antd/es/tree-select", () => {
   const TreeSelect = () => <div data-testid="tree-select" />;
   TreeSelect.displayName = "TreeSelect";
@@ -46,6 +62,38 @@ const base = {
 };
 
 afterEach(() => localStorage.clear());
+
+test("a draft with images saved while its sheet parsed continues at the spreadsheet upload", () => {
+  useGetBulkImportTask.mockReturnValue({ task: null });
+  useSiteSettings.mockReturnValue({ data: groupSiteData() });
+  const fetchBefore = global.fetch;
+  global.fetch = jest.fn(() => Promise.resolve({ ok: false }));
+  try {
+    // the draft an image upload saved while a sheet was at 42%
+    const parsing = groupStore();
+    parsing.setSubmissionId("abc-123");
+    parsing._uploadedImages = ["a.jpg", "b.jpg"];
+    parsing.setSpreadsheetFileName("b.csv");
+    parsing.setSpreadsheetUploadProgress(42);
+    localStorage.setItem(
+      "BulkImportStore",
+      JSON.stringify(parsing.stateSnapshot),
+    );
+
+    renderWithProviders(
+      <ThemeContext.Provider value={theme}>
+        <BulkImport />
+      </ThemeContext.Provider>,
+    );
+    fireEvent.click(screen.getByText("CONTINUE"));
+    expect(screen.getByTestId("image-upload")).not.toBeVisible();
+    const browse = screen.getByText("BROWSE").closest("button");
+    expect(browse).toBeVisible();
+    expect(browse).toBeEnabled();
+  } finally {
+    global.fetch = fetchBefore;
+  }
+});
 
 [
   ["untouched", base],
