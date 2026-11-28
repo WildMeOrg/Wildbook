@@ -1,6 +1,6 @@
 # Bulk import: giving one encounter several photos (Group key)
 
-Field name: `Encounter.groupKey` (shown as "Group key" in the bulk import page).
+Field name: `Encounter.groupKey`. Name the column `Encounter.groupKey` in your spreadsheet; the bulk import review table labels it "Group key".
 
 The bulk import spreadsheet normally has one row per encounter. When one
 encounter has several photos, you can instead put one photo on each row and give
@@ -16,7 +16,8 @@ Group key is an ordinary one-row encounter.
 | Upper and lower case | Only the letters A to Z ignore case, so `A1` and `a1` are the same group. Everything else must match exactly: `001` and `1` are different groups, and so are `É1` and `é1`. Type keys as text so a spreadsheet program does not turn `001` into `1`. |
 | Key length | At most 256 characters. |
 | Photos | Every row needs at least one photo, and the same photo may not appear twice in one group. A group can hold at most 200 photos (the usual limit of 200 photo columns per encounter). |
-| Encounter details | Date, time, location, coordinates, species, sex, remarks and the other details of the encounter apply to the whole encounter. Fill each one in on a single row of the group, or repeat exactly the same value on several rows. Different values are an error. The details may be spread over different rows (for example, the genus on one row and the species name on another). |
+| Encounter details | Date, time, location, coordinates, species, sex, remarks and the other details of the encounter apply to the whole encounter. Fill each one in on a single row of the group, or repeat exactly the same value on several rows. Different values are an error. Single-value details can be spread over different rows (for example, the genus on one row and the species name on another). |
+| Column sets that go together | Projects, submitters, informants, photographers, individual names, measurements and sampling protocols, and samples and genetics columns are different: each row that gives any of them must give the complete set, identical on every such row. Do not put some of them on one row and the rest on another; give the whole set on one row and leave it blank on the others, or repeat the whole set exactly. |
 | Strict by design | Nothing is guessed or averaged. If rows of a group disagree, or a group has a problem, the whole import is rejected and nothing is imported; fix the rows named in the error messages and submit again. |
 | Encounter ID | Leave it blank and one is generated. If you fill it in, it must be a UUID that is not already used by any encounter, otherwise the import is rejected. |
 | Per-photo details | Photo-specific columns (for example keywords, or a bounding box and its class) go on the row of that photo. There is no per-photo note column; use per-photo keywords. |
