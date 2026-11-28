@@ -39,9 +39,19 @@ export const isPerPhotoColumn = (col) =>
   isSlotColumn(col) || /^Encounter\.(keyword|quality)\d+$/.test(col);
 
 const PHOTO_FILENAME_RE = /^Encounter\.mediaAsset\d+$/;
-const COORDINATE_RE = /^(Encounter|Sighting)\.(decimal)?(Latitude|Longitude)$/;
+// the exact coordinate spellings the backend accepts (BulkValidator)
+const COORDINATE_FIELDS = new Set([
+  "Encounter.decimalLatitude",
+  "Encounter.decimalLongitude",
+  "Encounter.latitude",
+  "Encounter.longitude",
+  "Sighting.decimalLatitude",
+  "Sighting.decimalLongitude",
+]);
+// plain decimal numbers only; hex, Infinity and Java-only forms are left as text
+const DECIMAL_RE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
 
-const isCoordinate = (field) => COORDINATE_RE.test(field);
+const isCoordinate = (field) => COORDINATE_FIELDS.has(field);
 
 // The text the server keeps for a cell, so equal stored forms mean equal values.
 // A field is numeric (compared as its number) only when types[field] is "int", "long" or
@@ -60,7 +70,7 @@ export const storedForm = (field, v, types) => {
   ) {
     const trimmed = javaTrim(text);
     const n = Number(trimmed);
-    return trimmed !== "" && Number.isFinite(n) ? String(n) : trimmed;
+    return DECIMAL_RE.test(trimmed) && Number.isFinite(n) ? String(n) : trimmed;
   }
   return text;
 };

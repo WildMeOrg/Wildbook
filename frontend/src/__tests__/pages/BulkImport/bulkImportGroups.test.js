@@ -191,3 +191,22 @@ test("storedForm is numeric only through types or coordinates", () => {
   expect(sameValue(f, "0100", f, "100", ms)).toBe(true);
   expect(sameValue(f, "0100", f, "100", {})).toBe(false);
 });
+
+test("coordinate spellings are exact and compare numerically without types", () => {
+  expect(storedForm("Encounter.latitude", "45.10", {})).toBe(storedForm("Encounter.latitude", "45.1", {}));
+  expect(storedForm("Sighting.decimalLongitude", "7.0", {})).toBe("7");
+  const { cells } = mapServerIssues(
+    [{ rowNumber: 0, fieldName: "Encounter.longitude", type: "INVALID_VALUE", details: "w" }],
+    { rows: [{}], columnsDef: ["Encounter.decimalLatitude"], keepsPhotoSlots: true,
+      dateDisplayColumnFor: () => null, photoColumns: [], photoNames: () => [] },
+  );
+  expect(cells[0]["Encounter.decimalLatitude"]).toBeDefined();
+});
+
+test("only decimal numbers convert; hex and Infinity stay text", () => {
+  const types = { "Encounter.length": "double" };
+  const f = "Encounter.length";
+  expect(sameValue(f, "0x10", f, "16", types)).toBe(false);
+  expect(sameValue(f, "Infinity", f, "Infinity ", types)).toBe(true);
+  expect(storedForm(f, "1e1", types)).toBe("10");
+});
