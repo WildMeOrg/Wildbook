@@ -117,3 +117,60 @@ test("an edit typed and blurred is saved by the page's autosave with its raw cel
   const { at } = await startImport(resumed, submitMock);
   expect(at(0, LOCALITY)).toBe("New Bay");
 });
+
+test("the page's autosave never saves raw rows without their grid while a sheet parses", async () => {
+  const store = groupStore();
+  store.setSubmissionId("s1");
+  store._uploadedImages = ["a.jpg"];
+  store.setActiveStep(1);
+  const saved = [];
+  const setItem = jest.spyOn(Storage.prototype, "setItem");
+  setItem.mockImplementation(function (key, value) {
+    if (key === "BulkImportStore") saved.push(JSON.parse(value));
+  });
+  mockPageStore.current = store;
+  const view = renderWithProviders(<BulkImport />);
+  mockPageStore.current = null;
+  try {
+    // twelve rows: the parser builds the grid in three chunks
+    const rows = Array.from(
+      { length: 12 },
+      (_, i) => `2020,Megaptera,novaeangliae,L1,Bay ${i},a.jpg\n`,
+    ).join("");
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-testid='spreadsheet-input']"),
+      ).not.toBeNull(),
+    );
+    fireEvent.change(
+      document.querySelector("[data-testid='spreadsheet-input']"),
+      {
+        target: {
+          files: [
+            new File(
+              [
+                `Encounter.year,Encounter.genus,Encounter.specificEpithet,Encounter.locationID,${LOCALITY},Encounter.mediaAsset0\n` +
+                  rows,
+              ],
+              "sheet.csv",
+              { type: "text/csv" },
+            ),
+          ],
+        },
+      },
+    );
+    await waitFor(
+      () =>
+        expect(
+          saved.some((snapshot) => snapshot.spreadsheetData.length === 12),
+        ).toBe(true),
+      { timeout: 10000 },
+    );
+    saved.forEach((snapshot) =>
+      expect(snapshot.rawData.length).toBe(snapshot.spreadsheetData.length),
+    );
+  } finally {
+    setItem.mockRestore();
+    view.unmount();
+  }
+});

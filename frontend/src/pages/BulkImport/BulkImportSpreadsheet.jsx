@@ -146,12 +146,12 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
           if (!isCsv) keepWholeNumberText(shown);
         }
         // A CSV's cells as typed: "1/2/2020" and "01/02/2020", or "007", would otherwise
-        // be read as dates and numbers. Keys and IDs are always taken as typed; a grouped
-        // row takes every column that is not numeric as typed, so "001" and "1" stay
-        // different values. Numeric columns keep the parser's numbers. An ungrouped row
-        // keeps today's values, and its typed text cells that differ are kept aside
-        // (rawLiteral), for the edit that gives the row a key. A CSV with no key or ID
-        // column, and no long whole number, is read once, as before.
+        // be read as dates and numbers. Keys and IDs are always taken as typed. Every
+        // other raw cell keeps the parser's value; for the columns that are not numeric,
+        // the typed text of each cell where it differs is kept aside (rawLiteral), and a
+        // grouped row is read with it (store.effectiveRow), so "001" and "1" stay different
+        // values. A CSV with no key or ID column, and no long whole number, is read once,
+        // as before.
         const literalByRow = []; // source row -> { header: text as typed }
         if (isCsv && (textKeys.length > 0 || unsafeCells.length > 0)) {
           const literalBook = XLSX.read(data, { type: "array", raw: true });
@@ -176,12 +176,6 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
               row[k] = literal[i][k];
             });
             if (!keyColumn) return;
-            if (groupKeyOf({ [GROUP_KEY]: row[keyColumn] }) !== null) {
-              typedKeys.forEach((k) => {
-                row[k] = literal[i][k];
-              });
-              return;
-            }
             const aside = {};
             typedKeys.forEach((k) => {
               if (literal[i][k] !== row[k]) {
@@ -209,9 +203,12 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
           if (literal) rawLiteral[i] = literal;
         });
         const processRows = allJsonData.length;
-
-        store.setRawData(allJsonData || []);
-        store.setRawLiteral(rawLiteral);
+        // the grid shows a grouped row's cells as typed, as it is read
+        const displayRows = allJsonData.map((row, i) =>
+          rawLiteral[i] && groupKeyOf(row) !== null
+            ? { ...row, ...rawLiteral[i] }
+            : row,
+        );
         const processedData = [];
         let currentIndex = 0;
 
@@ -223,7 +220,6 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
                 .map((h) => String(h ?? ""))
                 .filter((h) => h !== "")
                 .map(normalizeHeader);
-        store.setRawColumns(rowKeys);
         // a sheet with box columns, or with a grouped row, keeps every numbered photo
         // slot (no merge, spec 4.6); a mixed sheet keeps every row's original slot cells
         const boxed = hasBoxColumns(rowKeys, store.indexableFields);
@@ -251,22 +247,19 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
             ? col in dateDisplayMap
             : userUploadedCols.has(col),
         );
-        // the comma-joined photo cell until a row gets a group key
-        store.setPhotoSlotsKept(grouped);
-        store.setColumnsDef([...includedSpecified, ...remaining]);
+        const columnsDef = [...includedSpecified, ...remaining];
+        const rawColumns = [...rowKeys];
         if (
-          !store.columnsDef.includes("Encounter.mediaAsset0") &&
+          !columnsDef.includes("Encounter.mediaAsset0") &&
           mediaAssetsCols.length > 0
         ) {
-          store.columnsDef.unshift("Encounter.mediaAsset0");
-          store.rawColumns.unshift("Encounter.mediaAsset0");
+          columnsDef.unshift("Encounter.mediaAsset0");
+          rawColumns.unshift("Encounter.mediaAsset0");
         }
-
-        store.applyDynamicValidationRules();
 
         const processChunk = () => {
           try {
-            const chunk = allJsonData.slice(
+            const chunk = displayRows.slice(
               currentIndex,
               currentIndex + CHUNK_SIZE,
             );
@@ -312,12 +305,19 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
             );
             if (currentIndex < processRows) {
               setTimeout(processChunk, 0);
-            } else {
-              if (store && store.setSpreadsheetData) {
-                store.setSpreadsheetData(processedData);
-                store.revalidate();
-                store.setActiveStep(2);
-              }
+            } else if (store && store.setParsedSheet) {
+              // raw rows, typed text, columns and grid together (the comma-joined photo
+              // cell until a row gets a group key)
+              store.setParsedSheet({
+                rawData: allJsonData,
+                rawLiteral,
+                rawColumns,
+                columnsDef,
+                photoSlotsKept: grouped,
+                spreadsheetData: processedData,
+              });
+              store.revalidate();
+              store.setActiveStep(2);
             }
           } catch (e) {
             failParse(e);

@@ -41,6 +41,7 @@ const mockStore = {
   setColumnsDef: jest.fn(),
   setWorksheetInfo: jest.fn(),
   setSpreadsheetData: jest.fn(),
+  setParsedSheet: jest.fn(),
   validateSpreadsheet: jest.fn(() => ({ errors: {}, warnings: {} })),
   setValidationErrors: jest.fn(),
   setValidationWarnings: jest.fn(),
@@ -303,7 +304,9 @@ describe("BulkImportSpreadsheet", () => {
     });
 
     await waitFor(() => {
-      expect(mockStore.setRawData).toHaveBeenCalledWith([]);
+      expect(mockStore.setParsedSheet).toHaveBeenCalledWith(
+        expect.objectContaining({ rawData: [], spreadsheetData: [] }),
+      );
     });
   });
   test("handles non-standard spreadsheet format", async () => {
@@ -540,11 +543,12 @@ describe("group keys and photo display mode (real parser)", () => {
         "G1,,,,,b.jpg,1,,\n",
       2,
     );
-    expect(conflicting.rawData[0][OTHER]).toBe("001");
-    expect(conflicting.rawData[1][OTHER]).toBe("1");
+    // a grouped row is read with the text as typed
+    expect(conflicting.effectiveRow(0)[OTHER]).toBe("001");
+    expect(conflicting.effectiveRow(1)[OTHER]).toBe("1");
     // a numeric column keeps the parser's number
-    expect(conflicting.rawData[0][LAT]).toBe(45.1);
-    const errors = checkGroups(conflicting.rawData, {
+    expect(conflicting.effectiveRow(0)[LAT]).toBe(45.1);
+    const errors = checkGroups(conflicting.effectiveRows, {
       types: conflicting.groupTypes,
     });
     expect(errors[0][OTHER].id).toBe("BULKIMPORT_ERROR_GROUP_CONFLICT");
@@ -582,8 +586,9 @@ describe("group keys and photo display mode (real parser)", () => {
       store,
     );
     // the grouped row takes the text as typed; the ungrouped row the parser's number
-    expect(store.rawData[0][OTHER]).toBe("001");
-    expect(store.rawData[1][OTHER]).toBe(1);
+    expect(store.effectiveRow(0)[OTHER]).toBe("001");
+    expect(store.spreadsheetData[0][OTHER]).toBe("001");
+    expect(store.effectiveRow(1)[OTHER]).toBe(1);
     store.revalidate();
     const { rows } = await startImport(store, submitMock);
     expect(rows[0][OTHER]).toBe("001");
@@ -617,17 +622,104 @@ describe("group keys and photo display mode (real parser)", () => {
     resumed._uploadedImages = ["a.jpg", "c.jpg"];
     resumed.hydrate(JSON.parse(JSON.stringify(store.stateSnapshot)));
     expect(resumed.updateCellValue(0, GK, "G1")).toBe(true);
-    expect(resumed.rawData[0][OTHER]).toBe("001");
-    expect(resumed.spreadsheetData[0][OTHER]).toBe("001");
-    expect(resumed.rawData[0][LOCALITY]).toBe("8");
+    expect(resumed.effectiveRow(0)[OTHER]).toBe("001");
+    expect(resumed.effectiveRow(0)[LOCALITY]).toBe("8");
     // the row that stays ungrouped keeps today's value
-    expect(resumed.rawData[1][OTHER]).toBe(2);
+    expect(resumed.effectiveRow(1)[OTHER]).toBe(2);
     resumed.revalidate();
     expect(resumed.validationErrors).toEqual({});
     const { rows } = await startImport(resumed, submitMock);
     expect(rows[0][OTHER]).toBe("001");
     expect(rows[0][LOCALITY]).toBe("8");
     expect(rows[1][OTHER]).toBe(2);
+  });
+
+  test("a key set then cleared: the untouched cell posts what it posted before, also after resume", async () => {
+    const store = groupStore();
+    store.setMinimalFields({ ...MINIMAL, [OTHER]: "string" });
+    store._uploadedImages = ["a.jpg"];
+    await parseCsv(
+      `${BASE},${A0},${OTHER}\n,2020,Megaptera,novaeangliae,L1,a.jpg,001\n`,
+      1,
+      store,
+    );
+    store.revalidate();
+    const before = (await startImport(store, submitMock)).rows[0][OTHER];
+    expect(before).toBe(1);
+
+    expect(store.updateCellValue(0, GK, "G1")).toBe(true);
+    expect(store.submittableRows[0][OTHER]).toBe("001");
+    expect(store.updateCellValue(0, GK, "")).toBe(true);
+    store.revalidate();
+    expect((await startImport(store, submitMock)).rows[0][OTHER]).toBe(before);
+
+    // the same after save and resume, with the key set and cleared on either side
+    const resumed = groupStore();
+    resumed.setMinimalFields({ ...MINIMAL, [OTHER]: "string" });
+    resumed._uploadedImages = ["a.jpg"];
+    resumed.hydrate(JSON.parse(JSON.stringify(store.stateSnapshot)));
+    resumed.revalidate();
+    expect((await startImport(resumed, submitMock)).rows[0][OTHER]).toBe(
+      before,
+    );
+    expect(resumed.updateCellValue(0, GK, "G2")).toBe(true);
+    const again = groupStore();
+    again.setMinimalFields({ ...MINIMAL, [OTHER]: "string" });
+    again._uploadedImages = ["a.jpg"];
+    again.hydrate(JSON.parse(JSON.stringify(resumed.stateSnapshot)));
+    expect(again.submittableRows[0][OTHER]).toBe("001");
+    expect(again.updateCellValue(0, GK, "")).toBe(true);
+    again.revalidate();
+    expect((await startImport(again, submitMock)).rows[0][OTHER]).toBe(before);
+  });
+
+  test("a photo-list edit that removes a slot: grouping the row does not bring the file back", async () => {
+    const store = groupStore();
+    store._uploadedImages = ["a.jpg", "007"];
+    await parseCsv(
+      `${BASE},${A0},${A1}\n,2020,Megaptera,novaeangliae,L1,a.jpg,007\n`,
+      1,
+      store,
+    );
+    expect(store.keepsPhotoSlots).toBe(false);
+    expect(store.stateSnapshot.rawLiteral).toEqual({ 0: { [A1]: "007" } });
+    // the user removes the second file from the photo cell
+    expect(store.updateCellValue(0, A0, "a.jpg")).toBe(true);
+    expect(store.stateSnapshot.rawLiteral).toEqual({});
+    expect(store.updateCellValue(0, GK, "G1")).toBe(true);
+    store.revalidate();
+    expect(store.submittableRows[0][A1]).toBeUndefined();
+    const { rows } = await startImport(store, submitMock);
+    expect(rows[0][A0]).toBe("a.jpg");
+    expect(rows[0][A1]).toBeUndefined();
+    expect(Object.values(rows[0])).not.toContain("007");
+  });
+
+  test("an .xlsx whole number past 2^53 keeps its displayed digits", async () => {
+    const MILLIS = "Encounter.dateInMilliseconds";
+    const store = groupStore();
+    store._uploadedImages = ["a.jpg"];
+    await uploadXlsx(
+      [
+        [
+          MILLIS,
+          "Encounter.genus",
+          "Encounter.specificEpithet",
+          "Encounter.locationID",
+          A0,
+        ],
+        [-9007199254740992, "Megaptera", "novaeangliae", "L1", "a.jpg"],
+      ],
+      1,
+      store,
+      (ws) => {
+        ws.A2.z = "0";
+      },
+    );
+    expect(store.rawData[0][MILLIS]).toBe("-9007199254740992");
+    store.revalidate();
+    const { rows } = await startImport(store, submitMock);
+    expect(rows[0][MILLIS]).toBe("-9007199254740992");
   });
 
   test("a whole number past 2^53 keeps its digits", async () => {

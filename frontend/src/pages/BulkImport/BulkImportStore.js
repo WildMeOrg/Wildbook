@@ -190,8 +190,10 @@ export class BulkImportStore {
   _skipIdentification = false;
   // photo slots stay separate cells (a grouped sheet); never reset by an edit
   _photoSlotsKept = false;
-  // a CSV's text cells as typed where an ungrouped row holds the parser's value instead
-  // ({ row: { column: text } }): restored when an edit gives the row a key, unless edited
+  // a CSV's text cells as typed, only where the text differs from the parsed value held in
+  // the raw row ({ row: { column: text } }); a grouped row is read with this text
+  // (effectiveRow), an ungrouped row with the parsed value. An edit drops the entries of
+  // the cells it writes.
   _rawLiteral = {};
   // the server's tables the group checks use (site settings)
   _groupTables = {
@@ -498,11 +500,26 @@ export class BulkImportStore {
     return [...columns].filter((col) => !UNSENT_COLUMNS.includes(col));
   }
 
-  // the rows sent on submit: the raw rows as edited, with each row's bare photo slots
+  // A row's cells as validated and sent: the raw row, where a grouped row takes the CSV
+  // text as typed (rawLiteral) for each cell whose text differs from the parsed value; an
+  // ungrouped row is the raw row itself. Follows membership: clearing a key gives back the
+  // parsed values.
+  effectiveRow(rowIndex) {
+    const raw = this._rawData[rowIndex];
+    const literal = this._rawLiteral[rowIndex];
+    if (!raw || !literal || groupKeyOf(raw) === null) return raw;
+    return { ...raw, ...literal };
+  }
+
+  get effectiveRows() {
+    return this._rawData.map((_, rowIndex) => this.effectiveRow(rowIndex));
+  }
+
+  // the rows sent on submit: the effective rows, with each row's bare photo slots
   // replaced by its photo list (photoListOf) and millis cells trimmed as validated
   get submittableRows() {
-    return this._rawData.map((raw, rowIndex) => {
-      const row = toJS(raw) || {};
+    return this._rawData.map((_, rowIndex) => {
+      const row = toJS(this.effectiveRow(rowIndex)) || {};
       Object.keys(row)
         .filter(isPhotoSlotColumn)
         .forEach((col) => delete row[col]);
@@ -734,7 +751,7 @@ export class BulkImportStore {
   // as the parser and displayFromRaw join them, each split on commas, posted as
   // Encounter.mediaAsset0..n.
   photoListOf(rowIndex) {
-    const raw = this._rawData[rowIndex] || {};
+    const raw = this.effectiveRow(rowIndex) || {};
     const slots = Object.keys(raw).filter(isPhotoSlotColumn);
     if (this.photoCellVerbatim(rowIndex)) {
       return [...slots]
@@ -993,6 +1010,26 @@ export class BulkImportStore {
 
   setRawLiteral(literal) {
     this._rawLiteral = literal || {};
+  }
+
+  // the parsed sheet, published in one action when the parse finishes, so an autosave
+  // never sees raw rows without their grid
+  setParsedSheet({
+    rawData,
+    rawLiteral,
+    rawColumns,
+    columnsDef,
+    photoSlotsKept,
+    spreadsheetData,
+  }) {
+    this._rawData = rawData;
+    this._rawLiteral = rawLiteral || {};
+    this._rawColumns = rawColumns;
+    this._columnsDef = columnsDef;
+    this._photoSlotsKept = photoSlotsKept;
+    this._spreadsheetData = spreadsheetData;
+    this.invalidateValidation();
+    this.applyDynamicValidationRules();
   }
 
   setActiveStep(step) {
@@ -1999,7 +2036,7 @@ export class BulkImportStore {
   // does (combined species, coordinate pair, date, comma-joined photo list); a plain
   // column shows its own cell
   displayFromRaw(rowIndex, col) {
-    const raw = this._rawData[rowIndex] || {};
+    const raw = this.effectiveRow(rowIndex) || {};
     const own = String(raw[col] ?? "");
     const prefix = this.dateDisplayMap[col];
     if (prefix) {
@@ -2072,13 +2109,6 @@ export class BulkImportStore {
     }
     this.setDisplayValue(rowIndex, col, value);
     this.writeRawComponents(rowIndex, col, value);
-    if (
-      col === GROUP_KEY &&
-      before.oldKey === null &&
-      groupKeyOf(raw) !== null
-    ) {
-      this.restoreLiteralCells(rowIndex);
-    }
     this.invalidateServerIssuesForCell(rowIndex, col, before);
     this.invalidateValidation();
     return true;
@@ -2286,11 +2316,17 @@ export class BulkImportStore {
   writeRawComponents(rowIndex, col, value) {
     const raw = this._rawData[rowIndex];
     if (!raw) return;
-    const literal = this._rawLiteral[rowIndex];
+    // every raw cell the edit replaces loses its typed text: the edit is the value
+    const dropLiteral = (key) => {
+      const literal = this._rawLiteral[rowIndex];
+      if (!literal || !(key in literal)) return;
+      delete literal[key];
+      if (Object.keys(literal).length === 0) delete this._rawLiteral[rowIndex];
+    };
     const put = (key, v) => {
+      dropLiteral(key);
       if (isNonEmpty(v) || key in raw || this._rawColumns.includes(key)) {
         raw[key] = v;
-        if (literal) delete literal[key]; // an edited cell keeps the edit
       }
     };
     const text = String(value ?? "");
@@ -2322,33 +2358,16 @@ export class BulkImportStore {
     if (col === PHOTO0 && !this.keepsPhotoSlots) {
       Object.keys(raw)
         .filter(isPhotoSlotColumn)
-        .forEach((key) => delete raw[key]);
+        .forEach((key) => {
+          delete raw[key];
+          dropLiteral(key);
+        });
       this.photoNames(text, rowIndex).forEach((name, i) =>
         put(`Encounter.mediaAsset${i}`, name),
       );
       return;
     }
     put(col, value);
-  }
-
-  // A row an edit gives a key: its untouched CSV text cells become the text as typed (the
-  // value a grouped row is read with), and the grid shows them
-  restoreLiteralCells(rowIndex) {
-    const literal = this._rawLiteral[rowIndex];
-    const raw = this._rawData[rowIndex];
-    if (!literal || !raw) return;
-    const restored = Object.keys(literal);
-    restored.forEach((col) => {
-      raw[col] = literal[col];
-    });
-    delete this._rawLiteral[rowIndex];
-    const grid = this._spreadsheetData[rowIndex];
-    if (!grid) return;
-    this._columnsDef.forEach((col) => {
-      if (this.componentsOf(rowIndex, col).some((c) => restored.includes(c))) {
-        grid[col] = this.displayFromRaw(rowIndex, col);
-      }
-    });
   }
 
   // A comma-joined sheet whose row gets its first group key: the photo cell becomes the
@@ -2416,6 +2435,10 @@ export class BulkImportStore {
     const uncommittedDate = {}; // row -> date cells whose text did not parse
     this._spreadsheetData.forEach((row, rowIndex) => {
       const grouped = keyOfRow[rowIndex] != null;
+      // a grouped row is checked with its cells as typed (effectiveRow)
+      const literal = grouped ? this._rawLiteral[rowIndex] : null;
+      const cellOf = (col) =>
+        literal && col in literal ? literal[col] : row[col];
       this._columnsDef.forEach((col) => {
         const known = grouped ? knownColumnCache : legacyKnownCache;
         if (!(col in known)) {
@@ -2425,7 +2448,7 @@ export class BulkImportStore {
             ? this.isKnownColumn(col)
             : this.isLegacyKnownColumn(col) || this.isKnownColumn(col);
         }
-        const text = String(row[col] ?? "");
+        const text = String(cellOf(col) ?? "");
 
         // date text the grid shows but the raw cells do not hold (it did not parse): an
         // error on every pass, grouped or not, so Next stays disabled while it is shown
@@ -2452,7 +2475,7 @@ export class BulkImportStore {
           this._labeledKeywordAllowedKeys.includes(col.split(".")[2])
         ) {
           const columnName = col.split(".")[2];
-          const value = row[col];
+          const value = cellOf(col);
           if (
             value &&
             !this._labeledKeywordAllowedPairs[columnName].includes(value)
@@ -2471,12 +2494,12 @@ export class BulkImportStore {
         }
 
         const isKnown = known[col];
-        const value = String(row[col] ?? "");
+        const value = text;
         const rules = this._validationRules[col];
 
         if (!isKnown) {
           // a filled unknown cell on a grouped row is an error (the group checks report it)
-          if (!grouped || javaTrim(this._rawData[rowIndex]?.[col]) === "") {
+          if (!grouped || javaTrim(this.effectiveRow(rowIndex)?.[col]) === "") {
             if (!warnings[rowIndex]) warnings[rowIndex] = {};
             warnings[rowIndex][col] = "BULKIMPORT_ERROR_INVALID_UNKNOWNCOLUMN";
           }
@@ -2536,7 +2559,7 @@ export class BulkImportStore {
     // grouped rows: the server's group checks on the raw cells; a group error replaces the
     // cell's own error, except the shown-but-unparsed date text, which the raw cells lack
     if (anyGrouped) {
-      const groupErrors = checkGroups(this._rawData, {
+      const groupErrors = checkGroups(this.effectiveRows, {
         groups,
         tables: this._groupTables,
         types: this.groupTypes,
