@@ -114,18 +114,6 @@ describe("BulkImportStore tests part 1", () => {
     expect(store.rawData[0].x).toBe(5);
   });
 
-  test("validateRow returns errors for required fields", () => {
-    store._columnsDef = ["a", "b"];
-    store._spreadsheetData = [{ a: "", b: "ok" }];
-    store._validationRules = {
-      a: { required: true, validate: () => true, message: "msg" },
-      b: { required: false, validate: () => true, message: "msg2" },
-    };
-    const { errors, warnings } = store.validateRow(0);
-    expect(warnings).toEqual({});
-    expect(errors).toEqual({ a: "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD" });
-  });
-
   test("validateSpreadsheet uses dynamic rules and caches result", () => {
     store._minimalFields = { a: "string" };
     store._columnsDef = ["a"];
@@ -304,33 +292,12 @@ describe("BulkImportStore tests part 1", () => {
     expect(store.submissionErrors).toEqual([]);
   });
 
-  test("mergeValidationError adds then removes correctly", () => {
-    expect(store._validationErrors).toEqual({});
-    store.mergeValidationError(2, "colX", { msg: "E" });
-    expect(store.validationErrors[2]).toEqual({ colX: { msg: "E" } });
-  });
-
   test("emptyFieldCount counts blank cells", () => {
     store._spreadsheetData = [
       { a: "", b: "x" },
       { a: " ", b: "" },
     ];
     expect(store.emptyFieldCount).toBe(3);
-  });
-
-  test("validateMediaAssetColumnsOnly flags missing when required", () => {
-    store._validationRules["Encounter.mediaAsset0"] = {
-      required: true,
-      validate: () => false,
-      message: () => "bad",
-    };
-    store._spreadsheetData = [
-      { "Encounter.mediaAsset0": "" },
-      { "Encounter.mediaAsset0": "f1,f2" },
-    ];
-    const { errors } = store.validateMediaAssetColumnsOnly();
-    expect(errors).toHaveProperty("1");
-    expect(errors[1]["Encounter.mediaAsset0"]).toBe("bad");
   });
 
   test("fetchAndApplyUploaded does nothing when no submissionId", async () => {
@@ -665,32 +632,7 @@ describe("BulkImportStore tests part 1", () => {
     await expect(store.generateThumbnailsForFirst50()).resolves.toBeUndefined();
   });
 
-  test("validateMediaAssetColumnsOnly flags required and invalid", () => {
-    store._validationRules["Encounter.mediaAsset0"] = {
-      required: true,
-      validate: () => false,
-      message: () => "msg",
-    };
-    store._spreadsheetData = [
-      { "Encounter.mediaAsset0": "" },
-      { "Encounter.mediaAsset0": "x" },
-    ];
-    const { errors, warnings } = store.validateMediaAssetColumnsOnly();
-    expect(warnings).toEqual({});
-    expect(errors["0"]["Encounter.mediaAsset0"]).toBe(
-      "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD",
-    );
-    expect(errors["1"]["Encounter.mediaAsset0"]).toBe("msg");
-  });
-
-  test("validateRow and validateSpreadsheet caching", () => {
-    store._columnsDef = ["a"];
-    store._spreadsheetData = [{ a: "" }];
-    store._validationRules = {
-      a: { required: true, validate: () => true, message: "m" },
-    };
-    const vr = store.validateRow(0);
-    expect(vr.errors.a).toBe("BULKIMPORT_ERROR_INVALID_REQUIREDFIELD");
+  test("validateSpreadsheet caching", () => {
     store._minimalFields = { a: "string" };
     store._columnsDef = ["a"];
     store._spreadsheetData = [{ a: "" }];
@@ -699,11 +641,6 @@ describe("BulkImportStore tests part 1", () => {
     expect(vs1).toBe(vs2);
     store.invalidateValidation();
     expect(store._cachedValidation).toBeNull();
-  });
-
-  test("mergeValidationError and Warning", () => {
-    store.mergeValidationError(1, "c", { m: "E" });
-    expect(store.validationErrors[1]["c"].m).toBe("E");
   });
 
   test("applyToAllRows updates sheet and raw", () => {
@@ -827,38 +764,6 @@ describe("BulkImportStore tests part 3", () => {
   test("isValidISO detects valid/invalid ISO strings", () => {
     expect(store.isValidISO("2025-07-03T12:00:00Z")).toBe(true);
     expect(store.isValidISO("not-a-date")).toBe(false);
-  });
-
-  test("validateMediaAssetColumnsOnly flags required and invalid correctly", () => {
-    store._validationRules["Encounter.mediaAsset0"] = {
-      required: true,
-      validate: () => false,
-      message: () => "bad",
-    };
-    store._spreadsheetData = [
-      { "Encounter.mediaAsset0": "" },
-      { "Encounter.mediaAsset0": "foo" },
-    ];
-    const { errors, warnings } = store.validateMediaAssetColumnsOnly();
-    expect(warnings).toEqual({});
-    expect(errors[0]["Encounter.mediaAsset0"]).toBe(
-      "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD",
-    );
-    expect(errors[1]["Encounter.mediaAsset0"]).toBe("bad");
-  });
-
-  test("validateRow respects rule.validate and rule.message", () => {
-    store._columnsDef = ["X"];
-    store._spreadsheetData = [{ X: "val" }];
-    store._validationRules = {
-      X: {
-        required: false,
-        validate: (v) => v === "ok",
-        message: "must-be-ok",
-      },
-    };
-    const { errors } = store.validateRow(0);
-    expect(errors.X).toBe("must-be-ok");
   });
 
   test("applyDynamicValidationRules adds rules for email and string fields", () => {

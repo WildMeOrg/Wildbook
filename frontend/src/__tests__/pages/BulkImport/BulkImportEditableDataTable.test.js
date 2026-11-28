@@ -205,6 +205,8 @@ describe("EditableDataTable", () => {
     const boxedStore = {
       ...mockStore,
       isBoxedSheet: true,
+      // a boxed sheet's photo cell holds one exact filename
+      photoNames: (val) => (String(val ?? "").trim() ? [String(val)] : []),
       isCellEditable: (col) => !isSlotColumn(col),
       columnsDef: [
         "name",

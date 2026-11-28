@@ -77,12 +77,18 @@ const boxedStore = (rows, extraCols = []) => {
   return store;
 };
 
+// the whole-sheet check, run again after the uploaded files change
+const photoCheck = (store) => {
+  store.invalidateValidation();
+  return store.validateSpreadsheet();
+};
+
 describe("BulkImportStore with box columns", () => {
   test("missing photos cover every slot", () => {
     const store = boxedStore([{ [A0]: "a.jpg", [A2]: "c.jpg" }]);
     store._uploadedImages = ["a.jpg"];
     expect(store.missingPhotos).toEqual(["c.jpg"]);
-    const { errors } = store.validateMediaAssetColumnsOnly();
+    const { errors } = photoCheck(store);
     expect(errors[0][A2]).toBe("MISSINGc.jpg");
     expect(errors[0][A0]).toBeUndefined();
   });
@@ -162,12 +168,12 @@ describe("BulkImportStore with box columns", () => {
     const store = boxedStore([{ [A0]: " a.jpg", [A2]: "c.jpg" }]);
     store._uploadedImages = [" a.jpg", "c.jpg"];
     expect(store.missingPhotos).toEqual([]);
-    expect(store.validateMediaAssetColumnsOnly().errors).toEqual({});
+    const { errors } = photoCheck(store);
+    expect(errors[0]?.[A0]).toBeUndefined();
+    expect(errors[0]?.[A2]).toBeUndefined();
     store._uploadedImages = ["a.jpg", "c.jpg"];
     expect(store.missingPhotos).toEqual([" a.jpg"]);
-    expect(store.validateMediaAssetColumnsOnly().errors[0][A0]).toBe(
-      "MISSING a.jpg",
-    );
+    expect(photoCheck(store).errors[0][A0]).toBe("MISSING a.jpg");
   });
 
   test("un-boxed missing photos use the names the row posts", () => {

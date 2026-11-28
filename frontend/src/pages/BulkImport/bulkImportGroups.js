@@ -1,6 +1,11 @@
 // Bulk-import group keys (#1789): which rows share an encounter, how the page compares their
 // values (mirrors the server's GroupCollapse), and where server issues show in the grid.
-import { javaTrim, isSlotColumn, javaIntToken } from "./bulkImportSlots";
+import {
+  javaTrim,
+  isPhotoSlotColumn,
+  isSlotColumn,
+  javaIntToken,
+} from "./bulkImportSlots";
 import { normalizeHeader, datePrefixOf } from "./bulkImportHeaders";
 
 export { javaIntToken };
@@ -38,7 +43,6 @@ export const buildGroups = (rows) => {
 export const isPerPhotoColumn = (col) =>
   isSlotColumn(col) || /^Encounter\.(keyword|quality)\d+$/.test(col);
 
-const PHOTO_FILENAME_RE = /^Encounter\.mediaAsset\d+$/;
 // the exact coordinate spellings the backend accepts (BulkValidator)
 const COORDINATE_FIELDS = new Set([
   "Encounter.decimalLatitude",
@@ -49,7 +53,7 @@ const COORDINATE_FIELDS = new Set([
   "Sighting.decimalLongitude",
 ]);
 // plain decimal numbers only; hex, Infinity and Java-only forms are left as text
-const DECIMAL_RE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+export const DECIMAL_RE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
 
 const isCoordinate = (field) => COORDINATE_FIELDS.has(field);
 
@@ -59,7 +63,7 @@ const isCoordinate = (field) => COORDINATE_FIELDS.has(field);
 // only through `types` (built from the site settings), never from hard-coded name patterns.
 export const storedForm = (field, v, types) => {
   const text = String(v ?? "");
-  if (PHOTO_FILENAME_RE.test(field)) return text;
+  if (isPhotoSlotColumn(field)) return text;
   if (ID_COLUMNS.includes(field)) return javaTrim(text).toLowerCase();
   const kind = types?.[field];
   if (

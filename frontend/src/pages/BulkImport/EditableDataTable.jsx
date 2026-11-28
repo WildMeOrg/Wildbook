@@ -129,9 +129,7 @@ const EditableCell = observer(
                     className="invalid-feedback"
                     style={{ whiteSpace: "normal" }}
                   >
-                    {rawError.field && (
-                      <strong>{`${rawError.field}: `}</strong>
-                    )}
+                    {rawError.field && <strong>{`${rawError.field}: `}</strong>}
                     <FormattedMessage
                       id={rawError.id}
                       defaultMessage={rawError.id}
@@ -156,16 +154,11 @@ const EditableCell = observer(
                 </div>
               );
             }
-            const missingText = rawError.replace(/^MISSING/, "");
-            const verbatim = store.photoCellVerbatim
-              ? store.photoCellVerbatim(rowIndex)
-              : store.isBoxedSheet;
-            const missingList = verbatim
-              ? [missingText] // one exact filename, commas included
-              : missingText
-                  .split(",")
-                  .map((name) => name.trim())
-                  .filter(Boolean);
+            // the row's photo rule: one exact filename, or a comma list
+            const missingList = store.photoNames(
+              rawError.replace(/^MISSING/, ""),
+              rowIndex,
+            );
 
             return (
               <div
@@ -221,7 +214,6 @@ export const DataTable = observer(({ store }) => {
   const data = store.spreadsheetData || [];
   const columnsDef = store.columnsDef || [];
   const { data: siteData } = useSiteSettings();
-  const minimalFields = siteData?.bulkImportMinimalFields || {};
   const validLocationIDs = siteData?.locationData.locationID || [];
   const validSubmitterIDs = siteData?.users?.map((user) => user.username) || [];
   const validSpecies = siteData?.siteTaxonomies || [];
@@ -257,7 +249,6 @@ export const DataTable = observer(({ store }) => {
     return values;
   };
 
-  store.setMinimalFields(minimalFields);
   store.setValidLocationIDs(
     extractAllValues(store.convertToTreeData(validLocationIDs)),
   );
@@ -267,13 +258,6 @@ export const DataTable = observer(({ store }) => {
   store.setValidCountryIDs(validCountryIDs);
   store.setValidStates(validStates);
   store.setSynonymFields(synonymFields);
-  store.setGroupTables({
-    aliases: siteData?.bulkImportFieldAliases,
-    sameTarget: siteData?.bulkImportSameTargetFields,
-    millis: siteData?.bulkImportDateMillisFields,
-    calendar: siteData?.bulkImportDateCalendarFields,
-    measurementNames: siteData?.measurement,
-  });
   store.setValidSex(validSex);
   store.setValidLifeStages(validLifeStages);
   store.setValidLivingStatus(validLivingStatus);

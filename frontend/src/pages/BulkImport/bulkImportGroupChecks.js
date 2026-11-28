@@ -2,8 +2,9 @@
 // GroupPhotos, GroupCompound: C3-C8 plus the merged-row dependency checks), run on the raw cells
 // so the page shows them before submit. When unsure (Java-only number forms, non-ASCII digits)
 // a check stays silent: the page never rejects what the server accepts.
-import { javaTrim, javaIntToken } from "./bulkImportSlots";
+import { isBlank, javaTrim, javaIntToken } from "./bulkImportSlots";
 import {
+  DECIMAL_RE,
   GROUP_KEY,
   buildGroups,
   groupKeyOf,
@@ -77,17 +78,14 @@ const NUMBERED_COMPOUND_RE = new RegExp(
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BARE_PHOTO_RE = /^Encounter\.mediaAsset(\d+)$/;
-const ORDINAL_META_RE = /^Encounter\.(keyword|quality)(\d+)$/;
+export const ORDINAL_META_RE = /^Encounter\.(keyword|quality)(\d+)$/;
 const SLOT_META_RE = /^Encounter\.mediaAsset(\d+)\.(.+)$/;
 const ALLELE_RE = /^MicrosatelliteMarkersAnalysis\.alleles(\d+)$/;
-const DECIMAL_RE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
 
 const ALLELES_ONLY_TWO = `${ALLELES}0 and ${ALLELES}1 (only those two are imported)`;
 const GENOTYPE_SHAPE =
   `${ALLELE_NAMES}, ${ALLELES}0 and ${ALLELES}1 listing the same loci, ` +
   "each with a name and two whole-number alleles";
-
-const isBlank = (v) => javaTrim(String(v ?? "")) === "";
 
 const clip = (v) =>
   v.length <= VALUE_CLIP ? v : `${v.slice(0, VALUE_CLIP)}...`;
@@ -160,7 +158,7 @@ const plainNumber = (v) => {
 // a plain integer (Integer.valueOf on ASCII digits), or null when unsure
 const plainInt = (v) => {
   const t = javaTrim(String(v ?? ""));
-  return /^[+-]?\d+$/.test(t) && javaIntToken(t) === "valid" ? Number(t) : null;
+  return javaIntToken(t) === "valid" ? Number(t) : null;
 };
 
 const daysInMonth = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -240,7 +238,8 @@ export const checkGroups = (rawRows, opts) => {
       errors[row][col] = onKey ? { id, values, field } : { id, values };
     }
   };
-  const { keyOfRow, membersByKey } = buildGroups(rows);
+  // the store passes the membership it already built
+  const { keyOfRow, membersByKey } = o.groups || buildGroups(rows);
   const groupIds = []; // { id, cells: [[row, col]] }
 
   for (const members of membersByKey.values()) {
@@ -442,6 +441,7 @@ export const checkGroups = (rawRows, opts) => {
       tables,
       types,
       o,
+      families,
       supplied,
       dateMix,
       millisSet,
@@ -691,20 +691,16 @@ function checkCompound(
 
 // the merged-row checks the server runs once per group (BulkImportUtil.validateDependent)
 function checkDependencies(rows, members, ctx) {
-  const { add, tables, types, o, supplied, dateMix, millisSet } = ctx;
+  const { add, tables, types, o, families, supplied, dateMix, millisSet } = ctx;
   const merged = mergedGroupRaw(rows, members, tables, types);
-  // the members' non-blank cells whose alias family is one of fams
-  const cellsOf = (fams) => {
-    const out = [];
-    for (const r of members) {
-      for (const col of Object.keys(rows[r] || {}).sort()) {
-        if (col === GROUP_KEY || isPerPhotoColumn(col) || isBlank(rows[r][col]))
-          continue;
-        if (fams.includes(aliasCanonical(col, tables))) out.push([r, col]);
-      }
-    }
-    return out;
-  };
+  // the members' non-blank cells whose alias family is one of fams (the scalar cells the
+  // group loop collected; these families share no same-target key)
+  const cellsOf = (fams) =>
+    fams.flatMap((f) =>
+      (families.get(familyKey(f, tables)) || [])
+        .filter((e) => aliasCanonical(e.col, tables) === f)
+        .map((e) => [e.row, e.col]),
+    );
   // a family whose cells disagree already carries its conflict
   const settled = (fams) => fams.every((f) => !supplied.has(f) || f in merged);
 
@@ -770,16 +766,12 @@ function checkDependencies(rows, members, ctx) {
   }
 
   // required once per group: some member gives the column (a year also by epoch millis)
+  const millisGiven = [...millisSet].some((col) =>
+    supplied.has(aliasCanonical(col, tables)),
+  );
   for (const req of o.requiredColumns || []) {
     const fam = aliasCanonical(req, tables);
-    const given = members.some((r) =>
-      Object.keys(rows[r] || {}).some(
-        (col) =>
-          !isBlank(rows[r][col]) &&
-          (aliasCanonical(col, tables) === fam ||
-            (fam === YEAR && millisSet.has(col))),
-      ),
-    );
+    const given = supplied.has(fam) || (fam === YEAR && millisGiven);
     if (!given) {
       for (const r of members)
         add(r, req, "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD", {});

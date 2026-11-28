@@ -52,7 +52,7 @@ import {
   isPerPhotoColumn,
   mapServerIssues,
 } from "./bulkImportGroups";
-import { checkGroups } from "./bulkImportGroupChecks";
+import { checkGroups, ORDINAL_META_RE } from "./bulkImportGroupChecks";
 
 // date-in-milliseconds columns: each stands in for the calendar date
 const MILLIS_COLUMNS = [
@@ -748,17 +748,13 @@ export class BulkImportStore {
     }
     const list = [];
     slots.forEach((col) => {
-      String(raw[col] ?? "")
-        .split(/\s*,\s*/)
-        .map((name) => name.trim())
-        .filter((name) => name !== "")
-        .forEach((name) => {
-          list.push({
-            name,
-            displayCol: this.keepsPhotoSlots ? col : PHOTO0,
-            postedField: `Encounter.mediaAsset${list.length}`,
-          });
+      this.photoNames(raw[col], rowIndex).forEach((name) => {
+        list.push({
+          name,
+          displayCol: this.keepsPhotoSlots ? col : PHOTO0,
+          postedField: `Encounter.mediaAsset${list.length}`,
         });
+      });
     });
     return list;
   }
@@ -795,9 +791,9 @@ export class BulkImportStore {
         `Encounter.mediaAsset${slot[1]}`,
       );
     }
-    const ordinal = /^Encounter\.(?:keyword|quality)(\d+)$/.exec(field);
+    const ordinal = ORDINAL_META_RE.exec(field);
     if (ordinal) {
-      const n = Number(ordinal[1]);
+      const n = Number(ordinal[2]);
       if (this.isBoxedSheet) {
         return this.photoDisplayColumnFor(rowIndex, `Encounter.mediaAsset${n}`);
       }
@@ -1067,20 +1063,14 @@ export class BulkImportStore {
   }
 
   // the server's group tables, from site settings (never copied into code)
-  // (the review table calls this on every render: unchanged tables change nothing)
   setGroupTables({ aliases, sameTarget, millis, calendar, measurementNames }) {
-    const next = {
+    this._groupTables = {
       aliases: aliases || [],
       sameTarget: sameTarget || [],
       millis: millis || [],
       calendar: calendar || [],
       measurementNames: measurementNames || [],
     };
-    const same = Object.keys(next).every(
-      (k) => JSON.stringify(next[k]) === JSON.stringify(this._groupTables[k]),
-    );
-    if (same) return;
-    this._groupTables = next;
     this.invalidateValidation();
   }
 
@@ -1088,16 +1078,13 @@ export class BulkImportStore {
     this._photoSlotsKept = kept;
   }
 
-  // field types for comparing grouped values by their stored form: the minimal fields,
-  // millis columns (long), calendar parts (int) and measurement values (double)
+  // field types for comparing grouped values by their stored form: the minimal fields
+  // (which carry every measurement spelling as double), millis columns (long) and calendar
+  // parts (int)
   get groupTypes() {
     const types = { ...this._minimalFields };
     this._groupTables.millis.forEach((col) => (types[col] = "long"));
     this._groupTables.calendar.forEach((col) => (types[col] = "int"));
-    this._groupTables.measurementNames.forEach((name, i) => {
-      types[`Encounter.measurement${i}`] = "double";
-      types[`Encounter.${name}`] = "double";
-    });
     return types;
   }
 
@@ -1207,73 +1194,6 @@ export class BulkImportStore {
 
   setSpreadsheetFileName(fileName) {
     this._spreadsheetFileName = fileName;
-  }
-
-  mergeValidationError(rowIndex, columnId, errorMessage) {
-    runInAction(() => {
-      if (!this._validationErrors[rowIndex]) {
-        this._validationErrors[rowIndex] = {};
-      }
-
-      if (errorMessage && errorMessage !== "") {
-        this._validationErrors[rowIndex][columnId] = errorMessage;
-      } else {
-        delete this._validationErrors[rowIndex][columnId];
-        if (Object.keys(this._validationErrors[rowIndex]).length === 0) {
-          delete this._validationErrors[rowIndex];
-        }
-      }
-    });
-  }
-
-  mergeValidationWarning(rowIndex, columnId, warningMessage) {
-    if (!this._validationWarnings[rowIndex]) {
-      this._validationWarnings[rowIndex] = {};
-    }
-
-    if (warningMessage) {
-      this._validationWarnings[rowIndex][columnId] = warningMessage;
-    } else {
-      delete this._validationWarnings[rowIndex][columnId];
-      if (Object.keys(this._validationWarnings[rowIndex]).length === 0) {
-        delete this._validationWarnings[rowIndex];
-      }
-    }
-  }
-
-  validateMediaAssetColumnsOnly() {
-    const errors = {};
-    const warnings = {};
-
-    this.photoColumns.forEach((col) => {
-      const rule =
-        this._validationRules[col] ??
-        this._validationRules["Encounter.mediaAsset0"];
-      if (!rule) return;
-
-      this._spreadsheetData.forEach((row, rowIndex) => {
-        const cell = String(row[col] ?? "");
-        const value = this.keepsPhotoSlots && cell.trim() ? cell : cell.trim();
-        let error = "";
-
-        if (rule.required && !value) {
-          error = "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD";
-        } else if (
-          rule.validate &&
-          !rule.validate.call(this, value, rowIndex)
-        ) {
-          error =
-            typeof rule.message === "function"
-              ? rule.message.call(this, value, rowIndex)
-              : rule.message || "Invalid format";
-        }
-
-        if (error) {
-          errors[rowIndex] = { ...errors[rowIndex], [col]: error };
-        }
-      });
-    });
-    return { errors, warnings };
   }
 
   // returns true when the saved spreadsheet could not be restored and was cleared
@@ -1930,10 +1850,10 @@ export class BulkImportStore {
     );
   }
 
-  // a column the server accepts on a grouped row: a fixed or minimal field, a numbered field
-  // of the site's indexable list (index at most MAX_INDEX), a labeled photo keyword (the
-  // whole suffix one of the site's labels) or a measurement. Box columns count only on a
-  // boxed sheet.
+  // a column the server accepts on a grouped row: a fixed or minimal field (measurements
+  // included), a numbered field of the site's indexable list (index at most MAX_INDEX) or a
+  // labeled photo keyword (the whole suffix one of the site's labels). Box columns count
+  // only on a boxed sheet.
   isKnownColumn(col) {
     if (
       col in this._minimalFields ||
@@ -1951,18 +1871,12 @@ export class BulkImportStore {
       return !!m && Number(m[1]) <= MAX_INDEX;
     });
     if (indexed) return true;
+    // (measurement spellings and their protocols are minimal fields)
     const labeled = /^Encounter\.mediaAsset(\d+)\.(.+)$/.exec(col);
-    if (labeled) {
-      return (
-        Number(labeled[1]) <= MAX_INDEX &&
-        this._labeledKeywordAllowedKeys.includes(labeled[2])
-      );
-    }
-    return this._groupTables.measurementNames.some(
-      (name, i) =>
-        col === `Encounter.measurement${i}` ||
-        col === `Encounter.${name}` ||
-        col === `Encounter.measurement.${name}`,
+    return (
+      !!labeled &&
+      Number(labeled[1]) <= MAX_INDEX &&
+      this._labeledKeywordAllowedKeys.includes(labeled[2])
     );
   }
 
@@ -2409,11 +2323,9 @@ export class BulkImportStore {
       Object.keys(raw)
         .filter(isPhotoSlotColumn)
         .forEach((key) => delete raw[key]);
-      text
-        .trim()
-        .split(/\s*,\s*/)
-        .filter((name) => name !== "")
-        .forEach((name, i) => put(`Encounter.mediaAsset${i}`, name));
+      this.photoNames(text, rowIndex).forEach((name, i) =>
+        put(`Encounter.mediaAsset${i}`, name),
+      );
       return;
     }
     put(col, value);
@@ -2453,7 +2365,7 @@ export class BulkImportStore {
     const perPhoto = [...columns].filter(
       (col) =>
         !isPhotoSlotColumn(col) &&
-        (isSlotColumn(col) || /^Encounter\.(keyword|quality)\d+$/.test(col)) &&
+        isPerPhotoColumn(col) &&
         !this._columnsDef.includes(col),
     );
     const at = this._columnsDef.indexOf(PHOTO0);
@@ -2482,33 +2394,6 @@ export class BulkImportStore {
     this.revalidate();
   }
 
-  validateRow(rowIndex) {
-    const row = this._spreadsheetData[rowIndex];
-    const errors = {};
-    const warnings = {};
-
-    this._columnsDef.forEach((col) => {
-      const value = String(row[col] ?? "");
-      const rules = this._validationRules[col];
-
-      if (!rules) return;
-
-      let error = "";
-      if (rules.required && !value.trim()) {
-        error = "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD";
-      } else if (rules.validate && !rules.validate(value, rowIndex)) {
-        error =
-          typeof rules.message === "function"
-            ? rules.message(value, rowIndex)
-            : rules.message || "Invalid format";
-      }
-
-      if (error) errors[col] = error;
-    });
-
-    return { errors, warnings };
-  }
-
   validateSpreadsheet() {
     if (this._cachedValidation) {
       return this._cachedValidation;
@@ -2518,7 +2403,8 @@ export class BulkImportStore {
     const warnings = {};
     const knownColumnCache = {}; // grouped rows: the server's lookup
     const legacyKnownCache = {}; // ungrouped rows: also the page's recognition, as before
-    const { keyOfRow } = this.groups;
+    const groups = this.groups;
+    const { keyOfRow } = groups;
     const anyGrouped = keyOfRow.some((key) => key !== null);
     const dateColumns = Object.keys(this.dateDisplayMap);
     // on a grouped row these cells are checked on the group's merged values instead
@@ -2651,6 +2537,7 @@ export class BulkImportStore {
     // cell's own error, except the shown-but-unparsed date text, which the raw cells lack
     if (anyGrouped) {
       const groupErrors = checkGroups(this._rawData, {
+        groups,
         tables: this._groupTables,
         types: this.groupTypes,
         measurementNames: this._groupTables.measurementNames,

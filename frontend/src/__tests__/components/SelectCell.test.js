@@ -15,9 +15,6 @@ const storeMock = () => ({
   spreadsheetData: [{}],
   updateCellValue: jest.fn(),
   revalidate: jest.fn(),
-  validateRow: jest.fn(() => ({ errors: {}, warnings: {} })),
-  mergeValidationError: jest.fn(),
-  mergeValidationWarning: jest.fn(),
   setApplyToAllRowModalShow: jest.fn(),
 });
 
@@ -39,7 +36,6 @@ describe("SelectCell", () => {
     const store = storeMock();
     pick(store, "Encounter.genus");
     expect(store.revalidate).toHaveBeenCalledTimes(1);
-    expect(store.validateRow).not.toHaveBeenCalled();
   });
 
   test("every other column revalidates the whole sheet too", () => {
@@ -51,7 +47,5 @@ describe("SelectCell", () => {
       "Giraffa giraffa",
     );
     expect(store.revalidate).toHaveBeenCalledTimes(1);
-    expect(store.validateRow).not.toHaveBeenCalled();
-    expect(store.mergeValidationError).not.toHaveBeenCalled();
   });
 });

@@ -46,7 +46,7 @@ export const javaTrim = (val) => {
   return text.slice(start, end);
 };
 
-const isBlank = (val) => javaTrim(val) === "";
+export const isBlank = (val) => javaTrim(val) === "";
 
 // mirrors BulkValidator.parseBbox: four Java ints x,y,width,height with x,y >= 0, width,height >= 1
 const hasNonAscii = (text) =>

@@ -252,7 +252,7 @@ describe("bulk-import dates on submit", () => {
       1,
     );
     store.updateCellValue(0, "Encounter.dateInMilliseconds", " 1700000000000 ");
-    expect(store.validateRow(0).errors).not.toHaveProperty(
+    expect(store.validateSpreadsheet().errors[0] ?? {}).not.toHaveProperty(
       "Encounter.dateInMilliseconds",
     );
     const { at } = await submit(store);
@@ -273,9 +273,11 @@ describe("bulk-import dates on submit", () => {
       "Encounter.dateInMilliseconds",
       "-9223372036854775809",
     );
-    expect(store.validateRow(0).errors["Encounter.dateInMilliseconds"]).toBe(
-      "BULKIMPORT_ERROR_INVALID_INVALIDDATEMILLISECONDS",
-    );
+    expect(
+      (store.validateSpreadsheet().errors[0] ?? {})[
+        "Encounter.dateInMilliseconds"
+      ],
+    ).toBe("BULKIMPORT_ERROR_INVALID_INVALIDDATEMILLISECONDS");
   });
 
   test("a header-only sheet does not enable Next", async () => {
@@ -308,7 +310,9 @@ describe("bulk-import dates on submit", () => {
     );
     store.updateCellValue(0, "Encounter.year", "2021-03-04T9");
     // the date cell accepts it...
-    expect(store.validateRow(0).errors).not.toHaveProperty("Encounter.year");
+    expect(store.validateSpreadsheet().errors[0] ?? {}).not.toHaveProperty(
+      "Encounter.year",
+    );
     const { payload, at } = await submit(store);
     // ...and write-back reads the same parts
     expect(store.rawData[0]).toMatchObject({
