@@ -740,6 +740,21 @@ function checkDependencies(rows, members, ctx) {
     }
   }
 
+  // each supplied calendar part is read with Integer.valueOf, which does not trim: a part
+  // that is not an exact integer is an error on the date cell, before the merged date
+  const calendar = new Set(tables.calendar || []);
+  for (const r of members) {
+    for (const [col, v] of Object.entries(rows[r] || {})) {
+      if (
+        calendar.has(col) &&
+        !isBlank(v) &&
+        javaIntToken(String(v), { exact: true }) === "invalid"
+      ) {
+        add(r, col, "BULKIMPORT_ERROR_INVALID_DATEFORMAT", {});
+      }
+    }
+  }
+
   // date: the merged year, month and day form a real date that is not in the future
   const parts = [YEAR, MONTH, DAY];
   if (!dateMix && settled(parts) && parts.some((p) => p in merged)) {

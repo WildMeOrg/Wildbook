@@ -735,6 +735,31 @@ describe("grouped validation", () => {
     expect(store.validationErrors[1]?.[MILLIS]).toBeUndefined();
   });
 
+  test("a grouped calendar part is read as Java reads it: no trimming", async () => {
+    const store = await parse(
+      `${BASE},${A0},Encounter.month\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,a.jpg,1\n" +
+        ",2020,Megaptera,novaeangliae,L1,b.jpg,1\n",
+      2,
+      { uploaded: ["a.jpg", "b.jpg"] },
+    );
+    store.revalidate();
+    expect(store.validationErrors).toEqual({});
+    // as an .xlsx text cell gives it: the grouped row sends " 2020 ", which Java rejects
+    store._rawData[0][YEAR] = " 2020 ";
+    store._rawData[0]["Encounter.month"] = "1 ";
+    store.revalidate();
+    expect(store.validationErrors[0]).toEqual({
+      [YEAR]: { id: INVALID_DATE, values: {} },
+    });
+    expect(isReadyToImport(store)).toBe(false);
+    // a whole-number part with no spaces is fine
+    store._rawData[0][YEAR] = "2020";
+    store._rawData[0]["Encounter.month"] = 1;
+    store.revalidate();
+    expect(store.validationErrors).toEqual({});
+  });
+
   test("grouped project pairs are paired by index number, not header text", async () => {
     const PREFIX = "Encounter.project00.projectIdPrefix";
     const NAME = "Encounter.project0.researchProjectName";
