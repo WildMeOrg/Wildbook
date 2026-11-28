@@ -1,0 +1,179 @@
+// Bulk-import group keys (#1789): which rows share an encounter, how the page compares their
+// values (mirrors the server's GroupCollapse), and where server issues show in the grid.
+import { javaTrim, isSlotColumn, javaIntToken } from "./bulkImportSlots";
+import { normalizeHeader, datePrefixOf } from "./bulkImportHeaders";
+
+export { javaIntToken };
+
+export const GROUP_KEY = "Encounter.groupKey";
+export const ID_COLUMNS = ["Encounter.id", "Encounter.catalogNumber"];
+export const TEXT_KEY_COLUMNS = [GROUP_KEY, ...ID_COLUMNS];
+
+// maps only A-Z to a-z (identical to the server's GroupCollapse.foldKey)
+export const foldGroupKey = (text) =>
+  String(text ?? "").replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+
+export const groupKeyOf = (row) => {
+  const key = javaTrim(String(row?.[GROUP_KEY] ?? ""));
+  return key === "" ? null : key;
+};
+
+export const buildGroups = (rows) => {
+  const keyOfRow = [];
+  const membersByKey = new Map();
+  (rows || []).forEach((row, i) => {
+    const key = groupKeyOf(row);
+    if (key === null) {
+      keyOfRow.push(null);
+      return;
+    }
+    const folded = foldGroupKey(key);
+    keyOfRow.push(folded);
+    if (!membersByKey.has(folded)) membersByKey.set(folded, []);
+    membersByKey.get(folded).push(i);
+  });
+  return { keyOfRow, membersByKey };
+};
+
+export const isPerPhotoColumn = (col) =>
+  isSlotColumn(col) || /^Encounter\.(keyword|quality)\d+$/.test(col);
+
+const PHOTO_FILENAME_RE = /^Encounter\.mediaAsset\d+$/;
+const COORDINATE_RE = /^(Encounter|Sighting)\.(decimal)?(Latitude|Longitude)$/i;
+const MILLIS_RE = /(Millis|Milliseconds|InMilliseconds)$/i;
+const MEASUREMENT_RE = /^Encounter\.measurement/i;
+
+const isCoordinate = (field) => COORDINATE_RE.test(field);
+const isDatePart = (field) =>
+  datePrefixOf(field) !== null || /^(Encounter|Sighting)\.seconds$/.test(field);
+
+// the text the server keeps for a cell, so equal stored forms mean equal values
+export const storedForm = (field, v, types) => {
+  const text = String(v ?? "");
+  if (PHOTO_FILENAME_RE.test(field)) return text;
+  if (ID_COLUMNS.includes(field)) return javaTrim(text).toLowerCase();
+  const kind = types?.[field];
+  if (
+    kind === "int" ||
+    kind === "double" ||
+    isCoordinate(field) ||
+    isDatePart(field) ||
+    MILLIS_RE.test(field) ||
+    MEASUREMENT_RE.test(field)
+  ) {
+    const trimmed = javaTrim(text);
+    const n = Number(trimmed);
+    return trimmed !== "" && Number.isFinite(n) ? String(n) : trimmed;
+  }
+  return text;
+};
+
+export const sameValue = (fieldA, a, fieldB, b, types) =>
+  storedForm(fieldA, a, types) === storedForm(fieldB, b, types);
+
+const nonBlankColumns = (row) =>
+  Object.keys(row || {}).filter((col) => javaTrim(row[col]) !== "");
+
+export const sameCompoundSet = (rowA, rowB, types) => {
+  const a = nonBlankColumns(rowA);
+  const b = nonBlankColumns(rowB);
+  if (a.length !== b.length) return false;
+  const inB = new Set(b);
+  return a.every(
+    (col) => inB.has(col) && sameValue(col, rowA[col], col, rowB[col], types),
+  );
+};
+
+export const DISPLAY_COLUMN_OF = {
+  "Encounter.specificEpithet": "Encounter.genus",
+  "Encounter.decimalLongitude": "Encounter.decimalLatitude",
+  "Encounter.longitude": "Encounter.latitude",
+  "Sighting.decimalLongitude": "Sighting.decimalLatitude",
+};
+
+const COORDINATE_DISPLAY_COLUMNS = [
+  "Encounter.decimalLatitude",
+  "Encounter.latitude",
+  "Sighting.decimalLatitude",
+];
+
+// the grid column that shows a field, or null when the grid shows nothing for it
+export const displayColumnFor = (fieldName, ctx, rowNumber) => {
+  if (fieldName == null) return null;
+  const columnsDef = ctx?.columnsDef || [];
+  const field = normalizeHeader(String(fieldName));
+  if (datePrefixOf(field) !== null) {
+    const col = ctx.dateDisplayColumnFor?.(field) ?? null;
+    if (col) return col;
+  }
+  if (columnsDef.includes(field)) return field;
+  const candidates = [DISPLAY_COLUMN_OF[field]];
+  if (isCoordinate(field)) candidates.push(...COORDINATE_DISPLAY_COLUMNS);
+  const shown = candidates.find((c) => c && columnsDef.includes(c));
+  if (shown) return shown;
+  if (isPerPhotoColumn(field)) {
+    if (ctx.photoDisplayColumnFor) {
+      return ctx.photoDisplayColumnFor(rowNumber, fieldName) ?? null;
+    }
+    return ctx.keepsPhotoSlots ? field : "Encounter.mediaAsset0";
+  }
+  return null;
+};
+
+const GENERIC_ID = "BULKIMPORT_SERVER_ERROR";
+
+// Places server issues on grid cells. `issues` are the objects themselves (never indexes), so
+// callers can filter their own array by reference.
+export const mapServerIssues = (issues, ctx) => {
+  const cells = {};
+  const unplaced = [];
+  const place = (row, col, issue) => {
+    if (!cells[row]) cells[row] = {};
+    if (!cells[row][col]) {
+      cells[row][col] = { id: GENERIC_ID, values: {}, issues: [] };
+    }
+    const cell = cells[row][col];
+    if (!cell.issues.includes(issue)) cell.issues.push(issue);
+  };
+  for (const issue of issues || []) {
+    let placed = false;
+    const hasRow = typeof issue.rowNumber === "number";
+    const fields = Array.isArray(issue.fieldNames)
+      ? issue.fieldNames
+      : issue.fieldName
+        ? [issue.fieldName]
+        : [];
+    if (hasRow) {
+      for (const f of fields) {
+        const col = displayColumnFor(f, ctx, issue.rowNumber);
+        if (col) {
+          place(issue.rowNumber, col, issue);
+          placed = true;
+        }
+      }
+    }
+    if (!placed && issue.filename) {
+      const rowIdx = hasRow
+        ? [issue.rowNumber]
+        : (ctx.rows || []).map((_, i) => i);
+      for (const r of rowIdx) {
+        for (const col of ctx.photoColumns || []) {
+          const names = ctx.photoNames(ctx.rows?.[r]?.[col]) || [];
+          if (names.includes(issue.filename)) {
+            place(r, col, issue);
+            placed = true;
+          }
+        }
+      }
+    }
+    if (!placed) unplaced.push(issue);
+  }
+  for (const byCol of Object.values(cells)) {
+    for (const cell of Object.values(byCol)) {
+      const details = cell.issues.map((i) => i.details ?? "").join("; ");
+      const withKey = cell.issues.find((i) => i.groupKey != null);
+      cell.values = { details, groupKey: withKey?.groupKey ?? "none" };
+    }
+  }
+  return { cells, unplaced };
+};

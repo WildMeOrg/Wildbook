@@ -52,6 +52,15 @@ const isBlank = (val) => javaTrim(val) === "";
 const hasNonAscii = (text) =>
   Array.from(String(text)).some((ch) => ch.charCodeAt(0) > 0x7f);
 
+// mirrors Java Integer.parseInt on one token: "defer" when non-ASCII (the server decides)
+export const javaIntToken = (part) => {
+  const text = javaTrim(part);
+  if (hasNonAscii(text)) return "defer";
+  if (!/^[+-]?\d+$/.test(text)) return "invalid";
+  const n = Number(text);
+  return n < INT_MIN || n > INT_MAX ? "invalid" : "valid";
+};
+
 export const isValidBbox = (val) => {
   if (isBlank(val)) return true;
   if (hasNonAscii(val)) return true; // e.g. full-width digits: the server decides
@@ -59,11 +68,10 @@ export const isValidBbox = (val) => {
   if (parts.length !== 4) return false;
   const nums = [];
   for (const part of parts) {
-    const text = javaTrim(part);
-    if (!/^[+-]?\d+$/.test(text)) return false;
-    const n = Number(text);
-    if (n < INT_MIN || n > INT_MAX) return false;
-    nums.push(n);
+    const kind = javaIntToken(part);
+    if (kind === "invalid") return false;
+    if (kind === "defer") return true;
+    nums.push(Number(javaTrim(part)));
   }
   return nums[0] >= 0 && nums[1] >= 0 && nums[2] >= 1 && nums[3] >= 1;
 };
