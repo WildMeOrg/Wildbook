@@ -15,8 +15,12 @@ import {
 import {
   dateDisplayMapFor,
   findHeaderCollision,
+  formatDate,
+  getLatLong,
   hasAnyValue,
   normalizeHeader,
+  photoListDisplay,
+  speciesDisplay,
   YEAR_COLUMNS,
 } from "./bulkImportHeaders";
 
@@ -150,6 +154,8 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
             ? col in dateDisplayMap
             : userUploadedCols.has(col),
         );
+        // the comma-joined photo cell until a row gets a group key
+        store.setPhotoSlotsKept(false);
         store.setColumnsDef([...includedSpecified, ...remaining]);
         if (
           !store.columnsDef.includes("Encounter.mediaAsset0") &&
@@ -161,52 +167,6 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
 
         store.applyDynamicValidationRules();
 
-        const formatDate = (year, month, day, hour, minute) => {
-          const pad2 = (s) =>
-            s != null && s !== "" ? String(s).padStart(2, "0") : "";
-
-          const y = String(year);
-          const m = pad2(month);
-          const d = pad2(day);
-          const hh = pad2(hour);
-          const mm = pad2(minute);
-
-          let result = y;
-
-          if ((month != null && month !== "") || (day != null && day !== "")) {
-            result += "-" + m;
-            if (day != null && day !== "") {
-              result += "-" + d;
-            }
-          }
-
-          if (
-            (hour != null && hour !== "") ||
-            (minute != null && minute !== "")
-          ) {
-            result += "T" + hh;
-            if (minute != null && minute !== "") {
-              result += ":" + mm;
-            }
-          }
-
-          return result;
-        };
-
-        const getLatLong = (lat, lon) => {
-          const hasLat = lat !== undefined && lat !== null && lat !== "";
-          const hasLon = lon !== undefined && lon !== null && lon !== "";
-
-          if (hasLat && hasLon) {
-            return `${lat}, ${lon}`;
-          } else if (hasLat) {
-            return `${lat}, `;
-          } else if (hasLon) {
-            return `, ${lon}`;
-          } else {
-            return "";
-          }
-        };
         const processChunk = () => {
           try {
             const chunk = allJsonData.slice(
@@ -215,17 +175,7 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
             );
             const normalizedChunk = chunk.map((row) => {
               const normalizedRow = { ...row };
-              const mediaAssets = mediaAssetsCols
-                .filter((v) => row[v] != null && row[v] !== "")
-                .map((col) => {
-                  const mediaAsset =
-                    typeof row[col] === "string"
-                      ? row[col].trim()
-                      : String(row[col] ?? "").trim();
-                  return mediaAsset;
-                })
-                .filter((v) => v !== "")
-                .join(", ");
+              const mediaAssets = photoListDisplay(row, mediaAssetsCols);
               if (mediaAssets) {
                 normalizedRow["Encounter.mediaAsset0"] = mediaAssets;
               }
@@ -267,11 +217,10 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
                 );
               });
 
-              const genus = String(row["Encounter.genus"] ?? "").trim();
-              const specific = String(
-                row["Encounter.specificEpithet"] ?? "",
-              ).trim();
-              const genusCombined = [genus, specific].filter(Boolean).join(" ");
+              const genusCombined = speciesDisplay(
+                row["Encounter.genus"],
+                row["Encounter.specificEpithet"],
+              );
               if (genusCombined) {
                 normalizedRow["Encounter.genus"] = genusCombined;
               }

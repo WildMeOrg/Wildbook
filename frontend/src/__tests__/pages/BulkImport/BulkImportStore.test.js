@@ -1,7 +1,16 @@
 import BulkImportStore from "../../../pages/BulkImport/BulkImportStore";
 import { dateDisplayMapFor } from "../../../pages/BulkImport/bulkImportHeaders";
 import { PRODUCTION_SYNONYMS } from "../../../__fixtures__/productionSynonyms";
-import { uploadCsv } from "../../../__fixtures__/bulkImportUpload";
+import React from "react";
+import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
+import { startImport, uploadCsv } from "../../../__fixtures__/bulkImportUpload";
+import {
+  INDEXABLE,
+  SPECIES,
+  groupSiteData,
+  groupStore,
+} from "../../../__fixtures__/bulkImportGroupSettings";
+import { useSiteSettings } from "../../../SiteSettingsContext";
 
 jest.mock("@flowjs/flow.js", () => {
   return jest.fn().mockImplementation(() => ({
@@ -15,6 +24,24 @@ jest.mock("@flowjs/flow.js", () => {
     pause: jest.fn(),
     resume: jest.fn(),
   }));
+});
+
+jest.mock("../../../models/bulkImport/usePostBulkImport");
+jest.mock("../../../SiteSettingsContext", () => ({
+  useSiteSettings: jest.fn(),
+}));
+jest.mock("antd/es/tree-select", () => {
+  const TreeSelect = () => <div data-testid="tree-select" />;
+  TreeSelect.displayName = "TreeSelect";
+  return TreeSelect;
+});
+
+const submitMock = jest.fn();
+beforeEach(() => {
+  submitMock.mockReset();
+  submitMock.mockResolvedValue({ status: 200, data: { bulkImportId: "b1" } });
+  usePostBulkImport.mockReturnValue({ submit: submitMock, isLoading: false });
+  useSiteSettings.mockReturnValue({ data: groupSiteData() });
 });
 
 jest.setTimeout(30000);
@@ -221,12 +248,10 @@ describe("BulkImportStore tests part 1", () => {
     expect(vr.c).toHaveProperty("validate");
   });
 
-  test("applyToAllRows sets modal show flag and updates rows", () => {
+  test("applyToAllRows updates every row", () => {
     store._spreadsheetData = [{ col1: "x" }, { col1: "y" }];
     store._rawData = [{ col1: "x" }, { col1: "y" }];
-    store._applyToAllRowModalShow = false;
     store.applyToAllRows("col1", "Z");
-    expect(store.applyToAllRowModalShow).toBe(true);
     expect(store.spreadsheetData).toEqual([{ col1: "Z" }, { col1: "Z" }]);
     expect(store.rawData).toEqual([{ col1: "Z" }, { col1: "Z" }]);
   });
@@ -338,7 +363,7 @@ describe("BulkImportStore tests part 1", () => {
     await expect(store.generateThumbnailsForFirst50()).resolves.toBeUndefined();
   });
 
-  test("updateRawFromNormalizedRow handles date year only", () => {
+  test("committing a year-only date blanks the other date parts", () => {
     store._rawColumns = [
       "Encounter.year",
       "Encounter.month",
@@ -346,7 +371,7 @@ describe("BulkImportStore tests part 1", () => {
       "Encounter.hour",
       "Encounter.minutes",
     ];
-    store._spreadsheetData = [{ "Encounter.year": "2025" }];
+    store._spreadsheetData = [{ "Encounter.year": "0-01-02T03:04" }];
     store._rawData = [
       {
         "Encounter.year": 0,
@@ -356,7 +381,7 @@ describe("BulkImportStore tests part 1", () => {
         "Encounter.minutes": 4,
       },
     ];
-    store.updateRawFromNormalizedRow();
+    expect(store.updateCellValue(0, "Encounter.year", "2025")).toBe(true);
     const raw = store._rawData[0];
     expect(raw["Encounter.year"]).toBe(2025);
     expect(raw["Encounter.month"]).toBe("");
@@ -365,52 +390,53 @@ describe("BulkImportStore tests part 1", () => {
     expect(raw["Encounter.minutes"]).toBe("");
   });
 
-  test("updateRawFromNormalizedRow splits genus and epithet", () => {
-    store._spreadsheetData = [{ "Encounter.genus": "Genus species" }];
+  test("committing a species splits genus and epithet", () => {
+    store._spreadsheetData = [{}];
     store._rawData = [{}];
-    store.updateRawFromNormalizedRow();
+    store.updateCellValue(0, "Encounter.genus", "Genus species");
     expect(store._rawData[0]["Encounter.genus"]).toBe("Genus");
     expect(store._rawData[0]["Encounter.specificEpithet"]).toBe("species");
   });
 
-  test("updateRawFromNormalizedRow transforms mediaAsset0 correctly", () => {
-    store._spreadsheetData = [{ "Encounter.mediaAsset0": "img1,img2" }];
+  test("committing a photo list renumbers the photo slots", () => {
+    store._spreadsheetData = [{ "Encounter.mediaAsset0": "old0, old1" }];
     store._rawData = [
-      { "Encounter.mediaAsset0": "old0", "Encounter.mediaAsset1": "old1" },
+      {
+        "Encounter.mediaAsset0": "old0",
+        "Encounter.mediaAsset1": "old1",
+        "Encounter.mediaAsset2": "old2",
+      },
     ];
-    store.updateRawFromNormalizedRow();
+    store.updateCellValue(0, "Encounter.mediaAsset0", "img1,img2");
     const raw = store._rawData[0];
     expect(raw["Encounter.mediaAsset0"]).toBe("img1");
     expect(raw["Encounter.mediaAsset1"]).toBe("img2");
+    expect(raw).not.toHaveProperty("Encounter.mediaAsset2");
   });
 
-  test("updateRawFromNormalizedRow splits decimalLatitude", () => {
-    store._spreadsheetData = [{ "Encounter.decimalLatitude": "12.3,45.6" }];
+  test("committing a coordinate pair splits latitude and longitude", () => {
+    store._spreadsheetData = [{}];
     store._rawData = [{}];
-    store.updateRawFromNormalizedRow();
+    store.updateCellValue(0, "Encounter.decimalLatitude", "12.3,45.6");
     expect(store._rawData[0]["Encounter.decimalLatitude"]).toBe("12.3");
     expect(store._rawData[0]["Encounter.decimalLongitude"]).toBe("45.6");
   });
 
-  test("isDynamicKnownColumn covers various patterns", () => {
+  test("isKnownColumn covers the site's indexed fields and labeled keywords", () => {
+    store.setIndexableFields(INDEXABLE);
     store._labeledKeywordAllowedKeys = ["foo", "bar"];
     store._labeledKeywordAllowedPairs = { foo: ["v"], bar: ["v2"] };
-    expect(store.isDynamicKnownColumn("Encounter.keyword10")).toBe(true);
-    expect(store.isDynamicKnownColumn("Encounter.mediaAsset5.keywords")).toBe(
+    expect(store.isKnownColumn("Encounter.keyword10")).toBe(true);
+    expect(store.isKnownColumn("Encounter.mediaAsset5.keywords")).toBe(true);
+    expect(store.isKnownColumn("Encounter.mediaAsset5.foo")).toBe(true);
+    expect(store.isKnownColumn("Encounter.mediaAsset5.baz")).toBe(false);
+    expect(store.isKnownColumn("Encounter.submitter3.affiliation")).toBe(true);
+    expect(store.isKnownColumn("Encounter.informOther1.emailAddress")).toBe(
       true,
     );
-    expect(store.isDynamicKnownColumn("Encounter.mediaAsset5.foo")).toBe(true);
-    expect(store.isDynamicKnownColumn("Encounter.mediaAsset5.baz")).toBe(false);
-    expect(store.isDynamicKnownColumn("Encounter.photographer2.fullName")).toBe(
-      true,
-    );
-    expect(store.isDynamicKnownColumn("Encounter.submitter3.affiliation")).toBe(
-      true,
-    );
-    expect(
-      store.isDynamicKnownColumn("Encounter.informOther1.emailAddress"),
-    ).toBe(true);
-    expect(store.isDynamicKnownColumn("Encounter.unknown")).toBe(false);
+    // not an indexable field on the server (BulkValidator.FIELD_NAMES_INDEXABLE)
+    expect(store.isKnownColumn("Encounter.photographer2.fullName")).toBe(false);
+    expect(store.isKnownColumn("Encounter.unknown")).toBe(false);
   });
 
   test("applyDynamicValidationRules adds rules for dynamic columns", () => {
@@ -541,51 +567,38 @@ describe("BulkImportStore tests part 1", () => {
     await expect(store.generateThumbnailsForFirst50()).resolves.toBeUndefined();
   });
 
-  test("updateRawFromNormalizedRow handles year, genus, mediaAsset0, decimalLatitude", () => {
-    store._rawColumns = [
-      "Encounter.year",
-      "Encounter.month",
-      "Encounter.day",
-      "Encounter.hour",
-      "Encounter.minutes",
-    ];
-    store._spreadsheetData = [{ "Encounter.year": "2025" }];
-    store._rawData = [
-      {
-        "Encounter.year": 0,
-        "Encounter.month": 1,
-        "Encounter.day": 2,
-        "Encounter.hour": 3,
-        "Encounter.minutes": 4,
-      },
-    ];
-    store.updateRawFromNormalizedRow();
-    const raw0 = store._rawData[0];
-    expect(raw0["Encounter.year"]).toBe(2025);
-    expect(raw0["Encounter.month"]).toBe("");
-    expect(raw0["Encounter.day"]).toBe("");
-    expect(raw0["Encounter.hour"]).toBe("");
-    expect(raw0["Encounter.minutes"]).toBe("");
-
-    store._spreadsheetData = [{ "Encounter.genus": "G S" }];
-    store._rawData = [{}];
-    store.updateRawFromNormalizedRow();
-    expect(store._rawData[0]["Encounter.genus"]).toBe("G");
-    expect(store._rawData[0]["Encounter.specificEpithet"]).toBe("S");
-
-    store._spreadsheetData = [{ "Encounter.mediaAsset0": "i1,i2" }];
-    store._rawData = [
-      { "Encounter.mediaAsset0": "", "Encounter.mediaAsset1": "" },
-    ];
-    store.updateRawFromNormalizedRow();
-    expect(store._rawData[0]["Encounter.mediaAsset0"]).toBe("i1");
-    expect(store._rawData[0]["Encounter.mediaAsset1"]).toBe("i2");
-
-    store._spreadsheetData = [{ "Encounter.decimalLatitude": "9.1,8.2" }];
-    store._rawData = [{}];
-    store.updateRawFromNormalizedRow();
-    expect(store._rawData[0]["Encounter.decimalLatitude"]).toBe("9.1");
-    expect(store._rawData[0]["Encounter.decimalLongitude"]).toBe("8.2");
+  test("edited year, species, photos and coordinates reach the POST", async () => {
+    const parsed = groupStore();
+    parsed._uploadedImages = ["i1", "i2"];
+    await uploadCsv(
+      "Encounter.year,Encounter.month,Encounter.genus,Encounter.specificEpithet," +
+        "Encounter.locationID,Encounter.decimalLatitude,Encounter.decimalLongitude," +
+        "Encounter.mediaAsset0,Encounter.mediaAsset1\n" +
+        "2020,5,Tursiops,truncatus,L1,1,2,x.jpg,\n",
+      1,
+      parsed,
+      { unmount: true },
+    );
+    const columns = [...parsed.rawColumns];
+    expect(parsed.updateCellValue(0, "Encounter.year", "2025")).toBe(true);
+    expect(parsed.updateCellValue(0, "Encounter.genus", SPECIES)).toBe(true);
+    expect(parsed.updateCellValue(0, "Encounter.mediaAsset0", "i1, i2")).toBe(
+      true,
+    );
+    expect(
+      parsed.updateCellValue(0, "Encounter.decimalLatitude", "9.1, 8.2"),
+    ).toBe(true);
+    parsed.revalidate();
+    const { fieldNames, at } = await startImport(parsed, submitMock);
+    expect(fieldNames).toEqual(columns);
+    expect(at(0, "Encounter.year")).toBe(2025);
+    expect(at(0, "Encounter.month")).toBe("");
+    expect(at(0, "Encounter.genus")).toBe("Megaptera");
+    expect(at(0, "Encounter.specificEpithet")).toBe("novaeangliae");
+    expect(at(0, "Encounter.mediaAsset0")).toBe("i1");
+    expect(at(0, "Encounter.mediaAsset1")).toBe("i2");
+    expect(at(0, "Encounter.decimalLatitude")).toBe("9.1");
+    expect(at(0, "Encounter.decimalLongitude")).toBe("8.2");
   });
 
   test("handles Sighting.year with full datetime down to seconds", () => {
@@ -597,7 +610,7 @@ describe("BulkImportStore tests part 1", () => {
       "Sighting.minutes",
       "Sighting.seconds",
     ];
-    store._spreadsheetData = [{ "Encounter.year": "2022-05-10T14:30" }];
+    store._spreadsheetData = [{}];
     store._rawData = [
       {
         "Sighting.year": 0,
@@ -608,7 +621,7 @@ describe("BulkImportStore tests part 1", () => {
         "Sighting.seconds": 5,
       },
     ];
-    store.updateRawFromNormalizedRow();
+    store.updateCellValue(0, "Encounter.year", "2022-05-10T14:30");
     const raw = store._rawData[0];
     expect(raw["Sighting.year"]).toBe(2022);
     expect(raw["Sighting.month"]).toBe(5);
@@ -650,44 +663,6 @@ describe("BulkImportStore tests part 1", () => {
       {},
     );
     await expect(store.generateThumbnailsForFirst50()).resolves.toBeUndefined();
-  });
-
-  test("updateRawFromNormalizedRow various transforms", () => {
-    store._rawColumns = [
-      "Encounter.year",
-      "Encounter.month",
-      "Encounter.day",
-      "Encounter.hour",
-      "Encounter.minutes",
-    ];
-    store._spreadsheetData = [{ "Encounter.year": "2020" }];
-    store._rawData = [
-      {
-        "Encounter.year": 0,
-        "Encounter.month": 1,
-        "Encounter.day": 1,
-        "Encounter.hour": 1,
-        "Encounter.minutes": 1,
-      },
-    ];
-    store.updateRawFromNormalizedRow();
-    const r0 = store._rawData[0];
-    expect(r0["Encounter.year"]).toBe(2020);
-    expect(r0["Encounter.month"]).toBe("");
-    store._spreadsheetData = [{ "Encounter.genus": "G E" }];
-    store._rawData = [{}];
-    store.updateRawFromNormalizedRow();
-    expect(store._rawData[0]["Encounter.genus"]).toBe("G");
-    store._spreadsheetData = [{ "Encounter.mediaAsset0": "a,b" }];
-    store._rawData = [
-      { "Encounter.mediaAsset0": "", "Encounter.mediaAsset1": "" },
-    ];
-    store.updateRawFromNormalizedRow();
-    expect(store._rawData[0]["Encounter.mediaAsset1"]).toBe("b");
-    store._spreadsheetData = [{ "Encounter.decimalLatitude": "1,2" }];
-    store._rawData = [{}];
-    store.updateRawFromNormalizedRow();
-    expect(store._rawData[0]["Encounter.decimalLongitude"]).toBe("2");
   });
 
   test("validateMediaAssetColumnsOnly flags required and invalid", () => {
@@ -955,10 +930,10 @@ describe("BulkImportStore file-tree and triggerUpload branches", () => {
     expect(store._onAllFilesParsed).not.toHaveBeenCalled();
   });
 
-  test("updateRawFromNormalizedRow splits Sighting.decimalLatitude correctly", () => {
-    store._spreadsheetData = [{ "Sighting.decimalLatitude": "1.2,3.4" }];
+  test("committing a Sighting coordinate pair splits it", () => {
+    store._spreadsheetData = [{}];
     store._rawData = [{}];
-    store.updateRawFromNormalizedRow();
+    store.updateCellValue(0, "Sighting.decimalLatitude", "1.2,3.4");
     expect(store._rawData[0]["Sighting.decimalLatitude"]).toBe("1.2");
     expect(store._rawData[0]["Sighting.decimalLongitude"]).toBe("3.4");
   });
@@ -994,7 +969,6 @@ describe("BulkImportStore dates keep their source columns", () => {
         "Encounter.genus": "Tursiops",
       },
     ];
-    store.updateRawFromNormalizedRow();
     expect(
       store.submittableColumns.filter((c) =>
         /\.(year|month|day|hour|minutes|seconds)$/.test(c),
@@ -1006,15 +980,14 @@ describe("BulkImportStore dates keep their source columns", () => {
     store._rawColumns = ["Encounter.year"];
     store._spreadsheetData = [{ "Encounter.year": "2025" }];
     store._rawData = [{ "Encounter.year": 2025 }];
-    store.updateRawFromNormalizedRow();
     expect(store.submittableColumns).toEqual(["Encounter.year"]);
   });
 
   test("edited datetime adds hour and minutes, never seconds", () => {
     store._rawColumns = ["Encounter.year"];
-    store._spreadsheetData = [{ "Encounter.year": "2022-05-10T14:30" }];
+    store._spreadsheetData = [{ "Encounter.year": "2022" }];
     store._rawData = [{ "Encounter.year": 2022 }];
-    store.updateRawFromNormalizedRow();
+    store.updateCellValue(0, "Encounter.year", "2022-05-10T14:30");
     expect(store.submittableColumns).toEqual(
       expect.arrayContaining([
         "Encounter.month",
@@ -1032,7 +1005,6 @@ describe("BulkImportStore dates keep their source columns", () => {
     store._spreadsheetData = [{ "Encounter.year": "2021" }];
     store._rawData = [{ "Encounter.year": 2021, "Encounter.genus": "T" }];
     store.updateCellValue(0, "Encounter.year", "2021-03");
-    store.updateRawFromNormalizedRow();
     expect(store.submittableColumns).toEqual([
       "Encounter.year",
       "Encounter.genus",
@@ -1040,7 +1012,6 @@ describe("BulkImportStore dates keep their source columns", () => {
     ]);
     // e.g. the POST failed; the user changes the date back and retries
     store.updateCellValue(0, "Encounter.year", "2021");
-    store.updateRawFromNormalizedRow();
     expect(store.submittableColumns).toEqual([
       "Encounter.year",
       "Encounter.genus",
@@ -1109,15 +1080,15 @@ describe("BulkImportStore dates keep their source columns", () => {
     // each display cell is edited; each edit lands on its own prefix only
     store.updateCellValue(0, "Encounter.year", "2019-07-08");
     store.updateCellValue(0, "Sighting.year", "2018-02");
-    store.updateRawFromNormalizedRow();
     expect(store._rawData[0]).toMatchObject({
       "Encounter.year": 2019,
       "Encounter.month": 7,
       "Encounter.day": 8,
       "Sighting.year": 2018,
       "Sighting.month": 2,
-      "Sighting.day": "",
     });
+    // a blank part the row and the headers lack is not added
+    expect(store._rawData[0]).not.toHaveProperty("Sighting.day");
     expect(store.dateDisplayColumnFor("Sighting.month")).toBe("Sighting.year");
     expect(store.dateDisplayColumnFor("Encounter.day")).toBe("Encounter.year");
   });
@@ -1216,7 +1187,6 @@ describe("BulkImportStore dates keep their source columns", () => {
       ],
     });
     expect(store.dateDisplayMap).toEqual({ "Encounter.year": "Encounter" });
-    store.updateRawFromNormalizedRow();
     expect(
       store.submittableColumns.filter((c) => c.startsWith("Sighting.")),
     ).toEqual([]);
@@ -1229,14 +1199,9 @@ describe("BulkImportStore dates keep their source columns", () => {
       "Encounter.genus",
       "Encounter.mediaAsset0",
     ]);
-    expect(store.submittableColumns).toEqual(
-      expect.arrayContaining(["Encounter.month", "Encounter.day"]),
-    );
-    expect(store._rawData[0]).toMatchObject({
-      "Encounter.year": 2021,
-      "Encounter.month": 3,
-      "Encounter.day": 4,
-    });
+    // the old submit-time repair copied this draft's display date into Encounter.* raw
+    // parts; edits now write at commit, so that copy belongs to the legacy-draft
+    // migration on resume (bulk-import Task 4)
   });
 
   // old drafts whose rawData and grid row counts differ (the old parser dropped

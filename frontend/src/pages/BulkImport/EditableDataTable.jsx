@@ -16,7 +16,7 @@ import { observer } from "mobx-react-lite";
 import { useSiteSettings } from "../../SiteSettingsContext";
 import SelectCell from "../../components/SelectCell";
 import BulkImportApplyToAllRowsModal from "./BulkImportApplyToAllRowsModal";
-import { isPhotoSlotColumn, isSlotColumn } from "./bulkImportSlots";
+import { isPhotoSlotColumn } from "./bulkImportSlots";
 
 const EditableCell = observer(
   ({ store, value, rowIndex, columnId, setColId, setColValue }) => {
@@ -35,8 +35,16 @@ const EditableCell = observer(
     }, [value]);
 
     const [showDetail, setShowDetail] = useState(false);
-    const handleBlur = (e) => {
+    // the text the cell had when it took focus: typing only changes the display, and a
+    // blur or Enter commits the value when it differs from this
+    const focusValueRef = useRef(null);
+    const commit = (e) => {
       const newValue = e.target.value;
+      const changed = newValue !== focusValueRef.current;
+      focusValueRef.current = newValue;
+      if (!changed) return;
+      // revalidate on every change, also when nothing was written (e.g. date text that
+      // does not parse, or text typed back to what the raw cells hold)
       store.updateCellValue(rowIndex, columnId, newValue);
       store.revalidate();
       if (columnId === "Encounter.submitterID") {
@@ -46,11 +54,9 @@ const EditableCell = observer(
       }
     };
 
-    // boxed sheets: photo and per-photo cells are fixed in the spreadsheet, not here;
-    // the date cell next to a millis column is edited in the file too
-    const readOnly =
-      (store.isBoxedSheet && isSlotColumn(columnId)) ||
-      !!store.isReadOnlyColumn?.(columnId);
+    // photo and per-photo cells of a sheet that keeps photo slots are fixed in the
+    // spreadsheet, not here; the date cell next to a millis column is edited in the file too
+    const readOnly = !store.isCellEditable(columnId);
     const useSelectCell = !readOnly && columnsUseSelectCell.includes(columnId);
 
     const renderInput = () => {
@@ -75,16 +81,19 @@ const EditableCell = observer(
             value={store.spreadsheetData?.[rowIndex]?.[columnId] ?? ""}
             title={value}
             readOnly={readOnly}
+            onFocus={(e) => {
+              focusValueRef.current = e.target.value;
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                handleBlur(e);
+                commit(e);
               }
             }}
             onChange={(e) =>
-              store.updateCellValue(rowIndex, columnId, e.target.value)
+              store.setDisplayValue(rowIndex, columnId, e.target.value)
             }
-            onBlur={handleBlur}
+            onBlur={commit}
             style={{ minWidth: "100px", maxWidth: "250px" }}
           />
         );
@@ -99,7 +108,8 @@ const EditableCell = observer(
             const rawError = store.validationErrors[rowIndex][columnId];
             const isMediaAsset = isPhotoSlotColumn(columnId);
 
-            if (!isMediaAsset) {
+            // a photo cell can also carry a group error ({ id, values })
+            if (!isMediaAsset || typeof rawError === "object") {
               if (typeof rawError === "object" && rawError.id) {
                 return (
                   <div
@@ -124,7 +134,10 @@ const EditableCell = observer(
               );
             }
             const missingText = rawError.replace(/^MISSING/, "");
-            const missingList = store.isBoxedSheet
+            const verbatim = store.photoCellVerbatim
+              ? store.photoCellVerbatim(rowIndex)
+              : store.isBoxedSheet;
+            const missingList = verbatim
               ? [missingText] // one exact filename, commas included
               : missingText
                   .split(",")
@@ -231,6 +244,13 @@ export const DataTable = observer(({ store }) => {
   store.setValidCountryIDs(validCountryIDs);
   store.setValidStates(validStates);
   store.setSynonymFields(synonymFields);
+  store.setGroupTables({
+    aliases: siteData?.bulkImportFieldAliases,
+    sameTarget: siteData?.bulkImportSameTargetFields,
+    millis: siteData?.bulkImportDateMillisFields,
+    calendar: siteData?.bulkImportDateCalendarFields,
+    measurementNames: siteData?.measurement,
+  });
   store.setValidSex(validSex);
   store.setValidLifeStages(validLifeStages);
   store.setValidLivingStatus(validLivingStatus);
@@ -249,28 +269,14 @@ export const DataTable = observer(({ store }) => {
     return () => clearTimeout(timeout);
   }, [siteData]);
 
-  const validateMediaAssets = useRef(
-    throttle(() => {
-      const { errors } = store.validateMediaAssetColumnsOnly();
-      const currentErrors = store.validationErrors || {};
-
-      store.photoColumns.forEach((col) => {
-        store.spreadsheetData.forEach((_, rowIndex) => {
-          const prevError = currentErrors?.[rowIndex]?.[col];
-          const nextError = errors?.[rowIndex]?.[col];
-
-          if (prevError && !nextError) {
-            store.mergeValidationError(rowIndex, col, "");
-          } else if (nextError && nextError !== prevError) {
-            store.mergeValidationError(rowIndex, col, nextError);
-          }
-        });
-      });
-    }, 2000),
+  // a finished upload can fix (or not) a missing-photo error: the whole sheet is checked
+  // again, so the photo errors other checks give (repeated photo, cap, no photo) stay
+  const revalidateAfterUpload = useRef(
+    throttle(() => store.revalidate(), 2000),
   ).current;
 
   useEffect(() => {
-    validateMediaAssets();
+    revalidateAfterUpload();
   }, [store.uploadedImages.length]);
 
   const columns = useMemo(() => {

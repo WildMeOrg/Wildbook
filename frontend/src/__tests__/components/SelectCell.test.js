@@ -42,10 +42,16 @@ describe("SelectCell", () => {
     expect(store.validateRow).not.toHaveBeenCalled();
   });
 
-  test("other columns still validate only their row", () => {
+  test("every other column revalidates the whole sheet too", () => {
     const store = storeMock();
     pick(store, "Encounter.sex");
-    expect(store.revalidate).not.toHaveBeenCalled();
-    expect(store.validateRow).toHaveBeenCalledWith(0);
+    expect(store.updateCellValue).toHaveBeenCalledWith(
+      0,
+      "Encounter.sex",
+      "Giraffa giraffa",
+    );
+    expect(store.revalidate).toHaveBeenCalledTimes(1);
+    expect(store.validateRow).not.toHaveBeenCalled();
+    expect(store.mergeValidationError).not.toHaveBeenCalled();
   });
 });

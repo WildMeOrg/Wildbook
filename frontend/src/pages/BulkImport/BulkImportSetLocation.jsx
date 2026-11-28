@@ -110,13 +110,12 @@ export const BulkImportSetLocation = observer(({ store }) => {
       }
       setShowFailureModal(true);
     };
-    store.updateRawFromNormalizedRow();
     store.clearSubmissionErrors();
     try {
       const result = await submit(
         submissionId,
         store.submittableColumns,
-        store.rawData,
+        store.submittableRows,
         store.spreadsheetFileName,
         store.locationID,
         store.skipDetection,

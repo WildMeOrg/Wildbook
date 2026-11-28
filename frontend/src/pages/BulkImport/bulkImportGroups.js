@@ -123,6 +123,10 @@ export const displayColumnFor = (fieldName, ctx, rowNumber) => {
   if (fieldName == null) return null;
   const columnsDef = ctx?.columnsDef || [];
   const field = normalizeHeader(String(fieldName));
+  // a photo field is placed by the row's photo list, which may show it in another slot
+  if (isPerPhotoColumn(field) && ctx.photoDisplayColumnFor) {
+    return ctx.photoDisplayColumnFor(rowNumber, field) ?? null;
+  }
   if (datePrefixOf(field) !== null) {
     const col = ctx.dateDisplayColumnFor?.(field) ?? null;
     if (col) return col;
@@ -133,9 +137,6 @@ export const displayColumnFor = (fieldName, ctx, rowNumber) => {
   const shown = candidates.find((c) => c && columnsDef.includes(c));
   if (shown) return shown;
   if (isPerPhotoColumn(field)) {
-    if (ctx.photoDisplayColumnFor) {
-      return ctx.photoDisplayColumnFor(rowNumber, fieldName) ?? null;
-    }
     return ctx.keepsPhotoSlots ? field : "Encounter.mediaAsset0";
   }
   return null;
@@ -179,7 +180,7 @@ export const mapServerIssues = (issues, ctx) => {
         : (ctx.rows || []).map((_, i) => i);
       for (const r of rowIdx) {
         for (const col of ctx.photoColumns || []) {
-          const names = ctx.photoNames(ctx.rows?.[r]?.[col]) || [];
+          const names = ctx.photoNames(ctx.rows?.[r]?.[col], r) || [];
           if (names.includes(issue.filename)) {
             place(r, col, issue);
             placed = true;

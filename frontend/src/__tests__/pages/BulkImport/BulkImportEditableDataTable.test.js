@@ -1,9 +1,17 @@
 import React from "react";
-import { screen, fireEvent } from "@testing-library/react";
+import { act, screen, fireEvent } from "@testing-library/react";
 import { DataTable } from "../../../pages/BulkImport/EditableDataTable";
 import { renderWithProviders } from "../../../utils/utils";
 import { FormattedMessage } from "react-intl";
 import { useSiteSettings } from "../../../SiteSettingsContext";
+import { BulkImportTableReview } from "../../../pages/BulkImport/BulkImportTableReview";
+import { tableHeaderMapping } from "../../../pages/BulkImport/BulkImportConstants";
+import { isSlotColumn } from "../../../pages/BulkImport/bulkImportSlots";
+import { uploadCsv } from "../../../__fixtures__/bulkImportUpload";
+import {
+  groupSiteData,
+  groupStore,
+} from "../../../__fixtures__/bulkImportGroupSettings";
 
 const mockStore = {
   spreadsheetData: [
@@ -13,7 +21,10 @@ const mockStore = {
   columnsDef: ["name", "age"],
   validationErrors: {},
   validationWarnings: {},
-  updateCellValue: jest.fn(),
+  updateCellValue: jest.fn(() => true),
+  setDisplayValue: jest.fn(),
+  isCellEditable: jest.fn(() => true),
+  setGroupTables: jest.fn(),
   invalidateValidation: jest.fn(),
   revalidate: jest.fn(),
   validateSpreadsheet: jest.fn(() => ({ errors: {}, warnings: {} })),
@@ -36,9 +47,6 @@ const mockStore = {
   setSynonymFields: jest.fn(),
   setLabeledKeywordAllowedKeys: jest.fn(),
   setLabeledKeywordAllowedPairs: jest.fn(),
-  mergeValidationError: jest.fn(),
-  mergeValidationWarning: jest.fn(),
-  validateMediaAssetColumnsOnly: jest.fn(() => ({ errors: {}, warnings: {} })),
   photoColumns: ["Encounter.mediaAsset0"],
   isBoxedSheet: false,
   setValidViewpoints: jest.fn(),
@@ -48,6 +56,15 @@ const mockStore = {
     { value: "OptionB", label: "OptionB" },
   ]),
 };
+
+jest.mock("@flowjs/flow.js", () =>
+  jest.fn().mockImplementation(() => ({
+    opts: { query: {} },
+    assignBrowse: jest.fn(),
+    on: jest.fn(),
+    files: [],
+  })),
+);
 
 jest.mock("../../../SiteSettingsContext", () => ({
   useSiteSettings: jest.fn(),
@@ -86,18 +103,18 @@ describe("EditableDataTable", () => {
     expect(screen.getByDisplayValue("Bob")).toBeInTheDocument();
   });
 
-  test("input value change calls store.updateCellValue", () => {
+  test("typing shows the text; blurring a changed cell commits it", () => {
+    mockStore.updateCellValue.mockClear();
     renderWithProviders(<DataTable store={mockStore} />);
+    mockStore.revalidate.mockClear(); // the mount's upload check
     const input = screen.getByDisplayValue("Alice");
+    fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "Alicia" } });
+    expect(mockStore.setDisplayValue).toHaveBeenCalledWith(0, "name", "Alicia");
+    expect(mockStore.updateCellValue).not.toHaveBeenCalled();
+    fireEvent.blur(input, { target: { value: "Alicia" } });
     expect(mockStore.updateCellValue).toHaveBeenCalledWith(0, "name", "Alicia");
-  });
-
-  test("on blur triggers validation logic", () => {
-    renderWithProviders(<DataTable store={mockStore} />);
-    const input = screen.getByDisplayValue("Bob");
-    fireEvent.blur(input);
-    expect(mockStore.revalidate).toHaveBeenCalled();
+    expect(mockStore.revalidate).toHaveBeenCalledTimes(1);
   });
 
   test("shows row number as first column", () => {
@@ -158,6 +175,7 @@ describe("EditableDataTable", () => {
     const boxedStore = {
       ...mockStore,
       isBoxedSheet: true,
+      isCellEditable: (col) => !isSlotColumn(col),
       columnsDef: [
         "name",
         A0,
@@ -244,5 +262,153 @@ describe("EditableDataTable", () => {
         expect.anything(),
       );
     });
+  });
+});
+
+describe("EditableDataTable on a real store", () => {
+  const A0 = "Encounter.mediaAsset0";
+  const BASE =
+    "Encounter.groupKey,Encounter.year,Encounter.genus,Encounter.specificEpithet,Encounter.locationID";
+
+  jest.setTimeout(30000);
+
+  beforeEach(() => {
+    useSiteSettings.mockReturnValue({ data: groupSiteData() });
+  });
+
+  const parse = async (csv, rows, uploaded = []) => {
+    const store = groupStore();
+    store._uploadedImages = uploaded;
+    await uploadCsv(csv, rows, store, { unmount: true });
+    return store;
+  };
+
+  // the input (or select) of a column's cell, found by the column's header
+  const cellOf = (col, row = 0) => {
+    const headers = Array.from(document.querySelectorAll("thead th")).map(
+      (th) => th.textContent,
+    );
+    const index = headers.indexOf(tableHeaderMapping[col] || col);
+    expect(index).toBeGreaterThan(-1);
+    const tr = document.querySelectorAll("tbody tr")[row];
+    return tr.querySelectorAll("td")[index];
+  };
+  const inputOf = (col, row = 0) => cellOf(col, row).querySelector("input");
+
+  test("typing then blurring commits once", async () => {
+    const store = await parse(
+      "Encounter.year,Encounter.genus,Encounter.locationID,Encounter.verbatimLocality\n" +
+        "2020,Megaptera novaeangliae,L1,\n",
+      1,
+    );
+    renderWithProviders(<DataTable store={store} />);
+    const revalidate = jest.spyOn(store, "revalidate");
+    const input = inputOf("Encounter.verbatimLocality");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "Bay" } });
+    expect(store.spreadsheetData[0]["Encounter.verbatimLocality"]).toBe("Bay");
+    expect(store.rawData[0]["Encounter.verbatimLocality"]).toBe("");
+    fireEvent.blur(input);
+    expect(store.rawData[0]["Encounter.verbatimLocality"]).toBe("Bay");
+    expect(revalidate).toHaveBeenCalledTimes(1);
+    expect(store.applyToAllRowModalShow).toBe(false);
+  });
+
+  test("typing a submitter opens Apply to All", async () => {
+    const store = await parse(
+      "Encounter.year,Encounter.genus,Encounter.locationID,Encounter.submitterID\n" +
+        "2020,Megaptera novaeangliae,L1,\n",
+      1,
+    );
+    renderWithProviders(<DataTable store={store} />);
+    const input = inputOf("Encounter.submitterID");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "user1" } });
+    fireEvent.blur(input);
+    expect(store.rawData[0]["Encounter.submitterID"]).toBe("user1");
+    expect(store.applyToAllRowModalShow).toBe(true);
+    expect(
+      document.getElementById("bulk-import-apply-to-all-rows-modal"),
+    ).not.toBeNull();
+  });
+
+  test("unchanged focus/blur does nothing", async () => {
+    const store = await parse(
+      "Encounter.year,Encounter.genus,Encounter.locationID,Encounter.submitterID\n" +
+        "2020,Megaptera novaeangliae,L1,user1\n",
+      1,
+    );
+    renderWithProviders(<DataTable store={store} />);
+    const revalidate = jest.spyOn(store, "revalidate");
+    const updateCellValue = jest.spyOn(store, "updateCellValue");
+    const input = inputOf("Encounter.submitterID");
+    fireEvent.focus(input);
+    fireEvent.blur(input);
+    fireEvent.focus(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(updateCellValue).not.toHaveBeenCalled();
+    expect(revalidate).not.toHaveBeenCalled();
+    expect(store.applyToAllRowModalShow).toBe(false);
+  });
+
+  test("clearing a date through the input", async () => {
+    const store = await parse(
+      "Encounter.year,Encounter.month,Encounter.genus,Encounter.locationID\n" +
+        "2020,3,Megaptera novaeangliae,L1\n",
+      1,
+    );
+    renderWithProviders(<DataTable store={store} />);
+    const input = inputOf("Encounter.year");
+    expect(input.value).toBe("2020-03");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.blur(input);
+    expect(store.rawData[0]["Encounter.year"]).toBe("");
+    expect(store.rawData[0]["Encounter.month"]).toBe("");
+    expect(store.rawColumns).toEqual([
+      "Encounter.year",
+      "Encounter.month",
+      "Encounter.genus",
+      "Encounter.locationID",
+    ]);
+  });
+
+  test("select change revalidates", async () => {
+    const store = await parse(
+      "Encounter.year,Encounter.genus,Encounter.locationID,Encounter.sex\n" +
+        "2020,Megaptera novaeangliae,L1,\n",
+      1,
+    );
+    renderWithProviders(<DataTable store={store} />);
+    const revalidate = jest.spyOn(store, "revalidate");
+    const control = cellOf("Encounter.sex").querySelector("input");
+    fireEvent.keyDown(control, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByText("female"));
+    expect(store.rawData[0]["Encounter.sex"]).toBe("female");
+    expect(revalidate).toHaveBeenCalledTimes(1);
+  });
+
+  test("known indexed grouped sheet reaches Next", async () => {
+    const store = await parse(
+      `${BASE},${A0},Encounter.mediaAsset2,Encounter.quality0,Encounter.individualID,` +
+        "MarkedIndividual.name0.label,MarkedIndividual.name0.value,TissueSample.sampleID," +
+        "MicrosatelliteMarkersAnalysis.alleleNames,MicrosatelliteMarkersAnalysis.alleles0," +
+        "MicrosatelliteMarkersAnalysis.alleles1\n" +
+        "G1,2020,Megaptera,novaeangliae,L1,a.jpg,,0.5,Ind1,nick,Bob,S1,locA,100,102\n" +
+        "G1,,,,,,b.jpg,,,,,,,,\n",
+      2,
+      ["a.jpg", "b.jpg"],
+    );
+    store.rebuildPhotoSlotsFromRaw();
+    jest.useFakeTimers();
+    try {
+      renderWithProviders(<BulkImportTableReview store={store} />);
+      act(() => jest.advanceTimersByTime(500));
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(store.validationWarnings).toEqual({});
+    expect(store.validationErrors).toEqual({});
+    expect(document.getElementById("table-review-next-button")).toBeEnabled();
   });
 });

@@ -1,8 +1,9 @@
 /* global expect */
 import React from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { BulkImportSpreadsheet } from "../pages/BulkImport/BulkImportSpreadsheet";
 import BulkImportStore from "../pages/BulkImport/BulkImportStore";
+import { BulkImportSetLocation } from "../pages/BulkImport/BulkImportSetLocation";
 import { renderWithProviders } from "../utils/utils";
 
 // site settings' indexable fields that allow photo slots and boxes
@@ -36,4 +37,21 @@ export const uploadCsv = async (
   );
   if (unmount) view.unmount();
   return store;
+};
+
+// clicks Start Import on the location step, as the page does, and returns what the
+// page handed to usePostBulkImport().submit; the calling test file mocks that hook so
+// its submit is submitMock, and mocks antd/es/tree-select
+export const startImport = async (store, submitMock) => {
+  const view = renderWithProviders(<BulkImportSetLocation store={store} />);
+  const button = screen.getByText(/START_BULK_IMPORT/).closest("button");
+  expect(button).toBeEnabled();
+  const before = submitMock.mock.calls.length;
+  await act(async () => {
+    fireEvent.click(button);
+  });
+  expect(submitMock.mock.calls.length).toBe(before + 1);
+  const [, fieldNames, rows] = submitMock.mock.calls[before];
+  view.unmount();
+  return { fieldNames, rows, at: (r, f) => rows[r][f] };
 };

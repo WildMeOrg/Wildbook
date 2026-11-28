@@ -225,6 +225,7 @@ export const checkGroups = (rawRows, opts) => {
     columnsDef: o.columnsDef || [],
     keepsPhotoSlots: o.keepsPhotoSlots,
     dateDisplayColumnFor: o.dateDisplayColumnFor,
+    photoDisplayColumnFor: o.photoDisplayColumnFor,
   };
   const errors = {};
   const add = (row, field, id, values) => {

@@ -9,6 +9,7 @@ const allRequiredColumns = [
 
 const specifiedColumns = [
   "Encounter.mediaAsset0",
+  "Encounter.groupKey",
   "Encounter.year",
   "Sighting.year",
   "Encounter.genus",
@@ -54,6 +55,7 @@ const removedColumns = [
 
 const tableHeaderMapping = {
   "Encounter.mediaAsset0": "Media Assets",
+  "Encounter.groupKey": "Group key",
   "Encounter.genus": "Species*",
   // "MarkedIndividual.individualID": "Individual name",
   // "Encounter.sightingID": "sighting ID",
@@ -128,6 +130,8 @@ const extraStringCols = [
   "MarkedIndividual.individualID",
   "Encounter.sightingID",
   "Encounter.location",
+  "Encounter.catalogNumber",
+  "Encounter.id",
 ];
 
 const allColumns_sighting = [

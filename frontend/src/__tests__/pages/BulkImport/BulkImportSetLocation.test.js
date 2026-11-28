@@ -76,11 +76,12 @@ describe("BulkImportSetLocation", () => {
       locationIDOptions: [{ value: "loc1", children: [{ value: "child1" }] }],
       locationID: [],
       setLocationID: jest.fn(),
-      updateRawFromNormalizedRow: jest.fn(),
       clearSubmissionErrors: jest.fn(),
       rawColumns: ["col1", "Encounter.seconds"],
       submittableColumns: ["col1"],
-      rawData: [["data1"]],
+      rawData: [{ col1: "raw cell", "Encounter.mediaAsset0": "a.jpg, b.jpg" }],
+      // what the store serializes for the POST (the photo list split per row)
+      submittableRows: [{ col1: "raw cell", "Encounter.mediaAsset0": "a.jpg" }],
       spreadsheetFileName: "test.xlsx",
       skipDetection: false,
       setSkipDetection: jest.fn(),
@@ -138,11 +139,15 @@ describe("BulkImportSetLocation", () => {
       fireEvent.click(screen.getByText(/START_BULK_IMPORT/));
     });
 
-    expect(store.updateRawFromNormalizedRow).toHaveBeenCalled();
     expect(store.clearSubmissionErrors).toHaveBeenCalled();
-    // the button posts the submittable columns, not the uploaded headers
+    // the POST carries the submittable columns and rows, not the uploaded headers or
+    // the raw rows
     expect(submitMock).toHaveBeenCalledTimes(1);
-    expect(submitMock.mock.calls[0][1]).toEqual(["col1"]);
+    const [, fieldNames, rows] = submitMock.mock.calls[0];
+    expect(fieldNames).toEqual(["col1"]);
+    expect(rows).toEqual([
+      { col1: "raw cell", "Encounter.mediaAsset0": "a.jpg" },
+    ]);
 
     expect(await screen.findByTestId("success-modal")).toBeInTheDocument();
     const modal = await screen.findByTestId("success-modal");
