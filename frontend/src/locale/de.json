@@ -427,6 +427,7 @@
   "BULK_IMPORT_INSTRUCTIONS_DESCRIPTION": "Massenupload ermöglicht das Hochladen von Daten für mehrere Begegnungen gleichzeitig. Die Vorbereitung der Tabelle ist der wichtigste Schritt.",
   "BULK_IMPORT_INSTRUCTIONS_STEP0_TITLE": "Schritt 0: Vorbereitung",
   "BULK_IMPORT_INSTRUCTIONS_STEP0_CONTENT": "Bereite deine Tabelle und Bilder gemäß {helpDocsLink} vor.",
+  "BULK_IMPORT_INSTRUCTIONS_GROUPKEY": "To give one encounter several photos, put one photo per row and give those rows the same Group key (Encounter.groupKey). Only the letters A–Z ignore upper/lower case (A1 = a1); everything else must match exactly (001 is not 1). Encounter details such as date, location, species, sex and remarks apply to the whole encounter: fill them in on one row, or repeat the same value; different values fail the import. There is no per-photo note column; use per-photo keywords.",
   "BULK_IMPORT_INSTRUCTIONS_HELP_DOCS": "Hilfedokumentation",
   "BULK_IMPORT_INSTRUCTIONS_STEP1_TITLE": "Schritt 1: Bilder hochladen",
   "BULK_IMPORT_INSTRUCTIONS_STEP1_PLACE_IMAGES": "Lege alle Bilder in einen einzigen Ordner",

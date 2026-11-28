@@ -427,6 +427,7 @@
   "BULK_IMPORT_INSTRUCTIONS_DESCRIPTION": "L'importazione multipla consente di caricare dati per più incontri contemporaneamente. La preparazione del foglio di calcolo è il passaggio più importante.",
   "BULK_IMPORT_INSTRUCTIONS_STEP0_TITLE": "Passaggio 0: Preparazione",
   "BULK_IMPORT_INSTRUCTIONS_STEP0_CONTENT": "Prepara il foglio di calcolo e le immagini seguendo la guida in {helpDocsLink}.",
+  "BULK_IMPORT_INSTRUCTIONS_GROUPKEY": "To give one encounter several photos, put one photo per row and give those rows the same Group key (Encounter.groupKey). Only the letters A–Z ignore upper/lower case (A1 = a1); everything else must match exactly (001 is not 1). Encounter details such as date, location, species, sex and remarks apply to the whole encounter: fill them in on one row, or repeat the same value; different values fail the import. There is no per-photo note column; use per-photo keywords.",
   "BULK_IMPORT_INSTRUCTIONS_HELP_DOCS": "documentazione di aiuto",
   "BULK_IMPORT_INSTRUCTIONS_STEP1_TITLE": "Passaggio 1: Carica immagini",
   "BULK_IMPORT_INSTRUCTIONS_STEP1_PLACE_IMAGES": "Inserisci tutte le immagini in un'unica cartella",

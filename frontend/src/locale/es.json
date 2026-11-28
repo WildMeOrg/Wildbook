@@ -427,6 +427,7 @@
   "BULK_IMPORT_INSTRUCTIONS_DESCRIPTION": "La importación masiva te permite subir datos de múltiples encuentros a la vez. Preparar tu hoja de cálculo para la subida es el paso más importante.",
   "BULK_IMPORT_INSTRUCTIONS_STEP0_TITLE": "Paso 0: Preparación",
   "BULK_IMPORT_INSTRUCTIONS_STEP0_CONTENT": "Prepara tu hoja de cálculo e imágenes usando la guía en {helpDocsLink}.",
+  "BULK_IMPORT_INSTRUCTIONS_GROUPKEY": "To give one encounter several photos, put one photo per row and give those rows the same Group key (Encounter.groupKey). Only the letters A–Z ignore upper/lower case (A1 = a1); everything else must match exactly (001 is not 1). Encounter details such as date, location, species, sex and remarks apply to the whole encounter: fill them in on one row, or repeat the same value; different values fail the import. There is no per-photo note column; use per-photo keywords.",
   "BULK_IMPORT_INSTRUCTIONS_HELP_DOCS": "documentación de ayuda",
   "BULK_IMPORT_INSTRUCTIONS_STEP1_TITLE": "Paso 1: Subir imágenes",
   "BULK_IMPORT_INSTRUCTIONS_STEP1_PLACE_IMAGES": "Coloca todas tus imágenes en una sola carpeta",

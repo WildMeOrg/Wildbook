@@ -425,6 +425,7 @@
     "BULK_IMPORT_INSTRUCTIONS_DESCRIPTION": "Bulk Import lets you upload data for multiple encounters at once. Preparing your spreadsheet for upload is the most important step.",
     "BULK_IMPORT_INSTRUCTIONS_STEP0_TITLE": "Step 0: Preparation",
     "BULK_IMPORT_INSTRUCTIONS_STEP0_CONTENT": "Prepare your spreadsheet and images using the guidance in our {helpDocsLink}.",
+    "BULK_IMPORT_INSTRUCTIONS_GROUPKEY": "To give one encounter several photos, put one photo per row and give those rows the same Group key (Encounter.groupKey). Only the letters A–Z ignore upper/lower case (A1 = a1); everything else must match exactly (001 is not 1). Encounter details such as date, location, species, sex and remarks apply to the whole encounter: fill them in on one row, or repeat the same value; different values fail the import. There is no per-photo note column; use per-photo keywords.",
     "BULK_IMPORT_INSTRUCTIONS_HELP_DOCS": "help docs",
     "BULK_IMPORT_INSTRUCTIONS_STEP1_TITLE": "Step 1: Upload Images",
     "BULK_IMPORT_INSTRUCTIONS_STEP1_PLACE_IMAGES": "Place all your images in a single folder",

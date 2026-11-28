@@ -1,4 +1,6 @@
 import React from "react";
+import fs from "fs";
+import path from "path";
 import { act } from "@testing-library/react";
 import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
 import { useSiteSettings } from "../../../SiteSettingsContext";
@@ -113,4 +115,28 @@ test("mixedPrefixDateGroupReachesNext", async () => {
   }
   expect(store.validationErrors).toEqual({});
   expect(document.getElementById("table-review-next-button")).toBeEnabled();
+});
+
+// the worked example in the field-reference doc must be a sheet the page accepts
+test("fieldReferenceExampleIsValid", async () => {
+  const doc = fs.readFileSync(
+    path.resolve(
+      __dirname,
+      "../../../../../docs/bulk-import-groupkey-field-reference.md",
+    ),
+    "utf8",
+  );
+  const csv = doc.match(/```csv\n([\s\S]*?)```/)[1];
+  expect(csv.split("\n").filter(Boolean).length).toBe(5);
+  const store = groupStore();
+  store._uploadedImages = [
+    "photo-a1-1.jpg",
+    "photo-a1-2.jpg",
+    "photo-b2-1.jpg",
+    "photo-b2-2.jpg",
+  ];
+  await uploadCsv(csv, 4, store, { unmount: true });
+  expect(store.validateSpreadsheet().errors).toEqual({});
+  store.revalidate();
+  expect(store.validationErrors).toEqual({});
 });
