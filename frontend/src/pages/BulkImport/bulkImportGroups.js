@@ -39,15 +39,14 @@ export const isPerPhotoColumn = (col) =>
   isSlotColumn(col) || /^Encounter\.(keyword|quality)\d+$/.test(col);
 
 const PHOTO_FILENAME_RE = /^Encounter\.mediaAsset\d+$/;
-const COORDINATE_RE = /^(Encounter|Sighting)\.(decimal)?(Latitude|Longitude)$/i;
-const MILLIS_RE = /(Millis|Milliseconds|InMilliseconds)$/i;
-const MEASUREMENT_RE = /^Encounter\.measurement/i;
+const COORDINATE_RE = /^(Encounter|Sighting)\.(decimal)?(Latitude|Longitude)$/;
 
 const isCoordinate = (field) => COORDINATE_RE.test(field);
-const isDatePart = (field) =>
-  datePrefixOf(field) !== null || /^(Encounter|Sighting)\.seconds$/.test(field);
 
-// the text the server keeps for a cell, so equal stored forms mean equal values
+// The text the server keeps for a cell, so equal stored forms mean equal values.
+// A field is numeric (compared as its number) only when types[field] is "int", "long" or
+// "double", or it is a coordinate field. Date parts, millis and measurement columns are numeric
+// only through `types` (built from the site settings), never from hard-coded name patterns.
 export const storedForm = (field, v, types) => {
   const text = String(v ?? "");
   if (PHOTO_FILENAME_RE.test(field)) return text;
@@ -55,11 +54,9 @@ export const storedForm = (field, v, types) => {
   const kind = types?.[field];
   if (
     kind === "int" ||
+    kind === "long" ||
     kind === "double" ||
-    isCoordinate(field) ||
-    isDatePart(field) ||
-    MILLIS_RE.test(field) ||
-    MEASUREMENT_RE.test(field)
+    isCoordinate(field)
   ) {
     const trimmed = javaTrim(text);
     const n = Number(trimmed);

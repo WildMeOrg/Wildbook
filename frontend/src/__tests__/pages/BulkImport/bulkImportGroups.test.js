@@ -6,6 +6,7 @@ import {
   buildGroups,
   isPerPhotoColumn,
   sameValue,
+  storedForm,
   sameCompoundSet,
   javaIntToken,
   mapServerIssues,
@@ -179,4 +180,14 @@ test("issue without row or known file is unplaced", () => {
   expect(unplaced).toHaveLength(1);
   expect(unplaced[0]).toBe(issue);
   expect(cells).toEqual({});
+});
+
+test("storedForm is numeric only through types or coordinates", () => {
+  expect(storedForm("Encounter.measurement0.samplingProtocol", "01", {})).toBe("01");
+  const len = { "Encounter.length": "double" };
+  expect(sameValue("Encounter.length", "3.0", "Encounter.length", "3", len)).toBe(true);
+  const ms = { "Encounter.dateInMilliseconds": "long" };
+  const f = "Encounter.dateInMilliseconds";
+  expect(sameValue(f, "0100", f, "100", ms)).toBe(true);
+  expect(sameValue(f, "0100", f, "100", {})).toBe(false);
 });
