@@ -20,20 +20,6 @@ import { isPhotoSlotColumn } from "./bulkImportSlots";
 
 const EditableCell = observer(
   ({ store, value, rowIndex, columnId, setColId, setColValue }) => {
-    const selectOptions = useMemo(() => {
-      return store.getOptionsForSelectCell(columnId);
-    }, [columnId, store]);
-    const selectValue = useMemo(() => {
-      if (
-        value === null ||
-        value === undefined ||
-        String(value).trim() === ""
-      ) {
-        return null;
-      }
-      return { value, label: String(value) };
-    }, [value]);
-
     const [showDetail, setShowDetail] = useState(false);
     // the text being typed stays in the cell (never in the store, so a draft saved while
     // typing never holds a display value its raw cells lack); a blur or Enter commits it,
@@ -66,8 +52,6 @@ const EditableCell = observer(
       if (useSelectCell) {
         return (
           <SelectCell
-            options={selectOptions}
-            value={selectValue}
             setColId={setColId}
             setColValue={setColValue}
             store={store}
@@ -313,7 +297,6 @@ export const DataTable = observer(({ store }) => {
   // rebuilt only when the columns change (never on a revalidation)
   const columns = useMemo(
     () => [
-      rowNumberColumn,
       rowNumberColumn,
       ...columnsDef.map((col) => ({
         header: tableHeaderMapping[col] || col,

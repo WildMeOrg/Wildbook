@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React from "react";
 import Select from "react-select";
 import { observer } from "mobx-react-lite";
 
@@ -11,9 +11,8 @@ const filterOption = ({ label }, rawInput) => {
 
 const SelectCell = observer(
   ({ store, columnId, rowIndex, error, setColId, setColValue }) => {
-    const options = useMemo(() => {
-      return store.getOptionsForSelectCell(columnId);
-    }, [columnId, store]);
+    // read on every render, so a new list from site settings reaches a mounted editor
+    const options = store.getOptionsForSelectCell(columnId);
 
     return (
       <Select

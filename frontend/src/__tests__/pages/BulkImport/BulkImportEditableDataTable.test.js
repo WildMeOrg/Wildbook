@@ -134,6 +134,14 @@ describe("EditableDataTable", () => {
     expect(hasRowNumber).toBe(true);
   });
 
+  test("the row number column is shown once", () => {
+    renderWithProviders(<DataTable store={mockStore} />);
+    const headers = Array.from(document.querySelectorAll("thead th")).map(
+      (th) => th.textContent,
+    );
+    expect(headers.filter((text) => text === "#")).toHaveLength(1);
+  });
+
   test("renders pagination controls", () => {
     renderWithProviders(<DataTable store={mockStore} />);
     expect(screen.getByText("PREV")).toBeInTheDocument();

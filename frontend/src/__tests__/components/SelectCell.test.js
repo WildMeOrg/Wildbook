@@ -1,10 +1,20 @@
 import React from "react";
-import { render, fireEvent, screen } from "@testing-library/react";
+import { act, render, fireEvent, screen } from "@testing-library/react";
 import SelectCell from "../../components/SelectCell";
+import BulkImportStore from "../../pages/BulkImport/BulkImportStore";
 
 jest.mock("react-select", () => {
-  const MockSelect = ({ onChange }) => (
-    <button onClick={() => onChange({ value: "Giraffa giraffa" })}>pick</button>
+  const MockSelect = ({ onChange, options }) => (
+    <div>
+      <button onClick={() => onChange({ value: "Giraffa giraffa" })}>
+        pick
+      </button>
+      {(options || []).map((option) => (
+        <button key={option.value} onClick={() => onChange(option)}>
+          {`option ${option.label}`}
+        </button>
+      ))}
+    </div>
   );
   MockSelect.displayName = "Select";
   return MockSelect;
@@ -47,5 +57,28 @@ describe("SelectCell", () => {
       "Giraffa giraffa",
     );
     expect(store.revalidate).toHaveBeenCalledTimes(1);
+  });
+
+  test("a mounted editor offers a location list that changes after it opened", () => {
+    const LOC = "Encounter.locationID";
+    const store = new BulkImportStore();
+    store.setValidLocationIDs(["L1"]);
+    store._columnsDef = [LOC];
+    store._rawData = [{ [LOC]: "" }];
+    store._spreadsheetData = [{ [LOC]: "" }];
+    render(
+      <SelectCell
+        store={store}
+        columnId={LOC}
+        rowIndex={0}
+        setColId={jest.fn()}
+        setColValue={jest.fn()}
+      />,
+    );
+    expect(screen.queryByText("option L2")).toBeNull();
+    act(() => store.setValidLocationIDs(["L1", "L2"]));
+    fireEvent.click(screen.getByText("option L2"));
+    expect(store.spreadsheetData[0][LOC]).toBe("L2");
+    expect(store.rawData[0][LOC]).toBe("L2");
   });
 });
