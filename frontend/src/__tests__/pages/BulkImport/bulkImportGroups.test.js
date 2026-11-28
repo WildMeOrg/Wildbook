@@ -74,39 +74,52 @@ test("javaIntToken follows Integer.parseInt", () => {
   expect(javaIntToken("７")).toBe("defer");
 });
 
-test("equality matches the shared Java/Jest fixture", () => {
-  const { cases } = JSON.parse(
-    fs.readFileSync(
-      path.resolve(
-        __dirname,
-        "../../../../../src/test/resources/bulk-import/group-equality-cases.json",
-      ),
-      "utf8",
+const { cases: equalityCases } = JSON.parse(
+  fs.readFileSync(
+    path.resolve(
+      __dirname,
+      "../../../../../src/test/resources/bulk-import/group-equality-cases.json",
     ),
+    "utf8",
+  ),
+);
+const ofKind = (kind) => equalityCases.filter((c) => c.kind === kind);
+const fixtureTypes = {
+  "Sighting.fieldSurveyCode": "int",
+  "Sighting.numCalves": "int",
+  "Encounter.decimalLatitude": "double",
+  "Encounter.latitude": "double",
+  "Sighting.decimalLatitude": "double",
+  "Survey.id": "string",
+};
+
+// the shared Java/Jest fixture; compoundGroup cases need checkGroups (tested below)
+describe("equality matches the shared Java/Jest fixture", () => {
+  test("the fixture has scalar, compound and allele cases", () => {
+    expect(ofKind("scalar").length).toBeGreaterThan(0);
+    expect(ofKind("compound").length).toBeGreaterThan(0);
+    expect(ofKind("alleleToken").length).toBeGreaterThan(0);
+  });
+
+  test.each(ofKind("alleleToken").map((c) => [c.name, c]))(
+    "alleleToken %s",
+    (_, c) => {
+      expect(javaIntToken(c.token) !== "invalid").toBe(c.valid);
+    },
   );
-  const types = {
-    "Sighting.fieldSurveyCode": "int",
-    "Sighting.numCalves": "int",
-    "Encounter.decimalLatitude": "double",
-    "Encounter.latitude": "double",
-    "Sighting.decimalLatitude": "double",
-    "Survey.id": "string",
-  };
-  for (const c of cases) {
-    if (c.kind === "alleleToken") {
-      expect([c.name, javaIntToken(c.token) !== "invalid"]).toEqual([
-        c.name,
-        c.valid,
-      ]);
-      continue;
-    }
-    if (c.kind === "compoundGroup") continue; // Task 2 (needs checkGroups)
-    const got =
-      c.kind === "scalar"
-        ? sameValue(c.fieldA, c.a, c.fieldB, c.b, types)
-        : sameCompoundSet(c.rowA, c.rowB, types);
-    expect([c.name, got]).toEqual([c.name, c.equal]);
-  }
+
+  test.each(ofKind("scalar").map((c) => [c.name, c]))("scalar %s", (_, c) => {
+    expect(sameValue(c.fieldA, c.a, c.fieldB, c.b, fixtureTypes)).toBe(
+      c.equal,
+    );
+  });
+
+  test.each(ofKind("compound").map((c) => [c.name, c]))(
+    "compound %s",
+    (_, c) => {
+      expect(sameCompoundSet(c.rowA, c.rowB, fixtureTypes)).toBe(c.equal);
+    },
+  );
 });
 
 const dateCol = (f) =>
@@ -899,6 +912,29 @@ test("coordinates split across rows are valid", () => {
     0: { "Encounter.decimalLatitude": LATLONG },
     1: { "Encounter.decimalLatitude": LATLONG },
   });
+});
+
+test("an error on a field the grid does not show lands on the row's group-key cell", () => {
+  const LATLONG = "BULKIMPORT_ERROR_INVALID_INVALIDLATLONG";
+  const rows = grouped({ "Encounter.decimalLongitude": "-122" });
+  // only longitude: the grid shows no coordinate column for it
+  const columnsDef = [GROUP_KEY, "Encounter.mediaAsset0", "Encounter.year"];
+  const errs = check(rows, { columnsDef });
+  expect(errs).toEqual({
+    0: {
+      [GROUP_KEY]: {
+        id: LATLONG,
+        values: expect.anything(),
+        field: "Encounter.decimalLongitude",
+      },
+    },
+  });
+  // a shown field keeps its own cell and carries no field name
+  const shown = check(rows, {
+    columnsDef: [...columnsDef, "Encounter.decimalLatitude"],
+  });
+  expect(shown[0]["Encounter.decimalLatitude"].id).toBe(LATLONG);
+  expect(shown[0]["Encounter.decimalLatitude"].field).toBeUndefined();
 });
 
 test("date split across rows validates merged", () => {

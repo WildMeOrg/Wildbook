@@ -709,14 +709,16 @@ export class BulkImportStore {
   }
 
   // The one row-aware photo conversion (validation, the POST and server-error placement).
-  // A grouped row, and every row of a boxed sheet: each non-blank bare slot verbatim. An
-  // ungrouped row of an unboxed sheet: its slots in index order, each split on commas,
-  // posted as Encounter.mediaAsset0..n.
+  // A grouped row, and every row of a boxed sheet: each non-blank bare slot verbatim, in
+  // index order. An ungrouped row of an unboxed sheet: its slots in header (raw key) order,
+  // as the parser and displayFromRaw join them, each split on commas, posted as
+  // Encounter.mediaAsset0..n.
   photoListOf(rowIndex) {
     const raw = this._rawData[rowIndex] || {};
-    const slots = Object.keys(raw).filter(isPhotoSlotColumn).sort(byIndex);
+    const slots = Object.keys(raw).filter(isPhotoSlotColumn);
     if (this.photoCellVerbatim(rowIndex)) {
-      return slots
+      return [...slots]
+        .sort(byIndex)
         .filter((col) => javaTrim(raw[col]) !== "")
         .map((col) => ({
           name: String(raw[col]),
@@ -2076,7 +2078,7 @@ export class BulkImportStore {
 
   // Drops the server issues an edit of (rowIndex, col) makes stale. Works only from what
   // updateCellValue captured before the write (the mapping, the row's key, the old
-  // components); filename-only issues (INVALID_IMAGE) are never dropped here.
+  // components); a filename-only issue (INVALID_IMAGE) is dropped only by rule (h).
   invalidateServerIssuesForCell(rowIndex, col, before) {
     const mapping = before?.mapping;
     if (!mapping || this._submissionErrors.length === 0) return;
@@ -2175,7 +2177,8 @@ export class BulkImportStore {
       });
     }
 
-    // (f) a key edit: the conflicts and required-once issues of the old and new group
+    // (f) a key edit: every issue of the old and new group, of any type (conflicts,
+    // required-once, and repeated or orphan photo issues on read-only photo cells)
     if (col === GROUP_KEY) {
       const newKey = groupKeyOf(this._rawData[rowIndex]);
       const keys = new Set(
@@ -2185,7 +2188,6 @@ export class BulkImportStore {
       );
       allIssues.forEach((issue) => {
         if (
-          ["GROUP_CONFLICT", "REQUIRED_VALUE"].includes(issue.type) &&
           issue.groupKey != null &&
           keys.has(foldGroupKey(javaTrim(String(issue.groupKey))))
         ) {
@@ -2193,6 +2195,25 @@ export class BulkImportStore {
         }
       });
     }
+
+    // (h) a rejected file (filename-only issue) shown on a cell before the edit: gone once
+    // no row's photo list names it any more, rather than moving to the unplaced list
+    const stillNamed = new Map();
+    const isNamed = (filename) => {
+      if (!stillNamed.has(filename)) {
+        stillNamed.set(
+          filename,
+          this._rawData.some((_, r) =>
+            this.photoListOf(r).some((p) => p.name === filename),
+          ),
+        );
+      }
+      return stillNamed.get(filename);
+    };
+    cellEntries.forEach(([, , issue]) => {
+      if (hasRow(issue) || !issue.filename) return;
+      if (!isNamed(issue.filename)) drop.add(issue);
+    });
 
     if (drop.size === 0) return;
     this._submissionErrors = this._submissionErrors.filter((i) => !drop.has(i));

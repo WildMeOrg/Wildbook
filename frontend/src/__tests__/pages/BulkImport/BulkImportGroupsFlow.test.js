@@ -36,7 +36,7 @@ const submitMock = jest.fn();
 // the real parser, as on the page, with the page's site settings and both photos uploaded
 const parse = async (csv, rows) => {
   const store = groupStore();
-  store._uploadedImages = ["a.jpg", "b.jpg"];
+  store._uploadedImages = ["a.jpg", "b.jpg", "c.jpg"];
   await uploadCsv(csv, rows, store, { unmount: true });
   return store;
 };
@@ -56,12 +56,14 @@ test("splitGroupParsesToReviewWithoutErrors", async () => {
   const store = await parse(
     "Encounter.groupKey,Encounter.mediaAsset0,Encounter.genus,Encounter.specificEpithet," +
       "Encounter.decimalLatitude,Encounter.decimalLongitude,Encounter.year,Encounter.month," +
-      "Encounter.locationID\n" +
-      "G1,a.jpg,Megaptera,,45,,2020,,L1\n" +
-      "g1,b.jpg,,novaeangliae,,-122,,3,\n",
+      "Encounter.locationID,Encounter.otherCatalogNumbers,Encounter.mediaAsset1\n" +
+      "G1,a.jpg,Megaptera,,45,,2020,,L1,001,c.jpg\n" +
+      "g1,b.jpg,,novaeangliae,,-122,,3,,001,\n",
     2,
   );
   expect(store._validspecies).toContain(SPECIES);
+  // Task 4 parsing: a grouped sheet keeps its photo slots, and text cells as typed
+  expect(store.stateSnapshot.photoSlotsKept).toBe(true);
   expect(store.validateSpreadsheet().errors).toEqual({});
   store.revalidate();
   const { fieldNames, rows } = await startImport(store, submitMock);
@@ -78,6 +80,8 @@ test("splitGroupParsesToReviewWithoutErrors", async () => {
       "Encounter.year": 2020,
       "Encounter.month": "",
       "Encounter.locationID": "L1",
+      "Encounter.otherCatalogNumbers": "001",
+      "Encounter.mediaAsset1": "c.jpg",
     },
     {
       "Encounter.groupKey": "g1",
@@ -89,6 +93,7 @@ test("splitGroupParsesToReviewWithoutErrors", async () => {
       "Encounter.year": "",
       "Encounter.month": 3,
       "Encounter.locationID": "",
+      "Encounter.otherCatalogNumbers": "001",
     },
   ]);
 });
@@ -96,11 +101,13 @@ test("splitGroupParsesToReviewWithoutErrors", async () => {
 test("mixedPrefixDateGroupReachesNext", async () => {
   const store = await parse(
     "Encounter.groupKey,Encounter.mediaAsset0,Encounter.genus,Encounter.specificEpithet," +
-      "Encounter.year,Sighting.month,Encounter.locationID\n" +
-      "G1,a.jpg,Megaptera,novaeangliae,2020,,L1\n" +
-      "G1,b.jpg,,,,3,\n",
+      "Encounter.year,Sighting.month,Encounter.locationID,Encounter.otherCatalogNumbers," +
+      "Encounter.mediaAsset1\n" +
+      "G1,a.jpg,Megaptera,novaeangliae,2020,,L1,001,\n" +
+      "G1,b.jpg,,,,3,,001,c.jpg\n",
     2,
   );
+  expect(store.stateSnapshot.photoSlotsKept).toBe(true);
   expect(store.dateDisplayMap).toEqual({
     "Encounter.year": "Encounter",
     "Sighting.year": "Sighting",
@@ -115,6 +122,13 @@ test("mixedPrefixDateGroupReachesNext", async () => {
   }
   expect(store.validationErrors).toEqual({});
   expect(document.getElementById("table-review-next-button")).toBeEnabled();
+  const { rows } = await startImport(store, submitMock);
+  expect(rows.map((r) => r["Encounter.otherCatalogNumbers"])).toEqual([
+    "001",
+    "001",
+  ]);
+  expect(rows[1]["Encounter.mediaAsset0"]).toBe("b.jpg");
+  expect(rows[1]["Encounter.mediaAsset1"]).toBe("c.jpg");
 });
 
 // the worked example in the field-reference doc must be a sheet the page accepts

@@ -128,6 +128,9 @@ const EditableCell = observer(
                     className="invalid-feedback"
                     style={{ whiteSpace: "normal" }}
                   >
+                    {rawError.field && (
+                      <strong>{`${rawError.field}: `}</strong>
+                    )}
                     <FormattedMessage
                       id={rawError.id}
                       defaultMessage={rawError.id}

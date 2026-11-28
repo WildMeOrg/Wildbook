@@ -228,10 +228,16 @@ export const checkGroups = (rawRows, opts) => {
     photoDisplayColumnFor: o.photoDisplayColumnFor,
   };
   const errors = {};
+  // an error on a field the grid does not show goes on the row's group-key cell (always
+  // shown when rows are grouped), naming the field, so it never blocks Next unseen
   const add = (row, field, id, values) => {
-    const col = displayColumnFor(field, ctx, row) ?? field;
+    const shown = displayColumnFor(field, ctx, row);
+    const onKey = !shown && ctx.columnsDef.includes(GROUP_KEY);
+    const col = shown ?? (onKey ? GROUP_KEY : field);
     if (!errors[row]) errors[row] = {};
-    if (!errors[row][col]) errors[row][col] = { id, values };
+    if (!errors[row][col]) {
+      errors[row][col] = onKey ? { id, values, field } : { id, values };
+    }
   };
   const { keyOfRow, membersByKey } = buildGroups(rows);
   const groupIds = []; // { id, cells: [[row, col]] }

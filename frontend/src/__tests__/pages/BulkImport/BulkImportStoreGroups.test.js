@@ -839,6 +839,36 @@ describe("server issues on cells", () => {
     expect(store.submissionErrors).toEqual([other]);
   });
 
+  test("editing a group key drops every issue of the old and new group, photo issues included", async () => {
+    const store = await parse(
+      `${BASE},${A0}\nG1,2020,Megaptera,novaeangliae,L1,a.jpg\n` +
+        "G1,,,,,a.jpg\nG2,2020,Megaptera,novaeangliae,L1,b.jpg\n" +
+        "G3,2020,Megaptera,novaeangliae,L1,c.jpg\n",
+      4,
+      { kept: true, uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
+    );
+    // the repeated photo sits on a read-only photo cell
+    expect(store.isCellEditable(A0)).toBe(false);
+    const repeated = {
+      rowNumber: 1,
+      fieldName: A0,
+      type: "INVALID_DUPLICATE",
+      groupKey: "G1",
+    };
+    const orphan = {
+      rowNumber: 2,
+      fieldName: "Encounter.keyword0",
+      type: "INVALID_VALUE",
+      groupKey: "g2",
+    };
+    const otherGroup = { ...repeated, rowNumber: 3, groupKey: "G3" };
+    store.setSubmissionErrors([repeated, orphan, otherGroup]);
+    // the local repeated-photo error shows first; the server issue is held on the cell
+    expect(store.serverCellErrors[1][A0].issues).toEqual([repeated]);
+    expect(store.updateCellValue(1, GROUP_KEY, "G2")).toBe(true);
+    expect(store.submissionErrors).toEqual([otherGroup]);
+  });
+
   test("fixing behavior clears the sibling groupBehavior conflict; Next enabled", async () => {
     const store = await parse(
       `${BASE},${BEHAVIOR},${GROUP_BEHAVIOR},${A0}\n` +
@@ -915,6 +945,30 @@ describe("server issues on cells", () => {
     expect(store.validationErrors[0]).toBeUndefined();
     expect(store.validationErrors[1][A0].issues).toEqual([issue]);
     expect(renderReview(store)).toBeDisabled();
+  });
+
+  test("removing the last reference to a bad file removes its issue", async () => {
+    const store = await parse(
+      `${YEAR},${GENUS},${EPITHET},${LOC},${A0}\n` +
+        "2020,Megaptera,novaeangliae,L1,a.jpg\n" +
+        "2020,Megaptera,novaeangliae,L1,a.jpg\n",
+      2,
+      { uploaded: ["a.jpg", "b.jpg"] },
+    );
+    const issue = { type: "INVALID_IMAGE", filename: "a.jpg", details: "bad" };
+    store.setSubmissionErrors([issue]);
+    expect(store.updateCellValue(0, A0, "b.jpg")).toBe(true);
+    store.revalidate();
+    expect(store.submissionErrors).toEqual([issue]);
+    expect(store.validationErrors[0]).toBeUndefined();
+    expect(store.validationErrors[1][A0].issues).toEqual([issue]);
+    expect(store.unplacedServerIssues).toEqual([]);
+    expect(store.updateCellValue(1, A0, "b.jpg")).toBe(true);
+    store.revalidate();
+    expect(store.submissionErrors).toEqual([]);
+    expect(store.validationErrors).toEqual({});
+    expect(store.unplacedServerIssues).toEqual([]);
+    expect(renderReview(store)).toBeEnabled();
   });
 
   test("independent errors on two photo cells stay independent", async () => {

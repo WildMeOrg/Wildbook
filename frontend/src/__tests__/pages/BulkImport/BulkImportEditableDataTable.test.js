@@ -154,6 +154,28 @@ describe("EditableDataTable", () => {
     expect(screen.getByText("Required field")).toBeInTheDocument();
   });
 
+  test("a group error moved to the key cell names its hidden field", () => {
+    const errorStore = {
+      ...mockStore,
+      validationErrors: {
+        0: {
+          name: {
+            id: "BULKIMPORT_ERROR_INVALID_INVALIDLATLONG",
+            values: {},
+            field: "Encounter.decimalLongitude",
+          },
+        },
+      },
+    };
+    renderWithProviders(<DataTable store={errorStore} />);
+    const feedback = screen
+      .getByDisplayValue("Alice")
+      .parentElement.querySelector(".invalid-feedback");
+    expect(feedback.textContent).toBe(
+      "Encounter.decimalLongitude: BULKIMPORT_ERROR_INVALID_INVALIDLATLONG",
+    );
+  });
+
   test("displays warning if present in cell", () => {
     const warnStore = {
       ...mockStore,

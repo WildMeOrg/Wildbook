@@ -20,6 +20,11 @@ jest.mock("@flowjs/flow.js", () =>
   })),
 );
 jest.mock("../../../models/bulkImport/usePostBulkImport");
+// the real parser, with XLSX.read counted (a CSV without key or ID columns is read once)
+jest.mock("xlsx", () => {
+  const actual = jest.requireActual("xlsx");
+  return { ...actual, read: jest.fn((...args) => actual.read(...args)) };
+});
 jest.mock("antd/es/tree-select", () => {
   const TreeSelect = () => <div data-testid="tree-select" />;
   TreeSelect.displayName = "TreeSelect";
@@ -563,6 +568,58 @@ describe("group keys and photo display mode (real parser)", () => {
     expect(positional[0][at]).toBe("001");
     expect(positional[1][at]).toBe("001");
     expect(positional[0][fieldNames.indexOf(LAT)]).toBe(45.1);
+  });
+
+  test("ungrouped rows of a mixed CSV keep today's values", async () => {
+    const store = groupStore();
+    store.setMinimalFields({ ...MINIMAL, [OTHER]: "string" });
+    store._uploadedImages = ["a.jpg", "b.jpg", "c.jpg"];
+    await parseCsv(
+      `${BASE},${A0},${OTHER}\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,a.jpg,001\n" +
+        ",2020,Megaptera,novaeangliae,L1,c.jpg,001\n",
+      2,
+      store,
+    );
+    // the grouped row takes the text as typed; the ungrouped row the parser's number
+    expect(store.rawData[0][OTHER]).toBe("001");
+    expect(store.rawData[1][OTHER]).toBe(1);
+    store.revalidate();
+    const { rows } = await startImport(store, submitMock);
+    expect(rows[0][OTHER]).toBe("001");
+    expect(rows[1][OTHER]).toBe(1);
+  });
+
+  test("a CSV with no key or ID column is read once, as before", async () => {
+    XLSX.read.mockClear();
+    const store = await parseCsv(
+      `Encounter.year,${A0},${OTHER}\n2020,a.jpg,001\n`,
+      1,
+    );
+    expect(XLSX.read).toHaveBeenCalledTimes(1);
+    expect(store.rawData[0][OTHER]).toBe(1);
+    expect(store.rawData[0]["Encounter.year"]).toBe(2020);
+    expect(store.spreadsheetData[0][A0]).toBe("a.jpg");
+    // a key column still gets the literal second read
+    XLSX.read.mockClear();
+    await parseCsv(`${GK},${A0}\n007,a.jpg\n`, 1);
+    expect(XLSX.read).toHaveBeenCalledTimes(2);
+  });
+
+  test("out-of-order photo headers: the POST keeps the grid's photo order", async () => {
+    const store = groupStore();
+    store._uploadedImages = ["a.jpg", "c.jpg"];
+    await parseCsv(
+      `${BASE},${A2},${A0}\n,2020,Megaptera,novaeangliae,L1,c.jpg,a.jpg\n`,
+      1,
+      store,
+    );
+    expect(store.keepsPhotoSlots).toBe(false);
+    expect(store.spreadsheetData[0][A0]).toBe("c.jpg, a.jpg");
+    store.revalidate();
+    const { rows } = await startImport(store, submitMock);
+    expect([rows[0][A0], rows[0][A1]]).toEqual(["c.jpg", "a.jpg"]);
+    expect(rows[0][A2]).toBeUndefined();
   });
 
   test("grouped sheet keeps photo columns separate", async () => {

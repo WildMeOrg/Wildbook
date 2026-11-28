@@ -125,8 +125,9 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
         // A CSV's cells as typed: "1/2/2020" and "01/02/2020", or "007", would otherwise
         // be read as dates and numbers. Keys and IDs are always taken as typed; a grouped
         // row takes every column that is not numeric as typed, so "001" and "1" stay
-        // different values. Numeric columns keep the parser's numbers.
-        if (isCsv && sourceKeys.length > 0) {
+        // different values. Numeric columns keep the parser's numbers. A CSV with no key or
+        // ID column is read once, as before.
+        if (isCsv && textKeys.length > 0) {
           const literalBook = XLSX.read(data, { type: "array", raw: true });
           const literal = XLSX.utils.sheet_to_json(
             literalBook.Sheets[literalBook.SheetNames[0]],
