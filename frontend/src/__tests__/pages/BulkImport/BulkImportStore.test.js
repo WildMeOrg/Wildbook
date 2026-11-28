@@ -258,7 +258,7 @@ describe("BulkImportStore tests part 1", () => {
     store._imagePreview = [{ fileName: "f", progress: 50 }];
     store._uploadedImages = ["f"];
     store._spreadsheetData = [{ a: 1 }];
-    store._spreadsheetUploadProgress = 30;
+    store._spreadsheetUploadProgress = 100;
     store._spreadsheetFileName = "sheet.xlsx";
     store._worksheetInfo = {
       fileName: "sheet.xlsx",
@@ -276,7 +276,7 @@ describe("BulkImportStore tests part 1", () => {
     expect(snap.columnsDef).toEqual(["a"]);
     expect(snap.uploadedImages).toEqual(["f"]);
     expect(snap.spreadsheetData).toEqual([{ a: 1 }]);
-    expect(snap.spreadsheetUploadProgress).toBe(30);
+    expect(snap.spreadsheetUploadProgress).toBe(100);
     expect(snap.spreadsheetFileName).toBe("sheet.xlsx");
     expect(snap.worksheetInfo).toMatchObject({
       sheetCount: 1,
@@ -427,6 +427,7 @@ describe("BulkImportStore tests part 1", () => {
 
   test("stateSnapshot returns deep copy (immutable)", () => {
     store._rawData = [{ x: 1 }];
+    store._spreadsheetUploadProgress = 100;
     const snap = store.stateSnapshot;
     store._rawData[0].x = 9;
     expect(snap.rawData[0].x).toBe(1);
@@ -600,6 +601,7 @@ describe("BulkImportStore tests part 1", () => {
 
   test("stateSnapshot returns deep copy", () => {
     store._rawData = [{ x: 1 }];
+    store._spreadsheetUploadProgress = 100;
     const snap = store.stateSnapshot;
     store._rawData[0].x = 9;
     expect(snap.rawData[0].x).toBe(1);
@@ -652,6 +654,7 @@ describe("BulkImportStore tests part 1", () => {
 
   test("stateSnapshot deep copy", () => {
     store._rawData = [{ q: 1 }];
+    store._spreadsheetUploadProgress = 100;
     const s = store.stateSnapshot;
     store._rawData[0].q = 2;
     expect(s.rawData[0].q).toBe(1);

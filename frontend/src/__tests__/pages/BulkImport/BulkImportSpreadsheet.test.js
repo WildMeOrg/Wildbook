@@ -696,6 +696,90 @@ describe("group keys and photo display mode (real parser)", () => {
     expect((await startImport(store, submitMock)).rows[0][OTHER]).toBe(1);
   });
 
+  test("a canceled parse never replaces the sheet that followed it", async () => {
+    const store = groupStore();
+    // hold sheet A's next chunk instead of running it (a plain wrapper: a jest mock would
+    // read as fake timers to waitFor)
+    const held = [];
+    const realSetTimeout = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => {
+      if (fn.name === "processChunk" && held.length === 0) {
+        held.push(fn);
+        return 0;
+      }
+      return realSetTimeout(fn, ms, ...args);
+    };
+    try {
+      const view = renderWithProviders(<BulkImportSpreadsheet store={store} />);
+      const rowsA = Array.from(
+        { length: 12 },
+        (_, i) => `,2020,Megaptera,novaeangliae,L1,a${i}.jpg\n`,
+      ).join("");
+      fireEvent.change(screen.getByTestId("spreadsheet-input"), {
+        target: {
+          files: [new File([`${BASE},${A0}\n${rowsA}`], "a.csv")],
+        },
+      });
+      await waitFor(() => expect(held.length).toBe(1), { timeout: 5000 });
+      // the user closes sheet A and uploads sheet B, which finishes
+      fireEvent.click(document.getElementById("close-button"));
+      fireEvent.change(screen.getByTestId("spreadsheet-input"), {
+        target: {
+          files: [
+            new File(
+              [`${BASE},${A0}\n,2020,Megaptera,novaeangliae,L1,b.jpg\n`],
+              "b.csv",
+            ),
+          ],
+        },
+      });
+      await waitFor(
+        () => {
+          expect(store.spreadsheetUploadProgress).toBe(100);
+          expect(store.rawData.length).toBe(1);
+        },
+        { timeout: 5000 },
+      );
+      // sheet A's pending chunk now fires
+      held[0]();
+      await new Promise((resolve) => realSetTimeout(resolve, 50));
+      expect(store.spreadsheetFileName).toBe("b.csv");
+      expect(store.rawData.map((r) => r[A0])).toEqual(["b.jpg"]);
+      expect(store.spreadsheetData.map((r) => r[A0])).toEqual(["b.jpg"]);
+      view.unmount();
+    } finally {
+      window.setTimeout = realSetTimeout;
+    }
+  });
+
+  test("a draft saved while a sheet parses resumes at the upload with its images", async () => {
+    const store = groupStore();
+    store.setSubmissionId("s1");
+    store._uploadedImages = ["a.jpg"];
+    await parseCsv(
+      `${BASE},${A0}\n,2020,Megaptera,novaeangliae,L1,a.jpg\n`,
+      1,
+      store,
+    );
+    // another sheet starts parsing; an image upload saves the draft meanwhile
+    store.setSpreadsheetFileName("b.csv");
+    store.setSpreadsheetUploadProgress(42);
+    store._uploadedImages = ["a.jpg", "b.jpg"];
+    const saved = JSON.parse(JSON.stringify(store.stateSnapshot));
+    expect(saved.spreadsheetUploadProgress).toBe(0);
+    expect(saved.rawData).toEqual([]);
+    expect(saved.spreadsheetData).toEqual([]);
+    expect(saved.uploadedImages).toEqual(["a.jpg", "b.jpg"]);
+
+    const resumed = groupStore();
+    expect(resumed.hydrate(saved)).toBe(false);
+    expect(resumed.uploadedImages).toEqual(["a.jpg", "b.jpg"]);
+    const view = renderWithProviders(<BulkImportSpreadsheet store={resumed} />);
+    expect(screen.getByText("BROWSE").closest("button")).toBeEnabled();
+    expect(document.getElementById("next-button")).toBeDisabled();
+    view.unmount();
+  });
+
   test("date text that does not parse stays shown while other cells of the row are edited", async () => {
     const LOCALITY = "Encounter.verbatimLocality";
     const store = groupStore();

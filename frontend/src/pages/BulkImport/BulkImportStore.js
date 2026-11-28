@@ -368,28 +368,40 @@ export class BulkImportStore {
     };
   }
 
+  // A draft holds only a committed sheet: while a parse runs (progress below 100) it keeps
+  // its images and no spreadsheet, so it resumes at the upload with Browse available
   get stateSnapshot() {
+    const committed = this._spreadsheetUploadProgress === 100;
     return {
       submissionId: this._submissionId,
 
-      rawData: toJS(this._rawData),
-      rawColumns: toJS(this._rawColumns),
-      columnsDef: toJS(this._columnsDef),
+      rawData: committed ? toJS(this._rawData) : [],
+      rawColumns: committed ? toJS(this._rawColumns) : [],
+      columnsDef: committed ? toJS(this._columnsDef) : [],
 
       imagePreview: toJS(this._imagePreview),
       imageSectionFileNames: toJS(this._imageSectionFileNames),
       imageUploadProgress: "100%",
       uploadedImages: toJS(this._uploadedImages),
 
-      spreadsheetData: toJS(this._spreadsheetData),
-      spreadsheetUploadProgress: this._spreadsheetUploadProgress,
-      spreadsheetFileName: this._spreadsheetFileName,
+      spreadsheetData: committed ? toJS(this._spreadsheetData) : [],
+      spreadsheetUploadProgress: committed ? 100 : 0,
+      spreadsheetFileName: committed ? this._spreadsheetFileName : "",
 
-      worksheetInfo: toJS(this._worksheetInfo),
+      worksheetInfo: committed
+        ? toJS(this._worksheetInfo)
+        : {
+            sheetCount: 0,
+            sheetNames: [],
+            columnCount: 0,
+            rowCount: 0,
+            uploadProgress: 0,
+            fileName: "",
+          },
       lastSavedAt: this._lastSavedAt,
-      validationErrors: toJS(this._validationErrors),
-      photoSlotsKept: this._photoSlotsKept,
-      rawLiteral: toJS(this._rawLiteral),
+      validationErrors: committed ? toJS(this._validationErrors) : {},
+      photoSlotsKept: committed && this._photoSlotsKept,
+      rawLiteral: committed ? toJS(this._rawLiteral) : {},
       draftFormat: DRAFT_FORMAT,
     };
   }

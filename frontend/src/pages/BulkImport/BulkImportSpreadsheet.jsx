@@ -42,11 +42,17 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
 
   const CHUNK_SIZE = 5;
   const [isDragging, setIsDragging] = React.useState(false);
+  // each parse has a generation; closing the sheet or starting another file ends the
+  // current one, and its pending read and chunk callbacks then do nothing
+  const parseRun = React.useRef(0);
   const processFile = (file) => {
     if (!file) return;
+    const run = ++parseRun.current;
+    const isCurrent = () => run === parseRun.current;
     const reader = new FileReader();
 
     reader.onerror = (error) => {
+      if (!isCurrent()) return;
       alert(`Error reading file: ${error.message}`);
       store.resetSpreadsheet();
     };
@@ -57,6 +63,7 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
     };
 
     reader.onload = (e) => {
+      if (!isCurrent()) return;
       try {
         const data = new Uint8Array(e.target.result);
         const workbook = XLSX.read(data, { type: "array" });
@@ -251,6 +258,7 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
           commaPhotos: !(boxed || grouped),
         };
         const processChunk = () => {
+          if (!isCurrent()) return;
           try {
             const end = Math.min(currentIndex + CHUNK_SIZE, processRows);
             for (let i = currentIndex; i < end; i++) {
@@ -413,6 +421,7 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
           <div
             id="close-button"
             onClick={() => {
+              parseRun.current++;
               store.resetSpreadsheet();
             }}
             className="position-absolute bg-white rounded-circle d-flex align-items-center justify-content-center shadow-sm border"
