@@ -52,14 +52,11 @@ const BASE = `${GROUP_KEY},${YEAR},${GENUS},${EPITHET},${LOC}`;
 
 const submitMock = jest.fn();
 
-// parses through the real spreadsheet step; kept: the sheet keeps separate photo slots, as
-// the parser does for a sheet with a grouped row
-const parse = async (csv, rows, { kept = false, uploaded = [] } = {}) => {
+// parses through the real spreadsheet step: the state is what the upload produced
+const parse = async (csv, rows, { uploaded = [] } = {}) => {
   const store = groupStore();
   store._uploadedImages = uploaded;
   await uploadCsv(csv, rows, store, { unmount: true });
-  if (kept) store.rebuildPhotoSlotsFromRaw();
-  store.revalidate();
   return store;
 };
 
@@ -83,8 +80,9 @@ describe("photo slots", () => {
         `G1,2020,Megaptera,novaeangliae,L1,a.jpg,b.jpg\n` +
         `G1,,,,,c.jpg,\n`,
       2,
-      { kept: true },
     );
+    // the parser itself keeps the slots (no repair by the test)
+    expect(store.stateSnapshot.photoSlotsKept).toBe(true);
     expect(store.keepsPhotoSlots).toBe(true);
     expect(store.photoColumns).toEqual([A0, A1]);
     expect(store.photoNames("a, b.jpg")).toEqual(["a, b.jpg"]);
@@ -107,7 +105,7 @@ describe("photo slots", () => {
     const store = await parse(
       `${BASE},${A0},${A1},${A2}\nG1,2020,Megaptera,novaeangliae,L1,a.jpg,b.jpg,c.jpg\n`,
       1,
-      { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg"] },
     );
     expect(store.isBoxedSheet).toBe(false);
     expect(store.validationErrors).toEqual({ 0: { [A2]: "MISSINGc.jpg" } });
@@ -171,7 +169,7 @@ describe("photo slots", () => {
     const store = await parse(
       `${BASE},${A0}\nG1,2020,Megaptera,novaeangliae,L1,a.jpg\nG1,,,,,a.jpg\n`,
       2,
-      { kept: true, uploaded: ["b.jpg"] },
+      { uploaded: ["b.jpg"] },
     );
     jest.useFakeTimers();
     try {
@@ -380,7 +378,7 @@ describe("grouped validation", () => {
     const store = await parse(
       `${BASE},${A0}\nG1,2020,Megaptera,,L1,a.jpg\nG1,,,novaeangliae,,b.jpg\n`,
       2,
-      { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg"] },
     );
     expect(store.validateSpreadsheet().errors).toEqual({});
     const raw = toJS(store.rawData);
@@ -411,7 +409,7 @@ describe("grouped validation", () => {
     const store = await parse(
       `${BASE},${A0}\nG1,2020,Megaptera,novaeangliae,L1,a.jpg\nG1,,,,,b.jpg\n`,
       2,
-      { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg"] },
     );
     store.rawData[1][LOC] = "  ";
     store.setSpreadsheetData(
@@ -429,7 +427,7 @@ describe("grouped validation", () => {
         "G1,2020,Megaptera,,L1,1.5,,a.jpg\n" +
         "G1,,,novaeangliae,,,2.5,b.jpg\n",
       2,
-      { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg"] },
     );
     expect(store.spreadsheetData[0]["Encounter.decimalLatitude"]).toBe("1.5, ");
     expect(store.spreadsheetData[1][GENUS]).toBe("novaeangliae");
@@ -441,7 +439,7 @@ describe("grouped validation", () => {
       `${GROUP_KEY},${YEAR},${GENUS},${EPITHET},${LOC},${A0}\n` +
         "G1,2020,Megaptera,novaeangliae,,a.jpg\nG1,,,,,b.jpg\n",
       2,
-      { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg"] },
     );
     const { errors } = store.validateSpreadsheet();
     [0, 1].forEach((r) =>
@@ -454,7 +452,7 @@ describe("grouped validation", () => {
       `${BASE},${A0},Encounter.foo\nG1,2020,Megaptera,novaeangliae,L1,a.jpg,x\n` +
         "G1,,,,,b.jpg,\n,2020,Megaptera,novaeangliae,L1,c.jpg,y\n",
       3,
-      { kept: true, uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
     );
     const { errors, warnings } = store.validateSpreadsheet();
     expect(errors[0]["Encounter.foo"].id).toBe(
@@ -474,7 +472,7 @@ describe("grouped validation", () => {
     const store = await parse(
       `${BASE},${A0}\nG1,,Megaptera,novaeangliae,L1,a.jpg\nG1,2020,,,,b.jpg\n`,
       2,
-      { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg"] },
     );
     expect(store.validationErrors).toEqual({});
     const raw = JSON.stringify(store.rawData);
@@ -490,7 +488,7 @@ describe("grouped validation", () => {
     const store = await parse(
       `${BASE},Encounter.sex,${A0}\nG1,,Megaptera,novaeangliae,L1,,a.jpg\nG1,2020,,,,,b.jpg\n`,
       2,
-      { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg"] },
     );
     store.updateCellValue(0, YEAR, "notadate");
     store.revalidate();
@@ -663,7 +661,7 @@ describe("one photo conversion", () => {
     const store = await parse(
       `${BASE},${A0}\nG1,2020,Megaptera,novaeangliae,L1,"c, d.jpg"\n`,
       1,
-      { kept: true, uploaded: ["c, d.jpg"] },
+      { uploaded: ["c, d.jpg"] },
     );
     expect(store.validationErrors).toEqual({});
     const { fieldNames, rows } = await startImport(store, submitMock);
@@ -679,7 +677,7 @@ describe("one photo conversion", () => {
         `,2020,Megaptera,novaeangliae,L1,"a.jpg, b.jpg",,\n` +
         ",2020,Megaptera,novaeangliae,L1,,,e.jpg\n",
       3,
-      { kept: true, uploaded: ["c, d.jpg", "a.jpg", "b.jpg", "e.jpg"] },
+      { uploaded: ["c, d.jpg", "a.jpg", "b.jpg", "e.jpg"] },
     );
     expect(store.validationErrors).toEqual({});
     expect(store.photoListOf(1)).toEqual([
@@ -762,7 +760,7 @@ describe("server issues on cells", () => {
         "G1,2020,Megaptera,novaeangliae,L1,,,a.jpg\n" +
         "G1,,,,,,,b.jpg\nG1,,,,,,,c.jpg\nG1,,,,,,,d.jpg\n",
       4,
-      { kept: true, uploaded: ["a.jpg", "b.jpg", "c.jpg", "d.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg", "c.jpg", "d.jpg"] },
     );
 
   // renders the review step as the page does and returns its Next button
@@ -783,7 +781,7 @@ describe("server issues on cells", () => {
       `${BASE},${SEX},${A0}\nG,2020,Megaptera,novaeangliae,L1,male,a.jpg\n` +
         "G,,,,,male,b.jpg\n", // locally valid: only the server objects
       2,
-      { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg"] },
     );
     const issue = {
       rowNumber: 1,
@@ -854,7 +852,7 @@ describe("server issues on cells", () => {
       `${BASE},${A0}\nG1,2020,Megaptera,novaeangliae,,a.jpg\n` +
         "G1,,,,,b.jpg\nG1,,,,,c.jpg\n",
       3,
-      { kept: true, uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
     );
     const issues = [0, 1, 2].map((rowNumber) => ({
       rowNumber,
@@ -874,7 +872,7 @@ describe("server issues on cells", () => {
         "G1,,,,,,b.jpg\n" +
         `G2,2020,Megaptera,novaeangliae,L1,${UUID.toUpperCase()},c.jpg\n`,
       3,
-      { kept: true, uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
     );
     const g1 = {
       rowNumber: 0,
@@ -906,7 +904,7 @@ describe("server issues on cells", () => {
           `G1,2026,Megaptera,novaeangliae,L1,${extraCells[0]},a.jpg\n` +
           `G1,,,,,12${extraCells[1]},b.jpg\n`,
         2,
-        { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+        { uploaded: ["a.jpg", "b.jpg"] },
       );
 
     afterEach(() => jest.useRealTimers());
@@ -952,7 +950,7 @@ describe("server issues on cells", () => {
     const store = await parse(
       `${BASE},${A0}\nG1,2020,Megaptera,,L1,a.jpg\nG1,,,novaeangliae,,b.jpg\n`,
       2,
-      { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg"] },
     );
     const issues = [
       { rowNumber: 0, fieldName: GENUS, type: "INVALID_VALUE", groupKey: "G1" },
@@ -1003,7 +1001,7 @@ describe("server issues on cells", () => {
         "G1,,,,,a.jpg\nG2,2020,Megaptera,novaeangliae,L1,b.jpg\n" +
         "G3,2020,Megaptera,novaeangliae,L1,c.jpg\n",
       4,
-      { kept: true, uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
     );
     // the repeated photo sits on a read-only photo cell
     expect(store.isCellEditable(A0)).toBe(false);
@@ -1141,7 +1139,7 @@ describe("server issues on cells", () => {
         "G1,2020,Megaptera,novaeangliae,L1,feeding,,a.jpg\n" +
         "G1,,,,,,resting,b.jpg\n",
       2,
-      { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg"] },
     );
     const issues = [
       {
@@ -1175,7 +1173,7 @@ describe("server issues on cells", () => {
         `G1,2020,Megaptera,novaeangliae,L1,${UUID},a.jpg\n` +
         `G1,,,,,${UUID},b.jpg\n`,
       2,
-      { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg"] },
     );
     const issues = [0, 1].map((rowNumber) => ({
       rowNumber,
@@ -1260,7 +1258,7 @@ describe("server issues on cells", () => {
       `${BASE},${A0},${A1}\nG1,2020,Megaptera,novaeangliae,L1,a.jpg,\n` +
         "G1,,,,,b.jpg,\nG1,,,,,c.jpg,\n",
       3,
-      { kept: true, uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
+      { uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
     );
     const image = { type: "INVALID_IMAGE", filename: "a.jpg", details: "bad" };
     const required = {
