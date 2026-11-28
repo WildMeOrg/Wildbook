@@ -13,14 +13,13 @@ const SelectCell = observer(
   ({ store, columnId, rowIndex, error, setColId, setColValue }) => {
     // read on every render, so a new list from site settings reaches a mounted editor
     const options = store.getOptionsForSelectCell(columnId);
+    // the cell's text (a parsed 0 is a value); no selection when empty
+    const text = String(store.spreadsheetData?.[rowIndex]?.[columnId] ?? "");
 
     return (
       <Select
         options={options}
-        value={{
-          value: store.spreadsheetData?.[rowIndex]?.[columnId] || "",
-          label: store.spreadsheetData?.[rowIndex]?.[columnId] || "",
-        }}
+        value={text === "" ? null : { value: text, label: text }}
         onChange={(sel) => {
           const newValue = sel ? sel.value : "";
           store.updateCellValue(rowIndex, columnId, newValue);

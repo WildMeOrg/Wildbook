@@ -5,8 +5,11 @@ import BulkImportStore from "../../pages/BulkImport/BulkImportStore";
 import { setSheet } from "../../__fixtures__/bulkImportSheet";
 
 jest.mock("react-select", () => {
-  const MockSelect = ({ onChange, options }) => (
+  const MockSelect = ({ onChange, options, value }) => (
     <div>
+      <span data-testid="selected">
+        {value === null ? "no selection" : `selected ${value.label}`}
+      </span>
       <button onClick={() => onChange({ value: "Giraffa giraffa" })}>
         pick
       </button>
@@ -43,6 +46,26 @@ const pick = (store, columnId) => {
 };
 
 describe("SelectCell", () => {
+  test("a numeric location 0 shows as selected; an empty cell has no selection", () => {
+    const LOC = "Encounter.locationID";
+    const store = storeMock();
+    store.spreadsheetData = [{ [LOC]: 0 }, { [LOC]: "" }];
+    [0, 1].forEach((rowIndex) =>
+      render(
+        <SelectCell
+          store={store}
+          columnId={LOC}
+          rowIndex={rowIndex}
+          setColId={jest.fn()}
+          setColValue={jest.fn()}
+        />,
+      ),
+    );
+    expect(
+      screen.getAllByTestId("selected").map((el) => el.textContent),
+    ).toEqual(["selected 0", "no selection"]);
+  });
+
   test("a species change revalidates the whole sheet", () => {
     const store = storeMock();
     pick(store, "Encounter.genus");
