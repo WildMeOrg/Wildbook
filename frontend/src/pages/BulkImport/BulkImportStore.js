@@ -47,6 +47,7 @@ import {
   GROUP_KEY,
   groupKeyOf,
   ID_COLUMNS,
+  isPerPhotoColumn,
   mapServerIssues,
 } from "./bulkImportGroups";
 import { checkGroups } from "./bulkImportGroupChecks";
@@ -81,6 +82,14 @@ const MAX_INDEX = 199;
 const slotIndex = (col) => Number(/(\d+)$/.exec(col)[1]);
 const byIndex = (a, b) => slotIndex(a) - slotIndex(b);
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// a column of a numbered compound slot, as "<family>#<index>" (the index compared as a
+// number, as the server pairs it), else null
+const COMPOUND_SLOT_RE =
+  /^(Encounter\.(?:submitter|photographer|informOther|project)|MarkedIndividual\.name)(\d+)\.[^.]+$/;
+const compoundSlotOf = (field) => {
+  const m = COMPOUND_SLOT_RE.exec(field);
+  return m ? `${m[1]}#${Number(m[2])}` : null;
+};
 // never sent: the server's date has no seconds part
 const UNSENT_COLUMNS = ["Encounter.seconds", "Sighting.seconds"];
 // the server reads a millis cell with Java Long.valueOf: a signed whole number in
@@ -1115,6 +1124,16 @@ export class BulkImportStore {
     this._submissionErrors = Array.isArray(issues) ? issues : [];
   }
 
+  // a file uploaded again: the server's rejection of the earlier file no longer holds
+  dropImageIssues(filename) {
+    const kept = this._submissionErrors.filter(
+      (i) => !(i.type === "INVALID_IMAGE" && i.filename === filename),
+    );
+    if (kept.length !== this._submissionErrors.length) {
+      this._submissionErrors = kept;
+    }
+  }
+
   setSubmissionTransportError(message) {
     this._submissionTransportError = message;
   }
@@ -1615,6 +1634,7 @@ export class BulkImportStore {
           f.fileName === file.name ? { ...f, progress: 100 } : f,
         );
         this._uploadedImages.push(file.name);
+        this.dropImageIssues(file.name);
       });
     });
 
@@ -2179,6 +2199,53 @@ export class BulkImportStore {
       if (row === rowIndex && c === col && hasRow(issue)) drop.add(issue);
     });
 
+    // (f) a key edit. The same folded key (G1 -> g1) changes no membership: nothing else
+    // goes. Otherwise, in the old and the new group: conflicts, required-once issues and
+    // issues on photo or per-photo fields (read-only cells), plus every issue of the
+    // edited row; the rest (e.g. another row's ID_UNAVAILABLE) stays
+    if (col === GROUP_KEY) {
+      const newKey = groupKeyOf(this._rawData[rowIndex]);
+      const folded = newKey == null ? null : foldGroupKey(newKey);
+      if (folded === oldKey) {
+        this.dropSubmissionIssues(drop);
+        return;
+      }
+      const keys = new Set([oldKey, folded].filter((k) => k !== null));
+      allIssues.forEach((issue) => {
+        if (issue.rowNumber === rowIndex) {
+          drop.add(issue);
+          return;
+        }
+        if (
+          issue.groupKey == null ||
+          !keys.has(foldGroupKey(javaTrim(String(issue.groupKey))))
+        ) {
+          return;
+        }
+        if (
+          ["GROUP_CONFLICT", "REQUIRED_VALUE"].includes(issue.type) ||
+          isPerPhotoColumn(fieldOf(issue))
+        ) {
+          drop.add(issue);
+        }
+      });
+    }
+
+    // (i) a compound slot (submitter0.*, photographer1.*, project2.*, name0.*): an edit of
+    // any of its columns drops the encounter's issues on every column of that slot, on
+    // any member (the server may report the cause, e.g. a shared email, on a partner)
+    const editedSlot = compoundSlotOf(col);
+    if (editedSlot) {
+      allIssues.forEach((issue) => {
+        if (
+          compoundSlotOf(fieldOf(issue)) === editedSlot &&
+          ofThisEncounter(issue)
+        ) {
+          drop.add(issue);
+        }
+      });
+    }
+
     // (b, c) the group's conflicts and required-once issues on the field's family
     if (oldKey !== null) {
       const family = this.familyColumnsOf(
@@ -2245,25 +2312,6 @@ export class BulkImportStore {
       });
     }
 
-    // (f) a key edit: every issue of the old and new group, of any type (conflicts,
-    // required-once, and repeated or orphan photo issues on read-only photo cells)
-    if (col === GROUP_KEY) {
-      const newKey = groupKeyOf(this._rawData[rowIndex]);
-      const keys = new Set(
-        [oldKey, newKey == null ? null : foldGroupKey(newKey)].filter(
-          (k) => k !== null,
-        ),
-      );
-      allIssues.forEach((issue) => {
-        if (
-          issue.groupKey != null &&
-          keys.has(foldGroupKey(javaTrim(String(issue.groupKey))))
-        ) {
-          drop.add(issue);
-        }
-      });
-    }
-
     // (h) a rejected file (filename-only issue) the committed raw photo lists named before
     // the edit: gone once none names it any more, rather than moving to the unplaced list
     const namedBefore = before.namedFiles || new Set();
@@ -2273,6 +2321,11 @@ export class BulkImportStore {
       if (!namedAfter.has(issue.filename)) drop.add(issue);
     });
 
+    this.dropSubmissionIssues(drop);
+  }
+
+  // removes these issue objects from the server's list (a new array; identity kept)
+  dropSubmissionIssues(drop) {
     if (drop.size === 0) return;
     this._submissionErrors = this._submissionErrors.filter((i) => !drop.has(i));
   }

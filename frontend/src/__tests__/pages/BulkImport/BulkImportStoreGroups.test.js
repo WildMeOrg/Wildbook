@@ -1,6 +1,7 @@
 import React from "react";
 import { act, screen } from "@testing-library/react";
 import { toJS } from "mobx";
+import Flow from "@flowjs/flow.js";
 import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
 import { useSiteSettings } from "../../../SiteSettingsContext";
 import { BulkImportTableReview } from "../../../pages/BulkImport/BulkImportTableReview";
@@ -903,7 +904,7 @@ describe("server issues on cells", () => {
     expect(store.submissionErrors).toEqual([other]);
   });
 
-  test("editing a group key drops every issue of the old and new group, photo issues included", async () => {
+  test("editing a group key drops both groups' photo issues, read-only cells included", async () => {
     const store = await parse(
       `${BASE},${A0}\nG1,2020,Megaptera,novaeangliae,L1,a.jpg\n` +
         "G1,,,,,a.jpg\nG2,2020,Megaptera,novaeangliae,L1,b.jpg\n" +
@@ -931,6 +932,114 @@ describe("server issues on cells", () => {
     expect(store.serverCellErrors[1][A0].issues).toEqual([repeated]);
     expect(store.updateCellValue(1, GROUP_KEY, "G2")).toBe(true);
     expect(store.submissionErrors).toEqual([otherGroup]);
+  });
+
+  test("a key edit to the same folded key keeps every other issue", async () => {
+    const store = await fourRows();
+    const onKeyCell = {
+      rowNumber: 0,
+      fieldName: GROUP_KEY,
+      type: "INVALID_VALUE",
+      groupKey: "G1",
+    };
+    const conflict = {
+      rowNumber: 1,
+      fieldName: SEX,
+      type: "GROUP_CONFLICT",
+      groupKey: "G1",
+    };
+    const unavailable = {
+      rowNumber: 2,
+      fieldName: COUNTRY,
+      type: "ID_UNAVAILABLE",
+      groupKey: "G1",
+    };
+    store.setSubmissionErrors([onKeyCell, conflict, unavailable]);
+    expect(store.updateCellValue(0, GROUP_KEY, "g1")).toBe(true);
+    expect(store.submissionErrors).toEqual([conflict, unavailable]);
+  });
+
+  test("moving a row keeps the groups' independent issues", async () => {
+    const store = await parse(
+      `${BASE},${SEX},${COUNTRY},${A0},Encounter.keyword0\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,,,a.jpg,\n" +
+        "G1,,,,,,,b.jpg,\n" +
+        "G2,2020,Megaptera,novaeangliae,L1,,,c.jpg,k\n" +
+        "G2,,,,,,,d.jpg,\n",
+      4,
+      { uploaded: ["a.jpg", "b.jpg", "c.jpg", "d.jpg"] },
+    );
+    const issue = (rowNumber, fieldName, type, groupKey) => ({
+      rowNumber,
+      fieldName,
+      type,
+      groupKey,
+    });
+    const movedRow = issue(1, SEX, "INVALID_VALUE", "G1");
+    const oldConflict = issue(0, SEX, "GROUP_CONFLICT", "G1");
+    const oldOther = issue(0, COUNTRY, "INVALID_VALUE", "G1");
+    const newRequired = issue(2, LOC, "REQUIRED_VALUE", "g2");
+    const newPhoto = issue(2, "Encounter.keyword0", "INVALID_VALUE", "G2");
+    const newUnavailable = issue(3, COUNTRY, "ID_UNAVAILABLE", "G2");
+    store.setSubmissionErrors([
+      movedRow,
+      oldConflict,
+      oldOther,
+      newRequired,
+      newPhoto,
+      newUnavailable,
+    ]);
+    expect(store.updateCellValue(1, GROUP_KEY, "G2")).toBe(true);
+    expect(store.submissionErrors).toEqual([oldOther, newUnavailable]);
+  });
+
+  test("fixing a submitter's email clears the conflict reported on its name", async () => {
+    const EMAIL1 = "Encounter.submitter1.emailAddress";
+    const NAME1 = "Encounter.submitter1.fullName";
+    const NAME0 = "Encounter.submitter0.fullName";
+    const store = await parse(
+      `${BASE},Encounter.submitter0.emailAddress,${NAME0},${EMAIL1},${NAME1},${A0}\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,a@x.org,Ann,a@x.org,Bea,a.jpg\n" +
+        "G1,,,,,a@x.org,Ann,a@x.org,Bea,b.jpg\n",
+      2,
+      { uploaded: ["a.jpg", "b.jpg"] },
+    );
+    const nameConflict = {
+      rowNumber: 1,
+      fieldName: NAME1,
+      type: "GROUP_CONFLICT",
+      groupKey: "G1",
+    };
+    const otherSlot = {
+      rowNumber: 1,
+      fieldName: NAME0,
+      type: "INVALID_VALUE",
+      groupKey: "G1",
+    };
+    const otherGroup = { ...nameConflict, rowNumber: 5, groupKey: "G9" };
+    store.setSubmissionErrors([nameConflict, otherSlot, otherGroup]);
+    expect(store.updateCellValue(0, EMAIL1, "b@x.org")).toBe(true);
+    expect(store.submissionErrors).toEqual([otherSlot, otherGroup]);
+  });
+
+  test("a successful upload under a rejected filename clears its issue", async () => {
+    const store = await fourRows();
+    const rejected = { type: "INVALID_IMAGE", filename: "a.jpg", details: "x" };
+    const other = { type: "INVALID_IMAGE", filename: "b.jpg", details: "x" };
+    const row = {
+      rowNumber: 0,
+      fieldName: SEX,
+      type: "INVALID_VALUE",
+      groupKey: "G1",
+    };
+    store.setSubmissionErrors([rejected, other, row]);
+    store.initializeFlow({});
+    const flow = Flow.mock.results[Flow.mock.results.length - 1].value;
+    const [, onSuccess] = flow.on.mock.calls.find(
+      ([event]) => event === "fileSuccess",
+    );
+    act(() => onSuccess({ name: "a.jpg" }));
+    expect(store.submissionErrors).toEqual([other, row]);
   });
 
   test("fixing behavior clears the sibling groupBehavior conflict; Next enabled", async () => {
