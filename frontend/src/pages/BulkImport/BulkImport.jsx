@@ -24,10 +24,19 @@ const BulkImport = observer(() => {
   const [renderMode1, setRenderMode1] = useState();
   const { data: siteData } = useSiteSettings();
 
-  // bulk-import boxes: the capability is needed before any parse, resume or submit
+  // bulk-import boxes: the capability is needed before any parse, resume or submit; the
+  // field types too, since a grouped CSV row keeps numeric columns as numbers
   useEffect(() => {
-    if (siteData)
-      store.setIndexableFields(siteData.bulkImportIndexableFields || []);
+    if (!siteData) return;
+    store.setMinimalFields(siteData.bulkImportMinimalFields || {});
+    store.setGroupTables({
+      aliases: siteData.bulkImportFieldAliases,
+      sameTarget: siteData.bulkImportSameTargetFields,
+      millis: siteData.bulkImportDateMillisFields,
+      calendar: siteData.bulkImportDateCalendarFields,
+      measurementNames: siteData.measurement,
+    });
+    store.setIndexableFields(siteData.bulkImportIndexableFields || []);
   }, [siteData]);
 
   useEffect(() => {

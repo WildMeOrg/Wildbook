@@ -13,6 +13,7 @@ import {
   isPhotoSlotColumn,
 } from "./bulkImportSlots";
 import {
+  datePrefixOf,
   dateDisplayMapFor,
   findHeaderCollision,
   formatDate,
@@ -23,6 +24,12 @@ import {
   speciesDisplay,
   YEAR_COLUMNS,
 } from "./bulkImportHeaders";
+import {
+  GROUP_KEY,
+  groupKeyOf,
+  isNumericField,
+  TEXT_KEY_COLUMNS,
+} from "./bulkImportGroups";
 
 const TEXT_BOX_SUFFIXES = ["bbox", "iaClass", "bboxSource"];
 
@@ -89,11 +96,20 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
         const allJsonDataRaw = XLSX.utils.sheet_to_json(worksheet, {
           defval: "",
         });
+        const sourceKeys = Object.keys(allJsonDataRaw[0] || {});
+        const isCsv = file.name.toLowerCase().endsWith(".csv");
+        // keys and IDs are text, never numbers
+        const textKeys = sourceKeys.filter((k) =>
+          TEXT_KEY_COLUMNS.includes(normalizeHeader(k)),
+        );
         // the parser reads a box like "362,285,296,342" as one number with
         // thousands separators (and "00123" as 123); keep the text the cell
-        // shows for box columns that hold text, but leave theta a number
-        const boxKeys = Object.keys(allJsonDataRaw[0] || {}).filter((k) =>
-          TEXT_BOX_SUFFIXES.includes(boxSuffixOf(k)),
+        // shows for box columns that hold text, but leave theta a number.
+        // In an .xlsx, group keys and IDs are also the text the cell shows.
+        const boxKeys = sourceKeys.filter(
+          (k) =>
+            TEXT_BOX_SUFFIXES.includes(boxSuffixOf(k)) ||
+            (!isCsv && textKeys.includes(k)),
         );
         if (boxKeys.length > 0) {
           const shown = XLSX.utils.sheet_to_json(worksheet, {
@@ -105,6 +121,41 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
               row[k] = shown[i][k];
             }),
           );
+        }
+        // A CSV's cells as typed: "1/2/2020" and "01/02/2020", or "007", would otherwise
+        // be read as dates and numbers. Keys and IDs are always taken as typed; a grouped
+        // row takes every column that is not numeric as typed, so "001" and "1" stay
+        // different values. Numeric columns keep the parser's numbers.
+        if (isCsv && sourceKeys.length > 0) {
+          const literalBook = XLSX.read(data, { type: "array", raw: true });
+          const literal = XLSX.utils.sheet_to_json(
+            literalBook.Sheets[literalBook.SheetNames[0]],
+            { defval: "", raw: false },
+          );
+          if (literal.length !== allJsonDataRaw.length) {
+            throw new Error("The CSV rows could not be read as typed.");
+          }
+          const types = store.groupTypes || {};
+          const typedKeys = sourceKeys.filter((k) => {
+            const name = normalizeHeader(k);
+            return !isNumericField(name, types) && datePrefixOf(name) === null;
+          });
+          const keyColumn = textKeys.find(
+            (k) => normalizeHeader(k) === GROUP_KEY,
+          );
+          allJsonDataRaw.forEach((row, i) => {
+            textKeys.forEach((k) => {
+              row[k] = literal[i][k];
+            });
+            if (
+              keyColumn &&
+              groupKeyOf({ [GROUP_KEY]: row[keyColumn] }) !== null
+            ) {
+              typedKeys.forEach((k) => {
+                row[k] = literal[i][k];
+              });
+            }
+          });
         }
         // whitespace-only rows are dropped here, once, so rawData and
         // spreadsheetData stay index-aligned
@@ -133,9 +184,12 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
                 .filter((h) => h !== "")
                 .map(normalizeHeader);
         store.setRawColumns(rowKeys);
-        // a sheet with box columns keeps every numbered photo slot (no merge, spec 4.6)
+        // a sheet with box columns, or with a grouped row, keeps every numbered photo
+        // slot (no merge, spec 4.6); a mixed sheet keeps every row's original slot cells
         const boxed = hasBoxColumns(rowKeys, store.indexableFields);
-        const mediaAssetsCols = boxed ? [] : rowKeys.filter(isPhotoSlotColumn);
+        const grouped = allJsonData.some((r) => groupKeyOf(r) !== null);
+        const mediaAssetsCols =
+          boxed || grouped ? [] : rowKeys.filter(isPhotoSlotColumn);
 
         const remaining = rowKeys
           .filter((k) => !specifiedColumns.includes(k))
@@ -155,7 +209,7 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
             : userUploadedCols.has(col),
         );
         // the comma-joined photo cell until a row gets a group key
-        store.setPhotoSlotsKept(false);
+        store.setPhotoSlotsKept(grouped);
         store.setColumnsDef([...includedSpecified, ...remaining]);
         if (
           !store.columnsDef.includes("Encounter.mediaAsset0") &&

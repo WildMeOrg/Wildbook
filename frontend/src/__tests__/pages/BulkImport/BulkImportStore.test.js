@@ -1199,9 +1199,14 @@ describe("BulkImportStore dates keep their source columns", () => {
       "Encounter.genus",
       "Encounter.mediaAsset0",
     ]);
-    // the old submit-time repair copied this draft's display date into Encounter.* raw
-    // parts; edits now write at commit, so that copy belongs to the legacy-draft
-    // migration on resume (bulk-import Task 4)
+    expect(store.submittableColumns).toEqual(
+      expect.arrayContaining(["Encounter.month", "Encounter.day"]),
+    );
+    expect(store._rawData[0]).toMatchObject({
+      "Encounter.year": 2021,
+      "Encounter.month": 3,
+      "Encounter.day": 4,
+    });
   });
 
   // old drafts whose rawData and grid row counts differ (the old parser dropped

@@ -4,7 +4,11 @@ import { FormattedMessage } from "react-intl";
 import MainButton from "../../components/MainButton";
 import ThemeContext from "../../ThemeColorProvider";
 import { observer } from "mobx-react-lite";
-import { isLegacyBoxedDraft } from "./bulkImportSlots";
+import {
+  isLegacyBoxedDraft,
+  needsSpreadsheetReupload,
+} from "./bulkImportSlots";
+import { GROUP_KEY } from "./bulkImportGroups";
 
 export const BulkImportContinueModal = observer(({ store, setRenderMode1 }) => {
   const [show, setShow] = useState(Boolean(store.submissionId));
@@ -14,8 +18,14 @@ export const BulkImportContinueModal = observer(({ store, setRenderMode1 }) => {
     return JSON.parse(localStorage.getItem("BulkImportStore") || "{}");
   }, []);
 
-  // a boxed draft saved before photo slots were kept cannot be resumed as is
-  const reuploadSpreadsheet = isLegacyBoxedDraft(savedStore);
+  // a boxed draft saved before photo slots were kept, or an older draft with group keys
+  // (or rows that no longer line up), cannot be resumed as is
+  const reuploadSpreadsheet = needsSpreadsheetReupload(savedStore);
+  const boxedReupload = isLegacyBoxedDraft(savedStore);
+  const groupKeyReupload =
+    reuploadSpreadsheet &&
+    !boxedReupload &&
+    (savedStore?.rawColumns || []).includes(GROUP_KEY);
   const uploadedImageCount = savedStore?.uploadedImages?.length || 0;
   const lastSavedAt = savedStore?.lastSavedAt || Date.now();
 
@@ -69,11 +79,19 @@ export const BulkImportContinueModal = observer(({ store, setRenderMode1 }) => {
             defaultMessage="You have an unfinished bulk report saved as a draft. Would you like to continue working on it or create a new bulk report? Please note that starting a new report will erase all your current progress and any data uploaded for this bulk import."
           />
         </p>
-        {reuploadSpreadsheet && (
+        {boxedReupload && (
           <p className="mb-4 text-warning">
             <FormattedMessage
               id="BULK_IMPORT_CONTINUE_MODAL_REUPLOAD_SPREADSHEET"
               defaultMessage="Your saved spreadsheet has box columns and must be uploaded again. Your uploaded images are kept."
+            />
+          </p>
+        )}
+        {groupKeyReupload && (
+          <p className="mb-4 text-warning">
+            <FormattedMessage
+              id="BULK_IMPORT_CONTINUE_MODAL_REUPLOAD_GROUPKEY"
+              defaultMessage="Your saved spreadsheet has group keys and must be uploaded again so they are read exactly as typed. Your uploaded images are kept."
             />
           </p>
         )}

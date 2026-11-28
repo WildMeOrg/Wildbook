@@ -17,6 +17,7 @@ import {
 import { defaultMaxMediaSize } from "../../constants/photoUpload.js";
 import {
   boxSuffixOf,
+  DRAFT_FORMAT,
   hasBoxColumns,
   isPhotoSlotColumn,
   isSlotColumn,
@@ -356,6 +357,7 @@ export class BulkImportStore {
       lastSavedAt: this._lastSavedAt,
       validationErrors: toJS(this._validationErrors),
       photoSlotsKept: this._photoSlotsKept,
+      draftFormat: DRAFT_FORMAT,
     };
   }
 
@@ -1176,9 +1178,64 @@ export class BulkImportStore {
       // edits could land on the wrong record: such a draft's spreadsheet is cleared
       const mismatch =
         (this._rawData?.length ?? 0) !== (this._spreadsheetData?.length ?? 0);
-      if (mismatch) this.resetSpreadsheet();
-      return mismatch;
+      if (mismatch) {
+        this.resetSpreadsheet();
+        return true;
+      }
+      if ((state.draftFormat ?? 1) < DRAFT_FORMAT) {
+        this.migrateLegacyDisplayEdits();
+      }
+      return false;
     });
+  }
+
+  // Once, on resuming a draft saved before raw cells were written at edit. The old editor
+  // wrote the grid's combined text into the raw row and the old submit split it again;
+  // this repairs what that submit repaired. Combined text is recognized in the raw cells
+  // (not by comparing with displayFromRaw, which shows the same text for "Genus species"
+  // written into the raw genus); a date shown in the grid but held in no raw cell (old
+  // drafts whose raw row kept another prefix's parts) is copied from the grid.
+  migrateLegacyDisplayEdits() {
+    const dateCols = Object.keys(this.dateDisplayMap);
+    const parses = (text) => FLEXIBLE_DATE_RE.test(String(text ?? "").trim());
+    this._rawData.forEach((raw, rowIndex) => {
+      if (!raw) return;
+      const grid = this._spreadsheetData[rowIndex] || {};
+      if (typeof raw[GENUS] === "string" && raw[GENUS].trim().includes(" ")) {
+        this.writeRawComponents(rowIndex, GENUS, raw[GENUS]);
+      }
+      Object.keys(LONGITUDE_OF).forEach((col) => {
+        if (typeof raw[col] === "string" && raw[col].includes(",")) {
+          this.writeRawComponents(rowIndex, col, raw[col]);
+        }
+      });
+      dateCols.forEach((col) => {
+        const own = raw[col];
+        if (
+          typeof own === "string" &&
+          isNonEmpty(own) &&
+          !/^\s*[+-]?\d+(\.\d+)?\s*$/.test(own) &&
+          parses(own)
+        ) {
+          this.writeRawComponents(rowIndex, col, own);
+        }
+      });
+      dateCols.forEach((col) => {
+        const shown = grid[col];
+        if (
+          isNonEmpty(shown) &&
+          String(shown) !== this.displayFromRaw(rowIndex, col) &&
+          parses(shown)
+        ) {
+          this.writeRawComponents(rowIndex, col, String(shown));
+        }
+      });
+      // an unboxed sheet: the bare slots are rebuilt from the grid's photo cell
+      if (!this.keepsPhotoSlots) {
+        this.writeRawComponents(rowIndex, PHOTO0, String(grid[PHOTO0] ?? ""));
+      }
+    });
+    this.invalidateValidation();
   }
 
   clearSubmissionErrors() {

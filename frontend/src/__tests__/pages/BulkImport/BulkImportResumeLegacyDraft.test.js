@@ -5,6 +5,17 @@ import { BulkImportSpreadsheet } from "../../../pages/BulkImport/BulkImportSprea
 import BulkImportStore from "../../../pages/BulkImport/BulkImportStore";
 import ThemeContext from "../../../ThemeColorProvider";
 import { renderWithProviders } from "../../../utils/utils";
+import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
+import { isPhotoSlotColumn } from "../../../pages/BulkImport/bulkImportSlots";
+import { startImport } from "../../../__fixtures__/bulkImportUpload";
+import { groupStore } from "../../../__fixtures__/bulkImportGroupSettings";
+
+jest.mock("../../../models/bulkImport/usePostBulkImport");
+jest.mock("antd/es/tree-select", () => {
+  const TreeSelect = () => <div data-testid="tree-select" />;
+  TreeSelect.displayName = "TreeSelect";
+  return TreeSelect;
+});
 
 jest.mock("@flowjs/flow.js", () =>
   jest.fn().mockImplementation(() => ({
@@ -98,4 +109,118 @@ test("resume waits for site settings, so a current boxed draft keeps its slots",
   expect(store.isBoxedSheet).toBe(true);
   expect(store.photoColumns).toEqual([A0, A2]);
   expect(store.spreadsheetData[0][A2]).toBe("c.jpg");
+});
+
+// ungrouped drafts saved before raw cells were written at edit: the old editor wrote the
+// grid's combined text into the raw row, and the old submit split it again
+describe("old edited ungrouped drafts", () => {
+  const A1 = "Encounter.mediaAsset1";
+  const YEAR = "Encounter.year";
+  const GENUS = "Encounter.genus";
+  const EPITHET = "Encounter.specificEpithet";
+  const LOC = "Encounter.locationID";
+  const LAT = "Encounter.decimalLatitude";
+  const LON = "Encounter.decimalLongitude";
+  const submitMock = jest.fn();
+
+  beforeEach(() => {
+    submitMock.mockReset();
+    submitMock.mockResolvedValue({ status: 200, data: { bulkImportId: "b" } });
+    usePostBulkImport.mockReturnValue({ submit: submitMock, isLoading: false });
+  });
+
+  // a pre-feature snapshot (no draftFormat) of one row, as localStorage holds it
+  const snapshot = ({ rawColumns, columnsDef, raw, grid, uploaded }) =>
+    JSON.stringify({
+      submissionId: "abc-123",
+      spreadsheetFileName: "old.csv",
+      spreadsheetUploadProgress: 100,
+      uploadedImages: uploaded,
+      rawColumns: [YEAR, GENUS, LOC, ...rawColumns],
+      columnsDef: [YEAR, GENUS, LOC, ...columnsDef],
+      rawData: [{ [YEAR]: 2020, [GENUS]: "Megaptera", [LOC]: "L1", ...raw }],
+      spreadsheetData: [
+        {
+          [YEAR]: "2020",
+          [GENUS]: "Megaptera novaeangliae",
+          [LOC]: "L1",
+          ...grid,
+        },
+      ],
+      lastSavedAt: 1620000000000,
+    });
+
+  const resume = (json) => {
+    localStorage.setItem("BulkImportStore", json);
+    const store = groupStore();
+    store.fetchAndApplyUploaded = jest.fn();
+    render(
+      <ThemeContext.Provider value={theme}>
+        <BulkImportContinueModal store={store} setRenderMode1={jest.fn()} />
+      </ThemeContext.Provider>,
+    );
+    fireEvent.click(screen.getByText("CONTINUE"));
+    act(() => store.revalidate());
+    return store;
+  };
+
+  test("old edited ungrouped draft posts split components", async () => {
+    const store = resume(
+      snapshot({
+        rawColumns: [EPITHET, A0, LAT, LON],
+        columnsDef: [A0, LAT],
+        // the user edited the species and the coordinates (was "44, -120")
+        raw: {
+          [GENUS]: "Megaptera novaeangliae",
+          [EPITHET]: "",
+          [A0]: "a.jpg",
+          [LAT]: "45, -122",
+          [LON]: -120,
+        },
+        grid: { [A0]: "a.jpg", [LAT]: "45, -122" },
+        uploaded: ["a.jpg"],
+      }),
+    );
+    expect(store.stateSnapshot.draftFormat).toBe(2);
+    const { rows } = await startImport(store, submitMock);
+    expect(rows[0][GENUS]).toBe("Megaptera");
+    expect(rows[0][EPITHET]).toBe("novaeangliae");
+    expect(rows[0][LAT]).toBe("45");
+    expect(rows[0][LON]).toBe("-122");
+  });
+
+  test("old unboxed draft: replaced photo posts only the new file", async () => {
+    const store = resume(
+      snapshot({
+        rawColumns: [EPITHET, A0, A1],
+        columnsDef: [A0],
+        raw: { [EPITHET]: "novaeangliae", [A0]: "c.jpg", [A1]: "b.jpg" },
+        grid: { [A0]: "c.jpg" },
+        uploaded: ["a.jpg", "b.jpg", "c.jpg"],
+      }),
+    );
+    const { rows } = await startImport(store, submitMock);
+    expect(rows[0][A0]).toBe("c.jpg");
+    expect(Object.values(rows[0])).not.toContain("b.jpg");
+  });
+
+  test("old unboxed draft: cleared photo cell posts no photo", () => {
+    const store = resume(
+      snapshot({
+        rawColumns: [EPITHET, A0, A1],
+        columnsDef: [A0],
+        raw: { [EPITHET]: "novaeangliae", [A0]: "a.jpg", [A1]: "b.jpg" },
+        grid: { [A0]: "" },
+        uploaded: ["a.jpg", "b.jpg"],
+      }),
+    );
+    const posted = store.submittableRows[0];
+    expect(
+      Object.keys(posted).filter(
+        (col) => isPhotoSlotColumn(col) && String(posted[col]).trim() !== "",
+      ),
+    ).toEqual([]);
+    // the grid shows the cleared cell, as the user left it
+    expect(store.spreadsheetData[0][A0]).toBe("");
+  });
 });

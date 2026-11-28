@@ -97,3 +97,17 @@ export const isLegacyBoxedDraft = (saved) => {
     (col) => isPhotoSlotColumn(col) && !columnsDef.includes(col),
   );
 };
+
+// the saved-draft format: 2 = group keys read as text and raw cells written at edit
+export const DRAFT_FORMAT = 2;
+// bulkImportGroups' GROUP_KEY (not imported: that module imports this one)
+const GROUP_KEY_COLUMN = "Encounter.groupKey";
+
+// a draft that cannot be resumed as is: a legacy boxed draft, or a draft saved before group
+// keys were read as text that has a groupKey column (its keys may already have been coerced
+// to numbers, whatever their values) or whose rows cannot be aligned with the grid
+export const needsSpreadsheetReupload = (saved) =>
+  isLegacyBoxedDraft(saved) ||
+  ((saved?.draftFormat ?? 1) < DRAFT_FORMAT &&
+    ((saved?.rawColumns || []).includes(GROUP_KEY_COLUMN) ||
+      (saved?.rawData?.length ?? 0) !== (saved?.spreadsheetData?.length ?? 0)));

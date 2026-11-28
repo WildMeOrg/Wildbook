@@ -75,7 +75,8 @@ export const storedForm = (field, v, types) => {
   return text;
 };
 
-const isNumericField = (field, types) =>
+// compared (and, on a grouped CSV row, parsed) as a number
+export const isNumericField = (field, types) =>
   ["int", "long", "double"].includes(types?.[field]) ||
   COORDINATE_FIELDS.has(field);
 

@@ -58,6 +58,8 @@ describe("BulkImport Component", () => {
       submissionId: null,
       saveState: jest.fn(),
       setIndexableFields: jest.fn(),
+      setMinimalFields: jest.fn(),
+      setGroupTables: jest.fn(),
     };
     BulkImportStore.mockImplementation(() => storeMock);
 
@@ -65,6 +67,13 @@ describe("BulkImport Component", () => {
   });
 
   const renderComponent = () => render(<BulkImport />);
+
+  it("gives the store the site's field types before any parse", () => {
+    renderComponent();
+    expect(storeMock.setMinimalFields).toHaveBeenCalledWith({});
+    expect(storeMock.setGroupTables).toHaveBeenCalledTimes(1);
+    expect(storeMock.setIndexableFields).toHaveBeenCalledWith([]);
+  });
 
   it("renders header and fixed child components", () => {
     renderComponent();
