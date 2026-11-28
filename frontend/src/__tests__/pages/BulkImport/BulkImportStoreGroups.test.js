@@ -640,18 +640,23 @@ describe("grouped validation", () => {
     );
     // the CSV's 1 is read as a number on the ungrouped row
     expect(store.rawData[0][LOC]).toBe(1);
+    // a fixed submission ID, so every submit argument can be compared
+    store.setSubmissionId("s1");
+    // all the arguments the page hands to submit: ID, fieldNames, rows, file name,
+    // locationIDs and the skip flags
     const submitted = async () => {
       store.revalidate();
       expect(isReadyToImport(store)).toBe(true);
-      const { rows } = await startImport(store, submitMock);
-      const [, , , , locationIDs] =
-        submitMock.mock.calls[submitMock.mock.calls.length - 1];
-      return { rows, locationIDs };
+      await startImport(store, submitMock);
+      return toJS(submitMock.mock.calls[submitMock.mock.calls.length - 1]);
     };
     const before = await submitted();
-    expect(before.locationIDs).toEqual(["1"]);
-    expect(before.rows[0][LOC]).toBe(1);
-    expect(before.rows[0][FIN]).toBe(1);
+    const [id, fieldNames, rows, , locationIDs] = before;
+    expect(id).toBe("s1");
+    expect(fieldNames).toEqual(store.submittableColumns.slice());
+    expect(locationIDs).toEqual(["1"]);
+    expect(rows[0][LOC]).toBe(1);
+    expect(rows[0][FIN]).toBe(1);
 
     expect(store.updateCellValue(0, GROUP_KEY, "G1")).toBe(true);
     expect(store.updateCellValue(0, GROUP_KEY, "")).toBe(true);

@@ -13,30 +13,13 @@ import dayjs from "dayjs";
 import FailureModal from "./BulkImportFailureModal";
 import { Suspense, lazy } from "react";
 import { isReadyToImport } from "./bulkImportReady";
+import {
+  expandIds,
+  findNodeByValue,
+  getAllDescendantValues,
+} from "../../utils/treeSelectionFunction";
 
 const TreeSelect = lazy(() => import("antd/es/tree-select"));
-
-function findNodeByValue(treeData, value) {
-  for (const node of treeData) {
-    if (node.value === value) return node;
-    if (node.children) {
-      const found = findNodeByValue(node.children, value);
-      if (found) return found;
-    }
-  }
-  return null;
-}
-
-function getAllDescendantValues(node) {
-  let res = [];
-  if (node.children) {
-    for (const child of node.children) {
-      res.push(child.value);
-      res = res.concat(getAllDescendantValues(child));
-    }
-  }
-  return res;
-}
 
 export const BulkImportSetLocation = observer(({ store }) => {
   const theme = useContext(ThemeContext);
@@ -52,29 +35,15 @@ export const BulkImportSetLocation = observer(({ store }) => {
   useEffect(() => {
     const disposer = reaction(
       () => store.spreadsheetData.map((row) => row["Encounter.locationID"]),
-      (locationIDs) => {
-        // a cell's ID as text, whether the sheet gave a number or a string
-        const uniqueIDs = Array.from(
-          new Set(
-            locationIDs
-              .map((id) => (id == null ? "" : String(id)))
-              .filter((id) => id.length > 0),
+      // each cell's ID as text, whether the sheet gave a number or a string ("0" is
+      // kept, empty cells are skipped), with its descendants
+      (locationIDs) =>
+        store.setLocationID(
+          expandIds(
+            store.locationIDOptions,
+            locationIDs.map((id) => String(id ?? "")),
           ),
-        );
-
-        const allIDs = new Set();
-        uniqueIDs.forEach((id) => {
-          allIDs.add(id);
-          const node = findNodeByValue(store.locationIDOptions, id);
-          if (node) {
-            getAllDescendantValues(node).forEach((childId) =>
-              allIDs.add(childId),
-            );
-          }
-        });
-
-        store.setLocationID(Array.from(allIDs));
-      },
+        ),
       { fireImmediately: true },
     );
     return () => disposer();
@@ -85,18 +54,9 @@ export const BulkImportSetLocation = observer(({ store }) => {
     const { triggerValue, checked } = extra;
 
     const node = findNodeByValue(store.locationIDOptions, triggerValue);
-
-    if (checked) {
-      newSet.add(triggerValue);
-      if (node?.children) {
-        getAllDescendantValues(node).forEach((v) => newSet.add(v));
-      }
-    } else {
-      newSet.delete(triggerValue);
-      if (node?.children) {
-        getAllDescendantValues(node).forEach((v) => newSet.delete(v));
-      }
-    }
+    [triggerValue, ...getAllDescendantValues(node)].forEach((v) =>
+      checked ? newSet.add(v) : newSet.delete(v),
+    );
     store.setLocationID(Array.from(newSet));
   };
 
