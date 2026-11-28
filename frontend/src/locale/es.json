@@ -566,6 +566,7 @@
   "BULKIMPORT_ERROR_GROUP_ROW_NO_PHOTO": "Each row of group {key} needs at least one photo.",
   "BULKIMPORT_ERROR_GROUP_TOO_MANY_PHOTOS": "Group {key} has more than {max} photos. Move the extra photos to another group.",
   "BULKIMPORT_ERROR_GROUP_REPEATED_PHOTO": "This photo is already in group {key} at row {row}. A photo may appear only once in a group.",
+  "BULKIMPORT_SERVER_ERROR": "{details}{groupKey, select, none {} other { (group {groupKey})}}",
   "PREV": "Anterior",
   "BULK_IMPORT_TASK_STATUS_complete": "completado",
   "BULK_IMPORT_TASK_STATUS_imported": "importado",

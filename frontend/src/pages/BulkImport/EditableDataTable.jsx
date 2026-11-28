@@ -111,6 +111,18 @@ const EditableCell = observer(
             // a photo cell can also carry a group error ({ id, values })
             if (!isMediaAsset || typeof rawError === "object") {
               if (typeof rawError === "object" && rawError.id) {
+                // a server file error names the cell's photos the server could not use
+                const badFiles = new Set(
+                  (rawError.issues || [])
+                    .filter((issue) => issue.type === "INVALID_IMAGE")
+                    .map((issue) => issue.filename),
+                );
+                const badNames =
+                  isMediaAsset && badFiles.size > 0 && store.photoNames
+                    ? store
+                        .photoNames(value, rowIndex)
+                        .filter((name) => badFiles.has(name))
+                    : [];
                 return (
                   <div
                     className="invalid-feedback"
@@ -121,6 +133,13 @@ const EditableCell = observer(
                       defaultMessage={rawError.id}
                       values={rawError.values}
                     />
+                    {badNames.length > 0 && (
+                      <ul className="list-unstyled mb-0 ps-3">
+                        {badNames.map((name, idx) => (
+                          <li key={idx}>{name}</li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 );
               }

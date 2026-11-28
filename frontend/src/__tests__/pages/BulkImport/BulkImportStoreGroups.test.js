@@ -586,3 +586,386 @@ describe("one photo conversion", () => {
     );
   });
 });
+
+describe("server issues on cells", () => {
+  const SEX = "Encounter.sex";
+  const COUNTRY = "Encounter.country";
+  const CATALOG = "Encounter.catalogNumber";
+  const MONTH = "Encounter.month";
+  const BEHAVIOR = "Encounter.behavior";
+  const GROUP_BEHAVIOR = "Sighting.groupBehavior";
+  const UUID = "8f14e45f-ceea-467f-a0e5-a2c8b1f9d3a1";
+  const OTHER_UUID = "1c9b0f2a-6d3e-4b8a-9f7c-2e5d4a3b1c0d";
+
+  // four rows of group G1 with sex and country columns, every photo uploaded
+  const fourRows = () =>
+    parse(
+      `${BASE},${SEX},${COUNTRY},${A0}\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,,,a.jpg\n" +
+        "G1,,,,,,,b.jpg\nG1,,,,,,,c.jpg\nG1,,,,,,,d.jpg\n",
+      4,
+      { kept: true, uploaded: ["a.jpg", "b.jpg", "c.jpg", "d.jpg"] },
+    );
+
+  // renders the review step as the page does and returns its Next button
+  const renderReview = (store) => {
+    const faked = jest.isMockFunction(setTimeout);
+    if (!faked) jest.useFakeTimers();
+    try {
+      renderWithProviders(<BulkImportTableReview store={store} />);
+      act(() => jest.advanceTimersByTime(500));
+    } finally {
+      if (!faked) jest.useRealTimers();
+    }
+    return nextButton();
+  };
+
+  test("submit 400 marks cells and disables Next", async () => {
+    const store = await parse(
+      `${BASE},${SEX},${A0}\nG,2020,Megaptera,novaeangliae,L1,male,a.jpg\n` +
+        "G,,,,,male,b.jpg\n", // locally valid: only the server objects
+      2,
+      { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+    );
+    const issue = {
+      rowNumber: 1,
+      fieldName: SEX,
+      type: "GROUP_CONFLICT",
+      details: "d",
+      groupKey: "G",
+    };
+    submitMock.mockRejectedValue({
+      response: { status: 400, data: { errors: [issue] } },
+    });
+    await startImport(store, submitMock);
+    expect(store.submissionErrors).toEqual([issue]);
+    expect(store.validationErrors[1][SEX]).toEqual({
+      id: "BULKIMPORT_SERVER_ERROR",
+      values: { details: "d", groupKey: "G" },
+      issues: [issue],
+    });
+    expect(store.validationErrors[0]).toBeUndefined();
+    expect(renderReview(store)).toBeDisabled();
+  });
+
+  test("issueInvalidatedOnlyByItsOwnCellOrItsGroupConflict", async () => {
+    const store = await fourRows();
+    const c0 = {
+      rowNumber: 0,
+      fieldName: SEX,
+      type: "GROUP_CONFLICT",
+      details: "c",
+      groupKey: "G1",
+    };
+    const c3 = { ...c0, rowNumber: 3 };
+    const i3 = { ...c3, type: "INVALID_VALUE", details: "bad sex" };
+    store.setSubmissionErrors([c0, c3, i3]);
+    expect(store.updateCellValue(0, COUNTRY, "X")).toBe(true);
+    expect(store.submissionErrors).toEqual([c0, c3, i3]);
+    expect(store.updateCellValue(3, SEX, "male")).toBe(true);
+    expect(store.submissionErrors).toEqual([]);
+  });
+
+  test("three successive edits drop the right issues", async () => {
+    const store = await parse(
+      `${YEAR},${GENUS},${EPITHET},${LOC},${SEX},${COUNTRY},${A0}\n` +
+        "2020,Megaptera,novaeangliae,L1,,,x.jpg\n" +
+        "2020,Megaptera,novaeangliae,L1,,,y.jpg\n" +
+        "2020,Megaptera,novaeangliae,L1,,,a.jpg\n",
+      3,
+      { uploaded: ["x.jpg", "y.jpg", "a.jpg"] },
+    );
+    const A = { rowNumber: 0, fieldName: SEX, type: "INVALID_VALUE" };
+    const B = { rowNumber: 1, fieldName: LOC, type: "INVALID_VALUE" };
+    const C = { type: "INVALID_IMAGE", filename: "a.jpg", details: "bad" };
+    store.setSubmissionErrors([A, B, C]);
+    store.updateCellValue(1, LOC, "L2");
+    expect(store.submissionErrors).toHaveLength(2);
+    expect(store.submissionErrors[0]).toBe(A);
+    expect(store.submissionErrors[1]).toBe(C);
+    store.updateCellValue(0, SEX, "male");
+    expect(store.submissionErrors).toHaveLength(1);
+    expect(store.submissionErrors[0]).toBe(C);
+    store.updateCellValue(0, COUNTRY, "X");
+    expect(store.submissionErrors).toHaveLength(1);
+    expect(store.submissionErrors[0]).toBe(C);
+  });
+
+  test("filling one member's missing required value clears the group's REQUIRED issues", async () => {
+    const store = await parse(
+      `${BASE},${A0}\nG1,2020,Megaptera,novaeangliae,,a.jpg\n` +
+        "G1,,,,,b.jpg\nG1,,,,,c.jpg\n",
+      3,
+      { kept: true, uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
+    );
+    const issues = [0, 1, 2].map((rowNumber) => ({
+      rowNumber,
+      fieldName: LOC,
+      type: "REQUIRED_VALUE",
+      groupKey: "G1",
+    }));
+    store.setSubmissionErrors(issues);
+    expect(store.updateCellValue(1, LOC, "L1")).toBe(true);
+    expect(store.submissionErrors).toEqual([]);
+  });
+
+  test("correcting one of two groups sharing an ID clears both sides", async () => {
+    const store = await parse(
+      `${BASE},${CATALOG},${A0}\n` +
+        `G1,2020,Megaptera,novaeangliae,L1,${UUID},a.jpg\n` +
+        "G1,,,,,,b.jpg\n" +
+        `G2,2020,Megaptera,novaeangliae,L1,${UUID.toUpperCase()},c.jpg\n`,
+      3,
+      { kept: true, uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
+    );
+    const g1 = {
+      rowNumber: 0,
+      fieldName: CATALOG,
+      type: "GROUP_CONFLICT",
+      groupKey: "G1",
+    };
+    const g2 = { ...g1, rowNumber: 2, groupKey: "G2" };
+    store.setSubmissionErrors([g1, g2]);
+    // the local check flags the shared ID too (and wins on the cell); the server's issue is
+    // still placed there
+    expect(store.serverCellErrors[0][CATALOG].issues).toEqual([g1]);
+    expect(store.updateCellValue(2, CATALOG, OTHER_UUID)).toBe(true);
+    expect(store.submissionErrors).toEqual([]);
+  });
+
+  describe("dates", () => {
+    const NOW = new Date("2026-11-24T10:30:00Z");
+    const yearIssue = {
+      rowNumber: 0,
+      fieldName: YEAR,
+      type: "INVALID_VALUE",
+      groupKey: "G1",
+      details: "future",
+    };
+    const parseDates = (extraHeader = "", extraCells = ["", ""]) =>
+      parse(
+        `${BASE},${MONTH}${extraHeader},${A0}\n` +
+          `G1,2026,Megaptera,novaeangliae,L1,${extraCells[0]},a.jpg\n` +
+          `G1,,,,,12${extraCells[1]},b.jpg\n`,
+        2,
+        { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+      );
+
+    afterEach(() => jest.useRealTimers());
+
+    test("month-only correction on another row clears the server's year diagnostic; Next enabled", async () => {
+      const store = await parseDates();
+      jest.useFakeTimers().setSystemTime(NOW);
+      expect(new Date().getTime()).toBe(NOW.getTime()); // opts.now
+      store.setSubmissionErrors([yearIssue]);
+      // the local date check also flags this state, so the 400 is set as Submit would
+      expect(store.serverCellErrors[0][YEAR].issues).toEqual([yearIssue]);
+      const row0 = toJS(store.rawData[0]);
+      expect(store.updateCellValue(1, YEAR, "2026-11")).toBe(true);
+      store.revalidate();
+      expect(store.submissionErrors).toEqual([]);
+      expect(toJS(store.rawData[0])).toEqual(row0);
+      expect(store.rawData[1][MONTH]).toBe(11);
+      expect(store.validationErrors).toEqual({});
+      expect(renderReview(store)).toBeEnabled();
+    });
+
+    test("date correction keeps an unrelated server issue", async () => {
+      const store = await parseDates(`,${SEX}`, [",male", ","]);
+      jest.useFakeTimers().setSystemTime(NOW);
+      const sexIssue = {
+        rowNumber: 0,
+        fieldName: SEX,
+        type: "INVALID_VALUE",
+        groupKey: "G1",
+        details: "x",
+      };
+      store.setSubmissionErrors([yearIssue, sexIssue]);
+      expect(store.updateCellValue(1, YEAR, "2026-11")).toBe(true);
+      store.revalidate();
+      expect(store.submissionErrors).toEqual([sexIssue]);
+      expect(store.validationErrors[0][SEX].issues).toEqual([sexIssue]);
+      expect(store.validationErrors[0][YEAR]).toBeUndefined();
+      expect(renderReview(store)).toBeDisabled();
+    });
+  });
+
+  test("two-row taxonomy 400 clears after correcting either half", async () => {
+    const store = await parse(
+      `${BASE},${A0}\nG1,2020,Megaptera,,L1,a.jpg\nG1,,,novaeangliae,,b.jpg\n`,
+      2,
+      { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+    );
+    const issues = [
+      { rowNumber: 0, fieldName: GENUS, type: "INVALID_VALUE", groupKey: "G1" },
+      {
+        rowNumber: 1,
+        fieldName: EPITHET,
+        type: "INVALID_VALUE",
+        groupKey: "G1",
+      },
+    ];
+    submitMock.mockRejectedValueOnce({
+      response: { status: 400, data: { errors: issues } },
+    });
+    await startImport(store, submitMock);
+    expect(store.submissionErrors).toEqual(issues);
+    expect(store.validationErrors[0][GENUS].issues).toEqual([issues[0]]);
+    expect(store.validationErrors[1][GENUS].issues).toEqual([issues[1]]);
+
+    expect(store.updateCellValue(1, GENUS, SPECIES)).toBe(true);
+    store.revalidate();
+    expect(store.submissionErrors).toEqual([]);
+    expect(renderReview(store)).toBeEnabled();
+    const { at } = await startImport(store, submitMock);
+    expect(at(1, EPITHET)).toBe("novaeangliae");
+    expect(at(1, GENUS)).toBe("Megaptera");
+    expect(at(0, GENUS)).toBe("Megaptera");
+    expect(at(0, EPITHET)).toBe("");
+  });
+
+  test("editing a group key drops that group's conflicts", async () => {
+    const store = await fourRows();
+    const c0 = {
+      rowNumber: 0,
+      fieldName: SEX,
+      type: "GROUP_CONFLICT",
+      groupKey: "g1",
+    };
+    const c3 = { ...c0, rowNumber: 3, groupKey: "G1" };
+    const other = { rowNumber: 1, fieldName: COUNTRY, type: "INVALID_VALUE" };
+    store.setSubmissionErrors([c0, c3, other]);
+    expect(store.updateCellValue(3, GROUP_KEY, "G2")).toBe(true);
+    expect(store.submissionErrors).toEqual([other]);
+  });
+
+  test("fixing behavior clears the sibling groupBehavior conflict; Next enabled", async () => {
+    const store = await parse(
+      `${BASE},${BEHAVIOR},${GROUP_BEHAVIOR},${A0}\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,feeding,,a.jpg\n" +
+        "G1,,,,,,resting,b.jpg\n",
+      2,
+      { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+    );
+    const issues = [
+      {
+        rowNumber: 0,
+        fieldName: BEHAVIOR,
+        type: "GROUP_CONFLICT",
+        groupKey: "G1",
+      },
+      {
+        rowNumber: 1,
+        fieldName: GROUP_BEHAVIOR,
+        type: "GROUP_CONFLICT",
+        groupKey: "G1",
+      },
+    ];
+    store.setSubmissionErrors(issues);
+    // the local conflict wins on the cells; the server's issues are placed beneath it
+    expect(store.serverCellErrors[1][GROUP_BEHAVIOR].issues).toEqual([
+      issues[1],
+    ]);
+    expect(store.updateCellValue(0, BEHAVIOR, "resting")).toBe(true);
+    store.revalidate();
+    expect(store.submissionErrors).toEqual([]);
+    expect(store.validationErrors).toEqual({});
+    expect(renderReview(store)).toBeEnabled();
+  });
+
+  test("ID_UNAVAILABLE stays on other cells holding the UUID", async () => {
+    const store = await parse(
+      `${BASE},${CATALOG},${A0}\n` +
+        `G1,2020,Megaptera,novaeangliae,L1,${UUID},a.jpg\n` +
+        `G1,,,,,${UUID},b.jpg\n`,
+      2,
+      { kept: true, uploaded: ["a.jpg", "b.jpg"] },
+    );
+    const issues = [0, 1].map((rowNumber) => ({
+      rowNumber,
+      fieldName: CATALOG,
+      type: "ID_UNAVAILABLE",
+      groupKey: "G1",
+    }));
+    store.setSubmissionErrors(issues);
+    expect(store.updateCellValue(0, CATALOG, "")).toBe(true);
+    store.revalidate();
+    expect(store.submissionErrors).toEqual([issues[1]]);
+    expect(store.submissionErrors[0]).toBe(issues[1]);
+    expect(store.validationErrors[1][CATALOG].issues).toEqual([issues[1]]);
+    expect(renderReview(store)).toBeDisabled();
+  });
+
+  test("editing one reference to a bad file keeps the issue on the others", async () => {
+    const store = await parse(
+      `${YEAR},${GENUS},${EPITHET},${LOC},${A0}\n` +
+        `2020,Megaptera,novaeangliae,L1,"a.jpg, c.jpg"\n` +
+        "2020,Megaptera,novaeangliae,L1,a.jpg\n",
+      2,
+      { uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
+    );
+    expect(store.keepsPhotoSlots).toBe(false);
+    const issue = { type: "INVALID_IMAGE", filename: "a.jpg", details: "bad" };
+    store.setSubmissionErrors([issue]);
+    expect(store.validationErrors[0][A0].issues).toEqual([issue]);
+    expect(store.validationErrors[1][A0].issues).toEqual([issue]);
+    expect(store.updateCellValue(0, A0, "b.jpg")).toBe(true);
+    store.revalidate();
+    expect(store.submissionErrors).toEqual([issue]);
+    expect(store.validationErrors[0]).toBeUndefined();
+    expect(store.validationErrors[1][A0].issues).toEqual([issue]);
+    expect(renderReview(store)).toBeDisabled();
+  });
+
+  test("independent errors on two photo cells stay independent", async () => {
+    const store = await parse(
+      `${BASE},${A0},${A1}\nG1,2020,Megaptera,novaeangliae,L1,a.jpg,\n` +
+        "G1,,,,,b.jpg,\nG1,,,,,c.jpg,\n",
+      3,
+      { kept: true, uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
+    );
+    const image = { type: "INVALID_IMAGE", filename: "a.jpg", details: "bad" };
+    const required = {
+      rowNumber: 2,
+      fieldName: A1,
+      type: "REQUIRED_VALUE",
+      groupKey: "G1",
+    };
+    store.setSubmissionErrors([image, required]);
+    store.revalidate();
+    expect(store.validationErrors[0][A0].issues).toEqual([image]);
+    expect(store.validationErrors[2][A1].issues).toEqual([required]);
+    const uploaded = [...store.uploadedImages];
+    store.resetSpreadsheet();
+    expect(store.submissionErrors).toEqual([]);
+    expect(store.validationErrors).toEqual({});
+    expect([...store.uploadedImages]).toEqual(uploaded);
+  });
+
+  test("review lists only unplaced issues", async () => {
+    const store = await fourRows();
+    const placed = {
+      rowNumber: 0,
+      fieldName: SEX,
+      type: "INVALID_VALUE",
+      details: "placed",
+    };
+    const unknownField = {
+      rowNumber: 1,
+      fieldName: "Encounter.notAColumn",
+      type: "INVALID_VALUE",
+    };
+    const noCell = { type: "INVALID_IMAGE", filename: "zzz.jpg" };
+    store.setSubmissionErrors([placed, unknownField, noCell]);
+    expect(store.unplacedServerIssues).toEqual([unknownField, noCell]);
+    renderReview(store);
+    const items = Array.from(
+      document.querySelectorAll(".alert-danger li"),
+      (li) => li.textContent,
+    );
+    expect(items).toHaveLength(2);
+    expect(items.some((t) => t.includes("zzz.jpg"))).toBe(true);
+    expect(items.some((t) => t.includes("Encounter.notAColumn"))).toBe(true);
+    expect(items.some((t) => t.includes(SEX))).toBe(false);
+  });
+});

@@ -1,6 +1,7 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import ErrorSummaryBar from "../../../pages/BulkImport/BulkImportErrorSummaryBar";
+import { BulkImportStore } from "../../../pages/BulkImport/BulkImportStore";
 
 jest.mock("react-intl", () => ({
   FormattedMessage: ({ id }) => <span>{id}</span>,
@@ -8,7 +9,13 @@ jest.mock("react-intl", () => ({
 
 describe("ErrorSummaryBar", () => {
   const renderWithStore = (validationErrors, emptyFieldCount = 0) => {
-    const store = { validationErrors, emptyFieldCount };
+    const cells = Object.values(validationErrors).flatMap(Object.values);
+    const store = {
+      validationErrors,
+      emptyFieldCount,
+      errorCellCount: cells.length,
+      requiredCellCount: cells.filter((e) => /require/i.test(e)).length,
+    };
     render(<ErrorSummaryBar store={store} />);
   };
 
@@ -58,5 +65,40 @@ describe("ErrorSummaryBar", () => {
     expect(badges[0]).toHaveClass("bg-danger");
     expect(badges[1]).toHaveClass("bg-danger");
     expect(badges[2]).toHaveClass("bg-primary");
+  });
+
+  test("summary bar counts conflicts and unavailable IDs", () => {
+    const store = new BulkImportStore();
+    store._columnsDef = ["Encounter.sex", "Encounter.catalogNumber"];
+    store._spreadsheetData = [
+      { "Encounter.sex": "male", "Encounter.catalogNumber": "" },
+      { "Encounter.sex": "female", "Encounter.catalogNumber": "" },
+      { "Encounter.sex": "", "Encounter.catalogNumber": "x" },
+    ];
+    store._rawData = store._spreadsheetData.map((row) => ({ ...row }));
+    store.setValidationErrors({
+      2: { "Encounter.sex": "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD" },
+    });
+    store.setSubmissionErrors([
+      { rowNumber: 0, fieldName: "Encounter.sex", type: "GROUP_CONFLICT" },
+      { rowNumber: 1, fieldName: "Encounter.sex", type: "GROUP_CONFLICT" },
+      {
+        rowNumber: 2,
+        fieldName: "Encounter.catalogNumber",
+        type: "ID_UNAVAILABLE",
+      },
+    ]);
+    expect(store.errorCellCount).toBe(4);
+    expect(store.requiredCellCount).toBe(1);
+    render(<ErrorSummaryBar store={store} />);
+    const badges = document.querySelectorAll(
+      "#bulk-import-error-summary-bar .badge",
+    );
+    expect(badges[0].textContent.replace(/\s+/g, "")).toBe(
+      "BULK_IMPORT_ERROR:3",
+    );
+    expect(badges[1].textContent.replace(/\s+/g, "")).toBe(
+      "BULK_IMPORT_MISSING_FIELD:1",
+    );
   });
 });

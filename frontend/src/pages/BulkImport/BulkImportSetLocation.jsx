@@ -110,7 +110,7 @@ export const BulkImportSetLocation = observer(({ store }) => {
       }
       setShowFailureModal(true);
     };
-    store.clearSubmissionErrors();
+    // nothing is cleared before the request: a transport failure keeps the issues shown
     try {
       const result = await submit(
         submissionId,
@@ -122,7 +122,7 @@ export const BulkImportSetLocation = observer(({ store }) => {
         store.skipIdentification,
       );
       if (result?.status === 200) {
-        store.setSubmissionTransportError(null);
+        store.clearSubmissionErrors();
         localStorage.removeItem("BulkImportStore");
         localStorage.setItem(
           "lastBulkImportTask",
@@ -146,7 +146,11 @@ export const BulkImportSetLocation = observer(({ store }) => {
         setShowFailureModal(true);
         return;
       }
-      showFailure(data, "An unexpected error occurred during import");
+      // Axios rejects every non-2xx response, so a 400's issue list arrives here
+      showFailure(
+        data,
+        err?.message || "An unexpected error occurred during import",
+      );
     }
   });
 

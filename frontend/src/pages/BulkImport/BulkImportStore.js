@@ -1,4 +1,4 @@
-import { makeAutoObservable, runInAction, toJS } from "mobx";
+import { makeAutoObservable, observable, runInAction, toJS } from "mobx";
 import Flow from "@flowjs/flow.js";
 import { v4 as uuidv4 } from "uuid";
 import dayjs from "dayjs";
@@ -29,6 +29,7 @@ import { toast } from "react-toastify";
 import {
   DATE_PARTS,
   dateDisplayMapFor,
+  normalizeHeader,
   datePrefixOf,
   formatDate,
   getLatLong,
@@ -40,8 +41,12 @@ import {
 import {
   buildGroups,
   DISPLAY_COLUMN_OF,
+  displayColumnFor,
+  foldGroupKey,
   GROUP_KEY,
   groupKeyOf,
+  ID_COLUMNS,
+  mapServerIssues,
 } from "./bulkImportGroups";
 import { checkGroups } from "./bulkImportGroupChecks";
 
@@ -52,6 +57,15 @@ const MILLIS_COLUMNS = [
   "Sighting.millis",
 ];
 const PHOTO0 = "Encounter.mediaAsset0";
+const REQUIRED_ERROR = "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD";
+const NO_ISSUES = Object.freeze({ cells: {}, unplaced: [] });
+// a cell error that says a required value is missing: the local string or { id } form, or
+// a server cell carrying a REQUIRED_VALUE issue
+const isRequiredError = (error) =>
+  error === REQUIRED_ERROR ||
+  error?.id === REQUIRED_ERROR ||
+  (Array.isArray(error?.issues) &&
+    error.issues.some((issue) => issue.type === "REQUIRED_VALUE"));
 const GENUS = "Encounter.genus";
 const EPITHET = "Encounter.specificEpithet";
 // each displayed latitude column and the longitude column it shows beside it
@@ -143,7 +157,8 @@ export class BulkImportStore {
     rowCount: 0,
     uploadProgress: this._spreadsheetUploadProgress,
   };
-  _submissionErrors = {};
+  // the server's issues from the last rejected Submit (objects, filtered by identity)
+  _submissionErrors = [];
   _submissionTransportError = null;
   _showInstructions = false;
   _isSavingDraft = false;
@@ -324,7 +339,9 @@ export class BulkImportStore {
   };
 
   constructor() {
-    makeAutoObservable(this);
+    // the issue array is replaced, never mutated, and its objects keep their identity (an
+    // edit filters them by reference)
+    makeAutoObservable(this, { _submissionErrors: observable.ref });
 
     this._validationRules = {
       ...this._validationRules,
@@ -564,8 +581,51 @@ export class BulkImportStore {
     return this._applyToAllRowModalShow;
   }
 
+  // the local errors, plus a server issue's cell entry wherever no local error is shown
   get validationErrors() {
-    return this._validationErrors;
+    const server = this.serverCellErrors;
+    const serverRows = Object.keys(server);
+    if (serverRows.length === 0) return this._validationErrors;
+    const merged = {};
+    Object.entries(this._validationErrors).forEach(([row, cols]) => {
+      merged[row] = { ...cols };
+    });
+    serverRows.forEach((row) => {
+      Object.entries(server[row]).forEach(([col, entry]) => {
+        if (!merged[row]) merged[row] = {};
+        if (!merged[row][col]) merged[row][col] = entry;
+      });
+    });
+    return merged;
+  }
+
+  // the server issues placed on grid cells, and those no cell shows
+  get serverIssueMapping() {
+    if (this._submissionErrors.length === 0) return NO_ISSUES;
+    return mapServerIssues(this._submissionErrors, this.serverIssueContext);
+  }
+
+  get serverCellErrors() {
+    return this.serverIssueMapping.cells;
+  }
+
+  get unplacedServerIssues() {
+    return this.serverIssueMapping.unplaced;
+  }
+
+  // cells with an error, and those of them that say a required value is missing
+  get errorCellCount() {
+    return Object.values(this.validationErrors).reduce(
+      (n, cols) => n + Object.keys(cols || {}).length,
+      0,
+    );
+  }
+
+  get requiredCellCount() {
+    return Object.values(this.validationErrors).reduce(
+      (n, cols) => n + Object.values(cols || {}).filter(isRequiredError).length,
+      0,
+    );
   }
 
   get validationWarnings() {
@@ -795,11 +855,12 @@ export class BulkImportStore {
         const rules = this._validationRules[col] ?? {};
         const value = String(row[col] ?? "").trim();
         const errMsg =
-          this._submissionErrors[rowIdx]?.[col] ?? errors[rowIdx]?.[col];
+          this.serverCellErrors[rowIdx]?.[col] ?? errors[rowIdx]?.[col];
 
         if (errMsg) {
           error += 1;
-          if (/required/i.test(errMsg)) missingField += 1;
+          if (isRequiredError(errMsg) || /required/i.test(errMsg))
+            missingField += 1;
           return;
         }
 
@@ -1015,8 +1076,9 @@ export class BulkImportStore {
     this._locationID = locationID;
   }
 
-  setSubmissionErrors(errors) {
-    this._submissionErrors = errors;
+  // replaces the issue array (a later 400 never adds to an earlier one)
+  setSubmissionErrors(issues) {
+    this._submissionErrors = Array.isArray(issues) ? issues : [];
   }
 
   setSubmissionTransportError(message) {
@@ -1239,7 +1301,7 @@ export class BulkImportStore {
   }
 
   clearSubmissionErrors() {
-    this._submissionErrors = {};
+    this._submissionErrors = [];
     this._submissionTransportError = null;
   }
 
@@ -1983,9 +2045,158 @@ export class BulkImportStore {
     return true;
   }
 
-  // server issues that an edit makes stale (filled in by the submission-error task)
-  // eslint-disable-next-line no-unused-vars
-  invalidateServerIssuesForCell(rowIndex, col, before) {}
+  // The fields a display column stands for, with their alias-row and same-target partners
+  // (e.g. Encounter.behavior and Sighting.groupBehavior), as display columns of a row.
+  familyColumnsOf(rowIndex, col, ctx) {
+    const { aliases, sameTarget } = this._groupTables;
+    const fields = new Set(this.componentsOf(rowIndex, col));
+    let grew = true;
+    while (grew) {
+      grew = false;
+      [...aliases, ...sameTarget].forEach((tableRow) => {
+        if (tableRow.some((f) => fields.has(f))) {
+          tableRow.forEach((f) => {
+            if (!fields.has(f)) {
+              fields.add(f);
+              grew = true;
+            }
+          });
+        }
+      });
+    }
+    return (row) => {
+      const shown = new Set([col]);
+      fields.forEach((f) => {
+        const display = displayColumnFor(f, ctx, row);
+        if (display) shown.add(display);
+      });
+      return shown;
+    };
+  }
+
+  // Drops the server issues an edit of (rowIndex, col) makes stale. Works only from what
+  // updateCellValue captured before the write (the mapping, the row's key, the old
+  // components); filename-only issues (INVALID_IMAGE) are never dropped here.
+  invalidateServerIssuesForCell(rowIndex, col, before) {
+    const mapping = before?.mapping;
+    if (!mapping || this._submissionErrors.length === 0) return;
+    const drop = new Set();
+    const cellEntries = []; // [row, col, issue] for every placed issue
+    Object.entries(mapping.cells || {}).forEach(([row, byCol]) =>
+      Object.entries(byCol).forEach(([c, entry]) =>
+        entry.issues.forEach((issue) =>
+          cellEntries.push([Number(row), c, issue]),
+        ),
+      ),
+    );
+    const allIssues = new Set([
+      ...cellEntries.map(([, , issue]) => issue),
+      ...(mapping.unplaced || []),
+    ]);
+    const hasRow = (issue) => typeof issue.rowNumber === "number";
+    const oldKey = before.oldKey == null ? null : foldGroupKey(before.oldKey);
+    const inGroup = (issue) =>
+      oldKey !== null &&
+      issue.groupKey != null &&
+      foldGroupKey(javaTrim(String(issue.groupKey))) === oldKey;
+    // the group's issues, or on an ungrouped row that row's own
+    const ofThisEncounter = (issue) =>
+      oldKey !== null ? inGroup(issue) : issue.rowNumber === rowIndex;
+    const fieldOf = (issue) => normalizeHeader(String(issue.fieldName ?? ""));
+
+    // (a) every row-addressed issue shown on the edited cell
+    cellEntries.forEach(([row, c, issue]) => {
+      if (row === rowIndex && c === col && hasRow(issue)) drop.add(issue);
+    });
+
+    // (b, c) the group's conflicts and required-once issues on the field's family
+    if (oldKey !== null) {
+      const family = this.familyColumnsOf(
+        rowIndex,
+        col,
+        this.serverIssueContext,
+      );
+      const familyByRow = new Map();
+      cellEntries.forEach(([row, c, issue]) => {
+        if (!["GROUP_CONFLICT", "REQUIRED_VALUE"].includes(issue.type)) return;
+        if (!inGroup(issue)) return;
+        if (!familyByRow.has(row)) familyByRow.set(row, family(row));
+        if (familyByRow.get(row).has(c)) drop.add(issue);
+      });
+    }
+
+    // (d) an ID cell: its own ID_UNAVAILABLE went with (a); a cross-group collision is
+    // fixed from either side, so conflicts on ID cells that still hold the old ID go too
+    if (ID_COLUMNS.includes(col)) {
+      const oldId = javaTrim(
+        String(before.oldValue?.[col] ?? ""),
+      ).toLowerCase();
+      if (oldId !== "") {
+        cellEntries.forEach(([row, c, issue]) => {
+          if (issue.type !== "GROUP_CONFLICT" || !ID_COLUMNS.includes(c))
+            return;
+          const held = javaTrim(String(this._rawData[row]?.[c] ?? ""));
+          if (held.toLowerCase() === oldId) drop.add(issue);
+        });
+      }
+    }
+
+    // (e) a date cell: the server may report a dependent date failure on another row's
+    // year, so the encounter's invalid/required date issues of either prefix go
+    if (this.dateDisplayMap[col]) {
+      const dateFields = new Set([
+        ...["Encounter", "Sighting"].flatMap((prefix) =>
+          DATE_PARTS.map((part) => `${prefix}.${part}`),
+        ),
+        ...MILLIS_COLUMNS,
+        ...this._groupTables.millis,
+      ]);
+      allIssues.forEach((issue) => {
+        if (
+          ["INVALID_VALUE", "REQUIRED_VALUE"].includes(issue.type) &&
+          dateFields.has(fieldOf(issue)) &&
+          ofThisEncounter(issue)
+        ) {
+          drop.add(issue);
+        }
+      });
+    }
+
+    // (g) the species cell writes genus and epithet: an invalid pair is reported on both
+    if (col === GENUS) {
+      allIssues.forEach((issue) => {
+        if (
+          issue.type === "INVALID_VALUE" &&
+          [GENUS, EPITHET].includes(fieldOf(issue)) &&
+          ofThisEncounter(issue)
+        ) {
+          drop.add(issue);
+        }
+      });
+    }
+
+    // (f) a key edit: the conflicts and required-once issues of the old and new group
+    if (col === GROUP_KEY) {
+      const newKey = groupKeyOf(this._rawData[rowIndex]);
+      const keys = new Set(
+        [oldKey, newKey == null ? null : foldGroupKey(newKey)].filter(
+          (k) => k !== null,
+        ),
+      );
+      allIssues.forEach((issue) => {
+        if (
+          ["GROUP_CONFLICT", "REQUIRED_VALUE"].includes(issue.type) &&
+          issue.groupKey != null &&
+          keys.has(foldGroupKey(javaTrim(String(issue.groupKey))))
+        ) {
+          drop.add(issue);
+        }
+      });
+    }
+
+    if (drop.size === 0) return;
+    this._submissionErrors = this._submissionErrors.filter((i) => !drop.has(i));
+  }
 
   // Writes a committed grid value into the raw row: the parts of a combined cell, else the
   // cell itself. A blank value is written only over a cell the row or the headers already

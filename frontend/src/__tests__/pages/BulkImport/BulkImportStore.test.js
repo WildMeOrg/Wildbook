@@ -299,9 +299,9 @@ describe("BulkImportStore tests part 1", () => {
   });
 
   test("clearSubmissionErrors empties submissionErrors", () => {
-    store._submissionErrors = { foo: "bar" };
+    store._submissionErrors = [{ type: "INVALID_VALUE" }];
     store.clearSubmissionErrors();
-    expect(store.submissionErrors).toEqual({});
+    expect(store.submissionErrors).toEqual([]);
   });
 
   test("mergeValidationError adds then removes correctly", () => {
@@ -481,7 +481,7 @@ describe("BulkImportStore tests part 1", () => {
       { a: "", b: "" },
       { a: "x", b: "y" },
     ];
-    store._submissionErrors = {};
+    store._submissionErrors = [];
 
     const summary = store.errorSummary;
     expect(summary.error).toBe(0);

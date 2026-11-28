@@ -3,6 +3,11 @@ import { act, screen, fireEvent } from "@testing-library/react";
 import { DataTable } from "../../../pages/BulkImport/EditableDataTable";
 import { renderWithProviders } from "../../../utils/utils";
 import { FormattedMessage } from "react-intl";
+
+// the real component (the setup file mocks FormattedMessage to print its id)
+const ActualFormattedMessage =
+  jest.requireActual("react-intl").FormattedMessage;
+const RealFormattedMessage = (props) => <ActualFormattedMessage {...props} />;
 import { useSiteSettings } from "../../../SiteSettingsContext";
 import { BulkImportTableReview } from "../../../pages/BulkImport/BulkImportTableReview";
 import { tableHeaderMapping } from "../../../pages/BulkImport/BulkImportConstants";
@@ -246,6 +251,76 @@ describe("EditableDataTable", () => {
       expect(items[0].textContent).toBe("x,y.jpg");
     });
 
+    test("filename-only 400 renders on photo cells without crashing", () => {
+      const A1 = "Encounter.mediaAsset1";
+      const issue = {
+        type: "INVALID_IMAGE",
+        filename: "b.jpg",
+        details: "b.jpg could not be read",
+      };
+      const store = {
+        ...boxedStore,
+        columnsDef: [A0, A1],
+        photoColumns: [A0, A1],
+        spreadsheetData: [{ [A0]: "a.jpg", [A1]: "b.jpg" }],
+        photoNames: (val) => (val ? [String(val)] : []),
+        validationErrors: {
+          0: {
+            [A1]: {
+              id: "BULKIMPORT_SERVER_ERROR",
+              values: { details: issue.details, groupKey: "none" },
+              issues: [issue],
+            },
+          },
+        },
+        validationWarnings: {},
+      };
+      FormattedMessage.mockImplementation(RealFormattedMessage);
+      try {
+        renderWithProviders(<DataTable store={store} />);
+      } finally {
+        FormattedMessage.mockImplementation(({ id }) => id);
+      }
+      const feedback = screen
+        .getByDisplayValue("b.jpg")
+        .parentElement.querySelector(".invalid-feedback");
+      expect(feedback.textContent).toContain("b.jpg could not be read");
+      expect(feedback.querySelectorAll("li")).toHaveLength(1);
+      expect(feedback.querySelector("li").textContent).toBe("b.jpg");
+      expect(
+        screen
+          .getByDisplayValue("a.jpg")
+          .parentElement.querySelector(".invalid-feedback"),
+      ).toBeNull();
+    });
+
+    test("local repeated-photo error renders", () => {
+      const store = {
+        ...boxedStore,
+        validationErrors: {
+          0: {
+            [A0]: {
+              id: "BULKIMPORT_ERROR_GROUP_REPEATED_PHOTO",
+              values: { key: "G", row: 1 },
+            },
+          },
+        },
+        validationWarnings: {},
+      };
+      FormattedMessage.mockImplementation(RealFormattedMessage);
+      try {
+        renderWithProviders(<DataTable store={store} />);
+      } finally {
+        FormattedMessage.mockImplementation(({ id }) => id);
+      }
+      const feedback = screen
+        .getByDisplayValue("a.jpg")
+        .parentElement.querySelector(".invalid-feedback");
+      expect(feedback.textContent).toBe(
+        "This photo is already in group G at row 1. A photo may appear only once in a group.",
+      );
+    });
+
     test("a warning with values renders", () => {
       renderWithProviders(<DataTable store={boxedStore} />);
       const warning = screen
@@ -386,6 +461,36 @@ describe("EditableDataTable on a real store", () => {
     fireEvent.click(await screen.findByText("female"));
     expect(store.rawData[0]["Encounter.sex"]).toBe("female");
     expect(revalidate).toHaveBeenCalledTimes(1);
+  });
+
+  test("unchangedBlurKeepsIssue", async () => {
+    const store = await parse(
+      `${BASE},Encounter.verbatimLocality,${A0}\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,Bay,a.jpg\n",
+      1,
+      ["a.jpg"],
+    );
+    store.rebuildPhotoSlotsFromRaw();
+    store.revalidate();
+    const issue = {
+      rowNumber: 0,
+      fieldName: "Encounter.verbatimLocality",
+      type: "INVALID_VALUE",
+      groupKey: "G1",
+      details: "x",
+    };
+    store.setSubmissionErrors([issue]);
+    renderWithProviders(<DataTable store={store} />);
+    const input = inputOf("Encounter.verbatimLocality");
+    expect(input).toHaveClass("is-invalid");
+    fireEvent.focus(input);
+    fireEvent.blur(input);
+    expect(store.submissionErrors).toEqual([issue]);
+    expect(inputOf("Encounter.verbatimLocality")).toHaveClass("is-invalid");
+    expect(
+      cellOf("Encounter.verbatimLocality").querySelector(".invalid-feedback")
+        .textContent,
+    ).toBe("BULKIMPORT_SERVER_ERROR");
   });
 
   test("known indexed grouped sheet reaches Next", async () => {

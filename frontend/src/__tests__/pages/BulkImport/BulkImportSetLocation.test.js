@@ -139,7 +139,6 @@ describe("BulkImportSetLocation", () => {
       fireEvent.click(screen.getByText(/START_BULK_IMPORT/));
     });
 
-    expect(store.clearSubmissionErrors).toHaveBeenCalled();
     // the POST carries the submittable columns and rows, not the uploaded headers or
     // the raw rows
     expect(submitMock).toHaveBeenCalledTimes(1);
@@ -176,6 +175,31 @@ describe("BulkImportSetLocation", () => {
   });
 
   it("submits import and shows failure modal on status 400", async () => {
+    // Axios rejects every non-2xx response, so a 400 arrives in the catch
+    const errors = [
+      {
+        rowNumber: 0,
+        fieldName: "Encounter.sex",
+        type: "INVALID_VALUE",
+        details: "x",
+      },
+    ];
+    submitMock.mockRejectedValue({
+      response: { status: 400, data: { errors } },
+    });
+    render(<BulkImportSetLocation store={store} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByText(/START_BULK_IMPORT/));
+    });
+
+    expect(store.setSubmissionErrors).toHaveBeenCalledWith(errors);
+    expect(store.setSubmissionTransportError).toHaveBeenCalledWith(null);
+    expect(store.clearSubmissionErrors).not.toHaveBeenCalled();
+    expect(await screen.findByTestId("failure-modal")).toBeInTheDocument();
+  });
+
+  it("a 400 with a message body shows the message and keeps the issues", async () => {
     submitMock.mockRejectedValue({
       response: { status: 400, data: { errors: "error occurred" } },
     });
@@ -189,6 +213,7 @@ describe("BulkImportSetLocation", () => {
       "error occurred",
     );
     expect(store.setSubmissionErrors).not.toHaveBeenCalled();
+    expect(store.clearSubmissionErrors).not.toHaveBeenCalled();
     expect(await screen.findByTestId("failure-modal")).toBeInTheDocument();
   });
 
@@ -359,6 +384,84 @@ describe("BulkImportSetLocation duplicate submission (409)", () => {
     );
     expect(store.submissionTransportError).toBeNull();
     expect(store.submissionErrors).toEqual(errors);
+  });
+
+  // an issue no grid cell shows (it stays listed and does not block Start Import)
+  const unplaced = (fieldName) => ({
+    rowNumber: 0,
+    fieldName,
+    type: "INVALID_VALUE",
+    details: fieldName,
+  });
+
+  it("409 shows the already-submitted message and keeps the draft", async () => {
+    const earlier = [unplaced("Nope.one")];
+    store.setSubmissionErrors(earlier);
+    await clickStart();
+
+    expect(await screen.findByTestId("failure-modal")).toHaveTextContent(
+      ALREADY,
+    );
+    expect(store.submissionTransportError).toBe(ALREADY);
+    expect(store.submissionErrors).toBe(earlier);
+    expect(localStorage.getItem("BulkImportStore")).not.toBeNull();
+  });
+
+  it("networkFailureKeepsIssues", async () => {
+    const earlier = [unplaced("Nope.one")];
+    store.setSubmissionErrors(earlier);
+    usePostBulkImport.mockReturnValue({
+      submit: jest.fn().mockRejectedValue(new Error("Network Error")),
+      isLoading: false,
+    });
+    await clickStart();
+
+    expect(await screen.findByTestId("failure-modal")).toHaveTextContent(
+      "Failure: Network Error",
+    );
+    expect(store.submissionTransportError).toBe("Network Error");
+    expect(store.submissionErrors).toBe(earlier);
+  });
+
+  it("400 replaces the issue array", async () => {
+    const first = [unplaced("Nope.one"), unplaced("Nope.two")];
+    const second = [unplaced("Nope.three")];
+    const submit = jest
+      .fn()
+      .mockRejectedValueOnce({
+        response: { status: 400, data: { errors: first } },
+      })
+      .mockRejectedValueOnce({
+        response: { status: 400, data: { errors: second } },
+      });
+    usePostBulkImport.mockReturnValue({ submit, isLoading: false });
+    store.setSubmissionTransportError("an earlier message");
+    await clickStart();
+    expect(store.submissionErrors).toBe(first);
+    expect(store.submissionTransportError).toBeNull();
+
+    const start = screen.getByText(/START_BULK_IMPORT/).closest("button");
+    expect(start).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(start);
+    });
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(store.submissionErrors).toBe(second);
+    expect(store.submissionTransportError).toBeNull();
+  });
+
+  it("a 200 after a 400 clears the issues", async () => {
+    store.setSubmissionErrors([unplaced("Nope.one")]);
+    usePostBulkImport.mockReturnValue({
+      submit: jest
+        .fn()
+        .mockResolvedValue({ status: 200, data: { bulkImportId: "b1" } }),
+      isLoading: false,
+    });
+    await clickStart();
+    expect(await screen.findByTestId("success-modal")).toBeInTheDocument();
+    expect(store.submissionErrors).toEqual([]);
+    expect(store.submissionTransportError).toBeNull();
   });
 
   it("resetToDefaults clears the already-submitted message", async () => {
