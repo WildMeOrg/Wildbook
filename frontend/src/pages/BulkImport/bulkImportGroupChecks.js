@@ -2,7 +2,13 @@
 // GroupPhotos, GroupCompound: C3-C8 plus the merged-row dependency checks), run on the raw cells
 // so the page shows them before submit. When unsure (Java-only number forms, non-ASCII digits)
 // a check stays silent: the page never rejects what the server accepts.
-import { isBlank, javaTrim, javaIntToken } from "./bulkImportSlots";
+import {
+  isBlank,
+  javaTrim,
+  javaIntToken,
+  ORDINAL_META_RE,
+  SLOT_META_RE,
+} from "./bulkImportSlots";
 import {
   DECIMAL_RE,
   GROUP_KEY,
@@ -78,8 +84,6 @@ const NUMBERED_COMPOUND_RE = new RegExp(
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BARE_PHOTO_RE = /^Encounter\.mediaAsset(\d+)$/;
-export const ORDINAL_META_RE = /^Encounter\.(keyword|quality)(\d+)$/;
-const SLOT_META_RE = /^Encounter\.mediaAsset(\d+)\.(.+)$/;
 const ALLELE_RE = /^MicrosatelliteMarkersAnalysis\.alleles(\d+)$/;
 
 const ALLELES_ONLY_TWO = `${ALLELES}0 and ${ALLELES}1 (only those two are imported)`;

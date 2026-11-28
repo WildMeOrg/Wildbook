@@ -5,6 +5,7 @@ import {
   isPhotoSlotColumn,
   isSlotColumn,
   javaIntToken,
+  ORDINAL_META_RE,
 } from "./bulkImportSlots";
 import { normalizeHeader, datePrefixOf } from "./bulkImportHeaders";
 
@@ -41,7 +42,7 @@ export const buildGroups = (rows) => {
 };
 
 export const isPerPhotoColumn = (col) =>
-  isSlotColumn(col) || /^Encounter\.(keyword|quality)\d+$/.test(col);
+  isSlotColumn(col) || ORDINAL_META_RE.test(col);
 
 // the exact coordinate spellings the backend accepts (BulkValidator)
 const COORDINATE_FIELDS = new Set([
@@ -121,6 +122,13 @@ export const DISPLAY_COLUMN_OF = {
   "Sighting.decimalLongitude": "Sighting.decimalLatitude",
 };
 
+// each latitude display column and its own prefix's longitude column
+export const LONGITUDE_OF = Object.fromEntries(
+  Object.entries(DISPLAY_COLUMN_OF)
+    .filter(([lon]) => isCoordinate(lon))
+    .map(([lon, lat]) => [lat, lon]),
+);
+
 const COORDINATE_DISPLAY_COLUMNS = [
   "Encounter.decimalLatitude",
   "Encounter.latitude",
@@ -134,10 +142,7 @@ const COORDINATE_DISPLAY_COLUMNS = [
 // unless another latitude took it (null: it shows no pair).
 export const coordinatePairsFor = (columns) => {
   const has = new Set(columns || []);
-  const own = (lat) =>
-    Object.keys(DISPLAY_COLUMN_OF).find(
-      (lon) => DISPLAY_COLUMN_OF[lon] === lat,
-    );
+  const own = (lat) => LONGITUDE_OF[lat];
   const unclaimed = COORDINATE_DISPLAY_COLUMNS.map(own).filter(
     (lon) => has.has(lon) && !has.has(DISPLAY_COLUMN_OF[lon]),
   );

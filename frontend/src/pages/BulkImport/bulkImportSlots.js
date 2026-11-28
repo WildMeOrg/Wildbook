@@ -13,6 +13,11 @@ const INT_MIN = -2147483648;
 const INT_MAX = 2147483647;
 
 const PHOTO_SLOT_RE = /^Encounter\.mediaAsset\d+$/;
+// a per-photo column by its photo's ordinal (keyword3, quality0): [, kind, index]
+export const ORDINAL_META_RE = /^Encounter\.(keyword|quality)(\d+)$/;
+// a per-photo column of a numbered slot (box columns, keywords, labeled keywords):
+// [, index, whole suffix after the slot]
+export const SLOT_META_RE = /^Encounter\.mediaAsset(\d+)\.(.+)$/;
 const SLOT_RE = /^Encounter\.mediaAsset\d+(\..+)?$/;
 const BOX_RE = new RegExp(
   `^Encounter\\.mediaAsset\\d+\\.(${BOX_SUFFIXES.join("|")})$`,

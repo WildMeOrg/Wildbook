@@ -26,6 +26,8 @@ import {
   javaDoubleToken,
   javaIntToken,
   javaTrim,
+  ORDINAL_META_RE,
+  SLOT_META_RE,
 } from "./bulkImportSlots";
 import { toast } from "react-toastify";
 import {
@@ -43,16 +45,16 @@ import {
 import {
   buildGroups,
   coordinatePairsFor,
-  DISPLAY_COLUMN_OF,
   displayColumnFor,
   foldGroupKey,
   GROUP_KEY,
   groupKeyOf,
   ID_COLUMNS,
   isPerPhotoColumn,
+  LONGITUDE_OF,
   mapServerIssues,
 } from "./bulkImportGroups";
-import { checkGroups, ORDINAL_META_RE } from "./bulkImportGroupChecks";
+import { checkGroups } from "./bulkImportGroupChecks";
 
 // date-in-milliseconds columns: each stands in for the calendar date
 const MILLIS_COLUMNS = [
@@ -72,13 +74,9 @@ const isRequiredError = (error) =>
     error.issues.some((issue) => issue.type === "REQUIRED_VALUE"));
 const GENUS = "Encounter.genus";
 const EPITHET = "Encounter.specificEpithet";
-// each displayed latitude column and its own prefix's longitude column (the pairing the old
-// editor used; the sheet's actual pairing is store.longitudeOf)
-const LONGITUDE_OF = Object.fromEntries(
-  Object.entries(DISPLAY_COLUMN_OF)
-    .filter(([, shown]) => shown !== GENUS)
-    .map(([lon, lat]) => [lat, lon]),
-);
+// the numbered person fields the page knows: [, role, field]
+const PERSON_FIELD_RE =
+  /^Encounter\.(photographer|submitter|informOther)\d+\.(emailAddress|fullName|affiliation)$/;
 // the server's highest index in a numbered column (BulkValidator.MAX_INDEX)
 const MAX_INDEX = 199;
 const slotIndex = (col) => Number(/(\d+)$/.exec(col)[1]);
@@ -805,7 +803,7 @@ export class BulkImportStore {
       return shown(field) ? field : fallback;
     }
     if (shown(field)) return field;
-    const slot = /^Encounter\.mediaAsset(\d+)\./.exec(field);
+    const slot = SLOT_META_RE.exec(field);
     if (slot) {
       return this.photoDisplayColumnFor(
         rowIndex,
@@ -1858,17 +1856,32 @@ export class BulkImportStore {
     });
   }
 
-  // the page's recognition of a column on an ungrouped row (as before group keys): fixed and
-  // minimal fields, and the numbered person, project, keyword and photo fields
-  isLegacyKnownColumn(col) {
-    if (
+  // a fixed or minimal field, or the group key: known to both recognizers
+  isFixedColumn(col) {
+    return (
       col in this._minimalFields ||
       extraStringCols.includes(col) ||
       allColumns.includes(col) ||
       col === GROUP_KEY
-    ) {
-      return true;
-    }
+    );
+  }
+
+  // a labeled photo keyword: the whole suffix after the photo slot is one of the site's
+  // labels ({ index, label }), else null; the one matcher for recognition and value checks
+  labeledKeywordOf(col) {
+    const m = SLOT_META_RE.exec(col);
+    return m && this._labeledKeywordAllowedKeys.includes(m[2])
+      ? { index: Number(m[1]), label: m[2] }
+      : null;
+  }
+
+  // the page's recognition of a column on an ungrouped row (as before group keys): fixed and
+  // minimal fields, and the numbered person, project, keyword and photo fields
+  isLegacyKnownColumn(col) {
+    return this.isFixedColumn(col) || this.isLegacyNumberedColumn(col);
+  }
+
+  isLegacyNumberedColumn(col) {
     if (this.isBoxedSheet && (isPhotoSlotColumn(col) || boxSuffixOf(col))) {
       return true;
     }
@@ -1882,9 +1895,7 @@ export class BulkImportStore {
     }
     return (
       /^Encounter\.keyword\d+$/.test(col) ||
-      /^Encounter\.(photographer|submitter|informOther)\d+\.(emailAddress|fullName|affiliation)$/.test(
-        col,
-      ) ||
+      PERSON_FIELD_RE.test(col) ||
       /^Encounter\.project\d+\.(projectIdPrefix|researchProjectName|ownerUsername)$/.test(
         col,
       )
@@ -1896,14 +1907,10 @@ export class BulkImportStore {
   // labeled photo keyword (the whole suffix one of the site's labels). Box columns count
   // only on a boxed sheet.
   isKnownColumn(col) {
-    if (
-      col in this._minimalFields ||
-      extraStringCols.includes(col) ||
-      allColumns.includes(col) ||
-      col === GROUP_KEY
-    ) {
-      return true;
-    }
+    return this.isFixedColumn(col) || this.isIndexedColumn(col);
+  }
+
+  isIndexedColumn(col) {
     const box = boxSuffixOf(col);
     if (box) return this.isBoxedSheet;
     const indexed = (this._indexableFields || []).some((template) => {
@@ -1913,12 +1920,8 @@ export class BulkImportStore {
     });
     if (indexed) return true;
     // (measurement spellings and their protocols are minimal fields)
-    const labeled = /^Encounter\.mediaAsset(\d+)\.(.+)$/.exec(col);
-    return (
-      !!labeled &&
-      Number(labeled[1]) <= MAX_INDEX &&
-      this._labeledKeywordAllowedKeys.includes(labeled[2])
-    );
+    const labeled = this.labeledKeywordOf(col);
+    return !!labeled && labeled.index <= MAX_INDEX;
   }
 
   applyDynamicValidationRules() {
@@ -1999,9 +2002,7 @@ export class BulkImportStore {
         }
       }
 
-      const personFieldMatch = col.match(
-        /^Encounter\.(photographer|submitter|informOther)\d+\.(emailAddress|fullName|affiliation)$/,
-      );
+      const personFieldMatch = PERSON_FIELD_RE.exec(col);
       if (personFieldMatch) {
         const fieldType = personFieldMatch[2];
         if (fieldType === "emailAddress") {
@@ -2431,8 +2432,24 @@ export class BulkImportStore {
     this.applyDynamicValidationRules();
     const errors = {};
     const warnings = {};
-    const knownColumnCache = {}; // grouped rows: the server's lookup
-    const legacyKnownCache = {}; // ungrouped rows: also the page's recognition, as before
+    // a column's recognition: the fixed fields, once, then on a grouped row the server's
+    // lookup, on an ungrouped row the page's (as before group keys) plus the bare photo
+    // slots of a sheet that keeps them
+    const fixedCache = {};
+    const knownCache = { grouped: {}, ungrouped: {} };
+    const isKnownOn = (col, grouped) => {
+      const cache = grouped ? knownCache.grouped : knownCache.ungrouped;
+      if (!(col in cache)) {
+        if (!(col in fixedCache)) fixedCache[col] = this.isFixedColumn(col);
+        cache[col] =
+          fixedCache[col] ||
+          (grouped
+            ? this.isIndexedColumn(col)
+            : this.isLegacyNumberedColumn(col) ||
+              (this.keepsPhotoSlots && isPhotoSlotColumn(col)));
+      }
+      return cache[col];
+    };
     const groups = this.groups;
     const { keyOfRow } = groups;
     const anyGrouped = keyOfRow.some((key) => key !== null);
@@ -2451,14 +2468,6 @@ export class BulkImportStore {
       const cellOf = (col) =>
         literal && col in literal ? literal[col] : row[col];
       this._columnsDef.forEach((col) => {
-        const known = grouped ? knownColumnCache : legacyKnownCache;
-        if (!(col in known)) {
-          // an ungrouped row also accepts what the stricter lookup knows (e.g. the photo
-          // slots of a sheet that keeps them), so no column newly warns
-          known[col] = grouped
-            ? this.isKnownColumn(col)
-            : this.isLegacyKnownColumn(col) || this.isKnownColumn(col);
-        }
         const text = String(cellOf(col) ?? "");
 
         // date text the grid shows but the raw cells do not hold (it did not parse): an
@@ -2479,32 +2488,26 @@ export class BulkImportStore {
         const abstains = grouped && javaTrim(text) === "";
 
         const boxSuffix = this.isBoxedSheet ? boxSuffixOf(col) : null;
-        if (
-          !abstains &&
-          !boxSuffix &&
-          col.startsWith("Encounter.mediaAsset") &&
-          this._labeledKeywordAllowedKeys.includes(col.split(".")[2])
-        ) {
-          const columnName = col.split(".")[2];
+        const labeled =
+          !abstains && !boxSuffix ? this.labeledKeywordOf(col) : null;
+        if (labeled) {
+          const allowed =
+            this._labeledKeywordAllowedPairs?.[labeled.label] || [];
           const value = cellOf(col);
-          if (
-            value &&
-            !this._labeledKeywordAllowedPairs[columnName].includes(value)
-          ) {
+          if (value && !allowed.includes(value)) {
             if (!errors[rowIndex]) errors[rowIndex] = {};
             errors[rowIndex][col] = {
               id: "BULKIMPORT_ERROR_INVALID_LABELEDKEYWORDINVALIDVALUE",
               values: {
                 col: col,
-                allowedValues:
-                  this._labeledKeywordAllowedPairs[columnName].join(", "),
+                allowedValues: allowed.join(", "),
               },
             };
           }
           return;
         }
 
-        const isKnown = known[col];
+        const isKnown = isKnownOn(col, grouped);
         const value = text;
         const rules = this._validationRules[col];
 

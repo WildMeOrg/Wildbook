@@ -555,6 +555,59 @@ describe("grouped validation", () => {
     expect(store.isKnownColumn("Encounter.mediaAsset0.fin")).toBe(false);
   });
 
+  test("a labeled keyword's whole suffix picks the values it is checked against", async () => {
+    const DOTTED = `${A0}.fin.side`;
+    const HYPHEN = `${A0}.fin-side`;
+    const store = groupStore();
+    store.setLabeledKeywordAllowedKeys(["fin.side", "fin-side", "fin"]);
+    store.setLabeledKeywordAllowedPairs({
+      "fin.side": ["left", "right"],
+      "fin-side": ["up", "down"],
+      fin: ["dorsal"],
+    });
+    store._uploadedImages = ["a.jpg", "b.jpg"];
+    await uploadCsv(
+      `${YEAR},${GENUS},${EPITHET},${LOC},${A0},${A0}.bbox,${DOTTED},${HYPHEN}\n` +
+        "2020,Megaptera,novaeangliae,L1,a.jpg,\"1,1,5,5\",left,up\n" +
+        "2020,Megaptera,novaeangliae,L1,b.jpg,\"1,1,5,5\",dorsal,left\n",
+      2,
+      store,
+      { unmount: true },
+    );
+    expect(store.isBoxedSheet).toBe(true);
+    const { errors, warnings } = store.validateSpreadsheet();
+    expect(errors[0]).toBeUndefined();
+    expect(warnings[0]).toBeUndefined();
+    expect(errors[1][DOTTED]).toEqual({
+      id: "BULKIMPORT_ERROR_INVALID_LABELEDKEYWORDINVALIDVALUE",
+      values: { col: DOTTED, allowedValues: "left, right" },
+    });
+    expect(errors[1][HYPHEN].values.allowedValues).toBe("up, down");
+  });
+
+  test("an ordinary ungrouped sheet keeps the page's unknown-column warnings", async () => {
+    const QUALITY = "Encounter.quality1";
+    const store = await parse(
+      `${YEAR},${GENUS},${EPITHET},${LOC},${A0},${QUALITY}\n` +
+        "2020,Megaptera,novaeangliae,L1,a.jpg,0.5\n",
+      1,
+      { uploaded: ["a.jpg"] },
+    );
+    expect(store.validationWarnings[0][QUALITY]).toBe(
+      "BULKIMPORT_ERROR_INVALID_UNKNOWNCOLUMN",
+    );
+    // a sheet that keeps photo slots: an ungrouped row's bare slots are known
+    const kept = await parse(
+      `${BASE},${A0},${A2}\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,a.jpg,\n" +
+        ",2020,Megaptera,novaeangliae,L1,b.jpg,c.jpg\n",
+      2,
+      { uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
+    );
+    expect(kept.keepsPhotoSlots).toBe(true);
+    expect(kept.validationWarnings[1]?.[A2]).toBeUndefined();
+  });
+
   test("ungrouped rows keep the page's column recognition; grouped rows the server's", async () => {
     const PHOTOGRAPHER = "Encounter.photographer0.fullName";
     const INFORM = "Encounter.informOther0.affiliation";
