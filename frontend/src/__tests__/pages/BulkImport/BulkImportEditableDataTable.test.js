@@ -419,6 +419,25 @@ describe("EditableDataTable on a real store", () => {
     expect(store.applyToAllRowModalShow).toBe(false);
   });
 
+  test("a revalidation while typing keeps the typed text, and the blur posts it", async () => {
+    const LOCALITY = "Encounter.verbatimLocality";
+    const store = await parse(
+      `Encounter.year,Encounter.genus,Encounter.locationID,${LOCALITY}\n` +
+        "2020,Megaptera novaeangliae,L1,Old Bay\n",
+      1,
+    );
+    renderWithProviders(<DataTable store={store} />);
+    const input = inputOf(LOCALITY);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "New Bay" } });
+    // e.g. the delayed settings check or a finished upload revalidates the sheet
+    act(() => store.revalidate());
+    expect(inputOf(LOCALITY)).toBe(input);
+    expect(inputOf(LOCALITY).value).toBe("New Bay");
+    fireEvent.blur(inputOf(LOCALITY));
+    expect(store.submittableRows[0][LOCALITY]).toBe("New Bay");
+  });
+
   test("typing a submitter opens Apply to All", async () => {
     const store = await parse(
       "Encounter.year,Encounter.genus,Encounter.locationID,Encounter.submitterID\n" +

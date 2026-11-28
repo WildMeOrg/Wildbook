@@ -210,6 +210,30 @@ const EditableCell = observer(
   },
 );
 
+// The grid's cell renderer, one component for the table's lifetime: TanStack renders a cell
+// function as a React component, so a new function would remount every cell and drop the
+// text being typed. It reads the cell's value (and EditableCell its errors) from the store.
+const DataCell = observer(({ row, column, table }) => {
+  const { store, setColId, setColValue } = table.options.meta;
+  const col = column.columnDef.meta.col;
+  return (
+    <EditableCell
+      store={store}
+      value={store.spreadsheetData?.[row.index]?.[col] ?? ""}
+      rowIndex={row.index}
+      columnId={col}
+      setColId={setColId}
+      setColValue={setColValue}
+    />
+  );
+});
+
+const rowNumberColumn = {
+  id: "rowNumber",
+  header: "#",
+  cell: ({ row }) => <div className="text-center">{row.index + 1}</div>,
+};
+
 export const DataTable = observer(({ store }) => {
   const data = store.spreadsheetData || [];
   const columnsDef = store.columnsDef || [];
@@ -286,48 +310,25 @@ export const DataTable = observer(({ store }) => {
     revalidateAfterUpload();
   }, [store.uploadedImages.length]);
 
-  const columns = useMemo(() => {
-    const colDefs = columnsDef.map((col) => ({
-      header: tableHeaderMapping[col] || col,
-      accessorKey: col,
-      cell: ({ row }) => {
-        const rowIndex = row.index;
-        const value = store.spreadsheetData?.[rowIndex]?.[col] ?? "";
-        const error = store.validationErrors?.[rowIndex]?.[col] ?? "";
-
-        return (
-          <EditableCell
-            store={store}
-            value={value}
-            error={error}
-            rowIndex={rowIndex}
-            columnId={col}
-            setColId={setColId}
-            setColValue={setColValue}
-          />
-        );
-      },
-    }));
-
-    colDefs.unshift({
-      id: "rowNumber",
-      header: "#",
-      cell: ({ row }) => <div className="text-center">{row.index + 1}</div>,
-    });
-
-    return colDefs;
-  }, [columnsDef, store.spreadsheetData, store.validationErrors]);
-
-  const rowNumberColumn = {
-    id: "rowNumber",
-    header: "#",
-    cell: ({ row }) => <div className="text-center">{row.index + 1}</div>,
-  };
-  columns.unshift(rowNumberColumn);
+  // rebuilt only when the columns change (never on a revalidation)
+  const columns = useMemo(
+    () => [
+      rowNumberColumn,
+      rowNumberColumn,
+      ...columnsDef.map((col) => ({
+        header: tableHeaderMapping[col] || col,
+        accessorKey: col,
+        meta: { col },
+        cell: DataCell,
+      })),
+    ],
+    [columnsDef],
+  );
 
   const table = useReactTable({
     data,
     columns,
+    meta: { store, setColId, setColValue },
     columnResizeMode: "onChange",
     columnResizeDirection: "ltr",
     state: { columnPinning },
