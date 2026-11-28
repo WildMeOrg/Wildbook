@@ -23,6 +23,8 @@ import {
   isSlotColumn,
   isValidBbox,
   isValidTheta,
+  javaDoubleToken,
+  javaIntToken,
   javaTrim,
 } from "./bulkImportSlots";
 import { toast } from "react-toastify";
@@ -1895,9 +1897,43 @@ export class BulkImportStore {
     });
   }
 
-  // a column the server accepts: a fixed or minimal field, a numbered field of the site's
-  // indexable list (index at most MAX_INDEX), a labeled photo keyword or a measurement.
-  // Box columns count only on a boxed sheet.
+  // the page's recognition of a column on an ungrouped row (as before group keys): fixed and
+  // minimal fields, and the numbered person, project, keyword and photo fields
+  isLegacyKnownColumn(col) {
+    if (
+      col in this._minimalFields ||
+      extraStringCols.includes(col) ||
+      allColumns.includes(col) ||
+      col === GROUP_KEY
+    ) {
+      return true;
+    }
+    if (this.isBoxedSheet && (isPhotoSlotColumn(col) || boxSuffixOf(col))) {
+      return true;
+    }
+    const mediaAssetMatch = col.match(/^Encounter\.mediaAsset(\d+)\.(\w+)$/);
+    if (mediaAssetMatch) {
+      const suffix = mediaAssetMatch[2];
+      return (
+        suffix === "keywords" ||
+        this._labeledKeywordAllowedKeys.includes(suffix)
+      );
+    }
+    return (
+      /^Encounter\.keyword\d+$/.test(col) ||
+      /^Encounter\.(photographer|submitter|informOther)\d+\.(emailAddress|fullName|affiliation)$/.test(
+        col,
+      ) ||
+      /^Encounter\.project\d+\.(projectIdPrefix|researchProjectName|ownerUsername)$/.test(
+        col,
+      )
+    );
+  }
+
+  // a column the server accepts on a grouped row: a fixed or minimal field, a numbered field
+  // of the site's indexable list (index at most MAX_INDEX), a labeled photo keyword (the
+  // whole suffix one of the site's labels) or a measurement. Box columns count only on a
+  // boxed sheet.
   isKnownColumn(col) {
     if (
       col in this._minimalFields ||
@@ -1915,7 +1951,7 @@ export class BulkImportStore {
       return !!m && Number(m[1]) <= MAX_INDEX;
     });
     if (indexed) return true;
-    const labeled = /^Encounter\.mediaAsset(\d+)\.(\w+)$/.exec(col);
+    const labeled = /^Encounter\.mediaAsset(\d+)\.(.+)$/.exec(col);
     if (labeled) {
       return (
         Number(labeled[1]) <= MAX_INDEX &&
@@ -2480,7 +2516,8 @@ export class BulkImportStore {
     this.applyDynamicValidationRules();
     const errors = {};
     const warnings = {};
-    const knownColumnCache = {};
+    const knownColumnCache = {}; // grouped rows: the server's lookup
+    const legacyKnownCache = {}; // ungrouped rows: also the page's recognition, as before
     const { keyOfRow } = this.groups;
     const anyGrouped = keyOfRow.some((key) => key !== null);
     const dateColumns = Object.keys(this.dateDisplayMap);
@@ -2494,8 +2531,13 @@ export class BulkImportStore {
     this._spreadsheetData.forEach((row, rowIndex) => {
       const grouped = keyOfRow[rowIndex] != null;
       this._columnsDef.forEach((col) => {
-        if (!(col in knownColumnCache)) {
-          knownColumnCache[col] = this.isKnownColumn(col);
+        const known = grouped ? knownColumnCache : legacyKnownCache;
+        if (!(col in known)) {
+          // an ungrouped row also accepts what the stricter lookup knows (e.g. the photo
+          // slots of a sheet that keeps them), so no column newly warns
+          known[col] = grouped
+            ? this.isKnownColumn(col)
+            : this.isLegacyKnownColumn(col) || this.isKnownColumn(col);
         }
         const text = String(row[col] ?? "");
 
@@ -2542,7 +2584,7 @@ export class BulkImportStore {
           return;
         }
 
-        const isKnown = knownColumnCache[col];
+        const isKnown = known[col];
         const value = String(row[col] ?? "");
         const rules = this._validationRules[col];
 
@@ -2579,9 +2621,18 @@ export class BulkImportStore {
         if (!rules) return;
         if (grouped && groupChecked.has(col)) return;
 
+        // a grouped row's numbers are read as Java reads them: Java-only forms (1e3, 1d,
+        // NaN, +5) and non-ASCII digits are left to the server
+        // (rules are observable copies: matched by their message, not identity)
+        const isInt = rules.message === intRule.message;
+        const groupedNumber =
+          grouped && (isInt || rules.message === doubleRule.message);
         let error = "";
         if (!grouped && rules.required && !value.trim()) {
           error = "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD";
+        } else if (groupedNumber) {
+          const token = isInt ? javaIntToken(value) : javaDoubleToken(value);
+          if (token === "invalid") error = rules.message;
         } else if (rules.validate && !rules.validate(value, rowIndex)) {
           error =
             typeof rules.message === "function"
@@ -2647,6 +2698,9 @@ export class BulkImportStore {
       });
     });
 
+    // project prefix/name pairs on ungrouped rows (a grouped row's pairs are the group
+    // checks', which pair indices as numbers, as the server does)
+    const firstUngrouped = keyOfRow.findIndex((key) => key === null);
     const prefixRe = /^Encounter\.project(\d+)\.projectIdPrefix$/;
     const nameRe = /^Encounter\.project(\d+)\.researchProjectName$/;
 
@@ -2672,12 +2726,12 @@ export class BulkImportStore {
       const hasPrefixCol = prefixIdx.has(idx);
       const hasNameCol = nameIdx.has(idx);
 
-      if (hasPrefixCol === hasNameCol) return;
+      if (hasPrefixCol === hasNameCol || firstUngrouped === -1) return;
 
       const prefixKey = `Encounter.project${idx}.projectIdPrefix`;
       const nameKey = `Encounter.project${idx}.researchProjectName`;
 
-      const row0 = ensureRowErrorMap(0);
+      const row0 = ensureRowErrorMap(firstUngrouped);
 
       if (!hasPrefixCol && hasNameCol) {
         row0[nameKey] = "BULKIMPORT_ERROR_REQUIRE_PREFIX";
@@ -2689,6 +2743,7 @@ export class BulkImportStore {
     });
 
     this._spreadsheetData.forEach((row, rowIndex) => {
+      if (keyOfRow[rowIndex] != null) return;
       allIdx.forEach((idx) => {
         if (!prefixIdx.has(idx) || !nameIdx.has(idx)) return;
 

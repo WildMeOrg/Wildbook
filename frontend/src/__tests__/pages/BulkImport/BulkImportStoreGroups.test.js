@@ -549,6 +549,99 @@ describe("grouped validation", () => {
       "Encounter.mediaAsset0.bbox",
     ].forEach((col) => expect(store.isKnownColumn(col)).toBe(false));
   });
+
+  test("a labeled keyword's whole suffix is matched against the site's labels", () => {
+    const store = groupStore();
+    store.setLabeledKeywordAllowedKeys(["fin-side"]);
+    expect(store.isKnownColumn("Encounter.mediaAsset0.fin-side")).toBe(true);
+    expect(store.isKnownColumn("Encounter.mediaAsset0.fin")).toBe(false);
+  });
+
+  test("ungrouped rows keep the page's column recognition; grouped rows the server's", async () => {
+    const PHOTOGRAPHER = "Encounter.photographer0.fullName";
+    const INFORM = "Encounter.informOther0.affiliation";
+    const store = await parse(
+      `${BASE},${PHOTOGRAPHER},${INFORM},${A0}\n` +
+        ",2020,Megaptera,novaeangliae,L1,Ann,Org,a.jpg\n" +
+        "G1,2020,Megaptera,novaeangliae,L1,Bea,,b.jpg\n",
+      2,
+      { uploaded: ["a.jpg", "b.jpg"] },
+    );
+    expect(store.validationWarnings[0]).toBeUndefined();
+    expect(store.validationErrors[0]).toBeUndefined();
+    // the server does not know these on a grouped row: a filled one is an error, a blank
+    // one a warning
+    expect(store.validationErrors[1][PHOTOGRAPHER].id).toBe(
+      "BULKIMPORT_ERROR_GROUP_UNKNOWN_COLUMN",
+    );
+    expect(store.validationWarnings[1][INFORM]).toBe(
+      "BULKIMPORT_ERROR_INVALID_UNKNOWNCOLUMN",
+    );
+  });
+
+  test("grouped rows read numbers as Java does; ungrouped rows keep today's rule", async () => {
+    const DEPTH = "Encounter.depth";
+    const SIZE = "Sighting.groupSize";
+    const store = await parse(
+      `${BASE},${DEPTH},${SIZE},${A0}\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,,,a.jpg\n" +
+        "G2,2020,Megaptera,novaeangliae,L1,abc,5.5,b.jpg\n" +
+        ",2020,Megaptera,novaeangliae,L1,,,c.jpg\n",
+      3,
+      { uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
+    );
+    // text cells (as an .xlsx text cell or an edit gives them)
+    [0, 2].forEach((row) => {
+      store.updateCellValue(row, DEPTH, "1e3");
+      store.updateCellValue(row, SIZE, "+5");
+    });
+    store.revalidate();
+    expect(store.validationErrors[0]).toBeUndefined();
+    expect(store.validationErrors[1]).toEqual({
+      [DEPTH]: "BULKIMPORT_ERROR_INVALID_INVALIDNUMBER",
+      [SIZE]: "BULKIMPORT_ERROR_INVALID_INVALIDINTEGER",
+    });
+    expect(store.validationErrors[2]).toEqual({
+      [DEPTH]: "BULKIMPORT_ERROR_INVALID_INVALIDNUMBER",
+      [SIZE]: "BULKIMPORT_ERROR_INVALID_INVALIDINTEGER",
+    });
+  });
+
+  test("grouped project pairs are paired by index number, not header text", async () => {
+    const PREFIX = "Encounter.project00.projectIdPrefix";
+    const NAME = "Encounter.project0.researchProjectName";
+    const grouped = await parse(
+      `${BASE},${PREFIX},${NAME},${A0}\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,P,Proj,a.jpg\n",
+      1,
+      { uploaded: ["a.jpg"] },
+    );
+    expect(grouped.validationErrors).toEqual({});
+    // an ungrouped row keeps today's header-text pairing
+    const ungrouped = await parse(
+      `${BASE},${PREFIX},${NAME},${A0}\n` +
+        ",2020,Megaptera,novaeangliae,L1,P,Proj,a.jpg\n",
+      1,
+      { uploaded: ["a.jpg"] },
+    );
+    expect(ungrouped.validationErrors[0][PREFIX]).toBe(
+      "BULKIMPORT_ERROR_REQUIRE_NAME",
+    );
+  });
+
+  test("the grouped species check reads underscores as spaces", async () => {
+    const store = groupStore();
+    store.setValidSpecies(["Delphinus delphis_capensis"]);
+    store._uploadedImages = ["a.jpg", "b.jpg"];
+    await uploadCsv(
+      `${BASE},${A0}\nG1,2020,Delphinus,,L1,a.jpg\nG1,,,delphis capensis,,b.jpg\n`,
+      2,
+      store,
+      { unmount: true },
+    );
+    store.revalidate();
+    expect(store.validationErrors).toEqual({});
+  });
 });
 
 describe("one photo conversion", () => {

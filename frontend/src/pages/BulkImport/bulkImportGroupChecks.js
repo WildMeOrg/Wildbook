@@ -715,8 +715,12 @@ function checkDependencies(rows, members, ctx) {
     settled([GENUS, EPITHET]) &&
     (GENUS in merged || EPITHET in merged)
   ) {
-    const name = `${javaTrim(String(merged[GENUS] ?? ""))} ${javaTrim(String(merged[EPITHET] ?? ""))}`;
-    if (!species.includes(name)) {
+    // Shepherd.isValidTaxonomyName: underscores read as spaces on both sides
+    const spaced = (text) => text.replace(/_/g, " ");
+    const name = spaced(
+      `${javaTrim(String(merged[GENUS] ?? ""))} ${javaTrim(String(merged[EPITHET] ?? ""))}`,
+    );
+    if (!species.some((s) => spaced(String(s)) === name)) {
       const blamed = new Set(cellsOf([GENUS, EPITHET]).map(([r]) => r));
       for (const r of blamed)
         add(r, GENUS, "BULKIMPORT_ERROR_INVALID_INVALIDSPECIES", {});

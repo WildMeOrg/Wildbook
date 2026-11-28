@@ -61,6 +61,18 @@ export const javaIntToken = (part) => {
   return n < INT_MIN || n > INT_MAX ? "invalid" : "valid";
 };
 
+// the strings Java Double.valueOf reads (after its trim): decimals with an exponent, a
+// float/double suffix, NaN, Infinity and hex floats
+const JAVA_DOUBLE_RE =
+  /^[+-]?(NaN|Infinity|(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?[fFdD]?|0[xX]([0-9a-fA-F]+\.?|[0-9a-fA-F]*\.[0-9a-fA-F]+)[pP][+-]?\d+[fFdD]?)$/;
+
+// mirrors Java Double.valueOf on one value: "defer" when non-ASCII (the server decides)
+export const javaDoubleToken = (value) => {
+  const text = javaTrim(value);
+  if (hasNonAscii(text)) return "defer";
+  return JAVA_DOUBLE_RE.test(text) ? "valid" : "invalid";
+};
+
 export const isValidBbox = (val) => {
   if (isBlank(val)) return true;
   if (hasNonAscii(val)) return true; // e.g. full-width digits: the server decides
