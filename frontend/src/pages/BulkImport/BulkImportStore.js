@@ -84,13 +84,13 @@ const MAX_INDEX = 199;
 const slotIndex = (col) => Number(/(\d+)$/.exec(col)[1]);
 const byIndex = (a, b) => slotIndex(a) - slotIndex(b);
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-// a column of a numbered compound slot, as "<family>#<index>" (the index compared as a
-// number, as the server pairs it), else null
+// the numbered compound family of a column (e.g. "Encounter.submitter" for
+// Encounter.submitter1.fullName), else null
 const COMPOUND_SLOT_RE =
-  /^(Encounter\.(?:submitter|photographer|informOther|project)|MarkedIndividual\.name)(\d+)\.[^.]+$/;
-const compoundSlotOf = (field) => {
+  /^(Encounter\.(?:submitter|photographer|informOther|project)|MarkedIndividual\.name)\d+\.[^.]+$/;
+const compoundFamilyOf = (field) => {
   const m = COMPOUND_SLOT_RE.exec(field);
-  return m ? `${m[1]}#${Number(m[2])}` : null;
+  return m ? m[1] : null;
 };
 // never sent: the server's date has no seconds part
 const UNSENT_COLUMNS = ["Encounter.seconds", "Sighting.seconds"];
@@ -2088,20 +2088,26 @@ export class BulkImportStore {
       return false;
     }
     const raw = this._rawData[rowIndex] || {};
+    const components = this.componentsOf(rowIndex, col);
+    // an edit that can change a row's photo list: a photo slot, or the key (which decides
+    // how the row's photo cells are read)
+    const changesPhotos =
+      col === GROUP_KEY || components.some(isPhotoSlotColumn);
     const before = {
       oldKey: groupKeyOf(raw),
-      oldValue: Object.fromEntries(
-        this.componentsOf(rowIndex, col).map((c) => [c, raw[c]]),
-      ),
+      oldValue: Object.fromEntries(components.map((c) => [c, raw[c]])),
       mapping: this.serverIssueMapping ?? null,
+      changesPhotos,
       // the rejected files (filename-only issues) the committed raw photo lists name
-      namedFiles: this.photoFilesNamed(
-        new Set(
-          this._submissionErrors
-            .filter((i) => typeof i.rowNumber !== "number" && i.filename)
-            .map((i) => i.filename),
-        ),
-      ),
+      namedFiles: changesPhotos
+        ? this.photoFilesNamed(
+            new Set(
+              this._submissionErrors
+                .filter((i) => typeof i.rowNumber !== "number" && i.filename)
+                .map((i) => i.filename),
+            ),
+          )
+        : new Set(),
     };
     // the parser's blank rule (Java trim): a non-breaking space is a key
     if (
@@ -2149,12 +2155,14 @@ export class BulkImportStore {
 
   // Drops the server issues an edit of (rowIndex, col) makes stale. Works only from what
   // updateCellValue captured before the write (the mapping, the row's key, the old
-  // components, the named files); a filename-only issue (INVALID_IMAGE) is dropped only by
-  // rule (h).
+  // components, the named files). The cell rules (a, b, c, d) read the captured mapping;
+  // the group, slot, date, species and filename rules go through the issue list itself. A
+  // filename-only issue (INVALID_IMAGE) is dropped only by rule (h).
   invalidateServerIssuesForCell(rowIndex, col, before) {
     const mapping = before?.mapping;
     if (!mapping || this._submissionErrors.length === 0) return;
     const drop = new Set();
+    const issues = this._submissionErrors;
     const cellEntries = []; // [row, col, issue] for every placed issue
     Object.entries(mapping.cells || {}).forEach(([row, byCol]) =>
       Object.entries(byCol).forEach(([c, entry]) =>
@@ -2163,10 +2171,6 @@ export class BulkImportStore {
         ),
       ),
     );
-    const allIssues = new Set([
-      ...cellEntries.map(([, , issue]) => issue),
-      ...(mapping.unplaced || []),
-    ]);
     const hasRow = (issue) => typeof issue.rowNumber === "number";
     const oldKey = before.oldKey == null ? null : foldGroupKey(before.oldKey);
     const inGroup = (issue) =>
@@ -2195,7 +2199,7 @@ export class BulkImportStore {
         return;
       }
       const keys = new Set([oldKey, folded].filter((k) => k !== null));
-      allIssues.forEach((issue) => {
+      issues.forEach((issue) => {
         if (issue.rowNumber === rowIndex) {
           drop.add(issue);
           return;
@@ -2215,14 +2219,15 @@ export class BulkImportStore {
       });
     }
 
-    // (i) a compound slot (submitter0.*, photographer1.*, project2.*, name0.*): an edit of
-    // any of its columns drops the encounter's issues on every column of that slot, on
-    // any member (the server may report the cause, e.g. a shared email, on a partner)
-    const editedSlot = compoundSlotOf(col);
-    if (editedSlot) {
-      allIssues.forEach((issue) => {
+    // (i) a compound family (submitter#.*, photographer#.*, informOther#.*, project#.*,
+    // name#.*): an edit of any of its columns drops the encounter's issues on every column
+    // of that family, at any index and on any member (the server may report the cause on
+    // another slot or member, e.g. a shared email on another submitter's name)
+    const editedFamily = compoundFamilyOf(col);
+    if (editedFamily) {
+      issues.forEach((issue) => {
         if (
-          compoundSlotOf(fieldOf(issue)) === editedSlot &&
+          compoundFamilyOf(fieldOf(issue)) === editedFamily &&
           ofThisEncounter(issue)
         ) {
           drop.add(issue);
@@ -2272,7 +2277,7 @@ export class BulkImportStore {
         ...MILLIS_COLUMNS,
         ...this._groupTables.millis,
       ]);
-      allIssues.forEach((issue) => {
+      issues.forEach((issue) => {
         if (
           ["INVALID_VALUE", "REQUIRED_VALUE"].includes(issue.type) &&
           dateFields.has(fieldOf(issue)) &&
@@ -2285,7 +2290,7 @@ export class BulkImportStore {
 
     // (g) the species cell writes genus and epithet: an invalid pair is reported on both
     if (col === GENUS) {
-      allIssues.forEach((issue) => {
+      issues.forEach((issue) => {
         if (
           issue.type === "INVALID_VALUE" &&
           [GENUS, EPITHET].includes(fieldOf(issue)) &&
@@ -2298,12 +2303,14 @@ export class BulkImportStore {
 
     // (h) a rejected file (filename-only issue) the committed raw photo lists named before
     // the edit: gone once none names it any more, rather than moving to the unplaced list
-    const namedBefore = before.namedFiles || new Set();
-    const namedAfter = this.photoFilesNamed(namedBefore);
-    this._submissionErrors.forEach((issue) => {
-      if (hasRow(issue) || !namedBefore.has(issue.filename)) return;
-      if (!namedAfter.has(issue.filename)) drop.add(issue);
-    });
+    if (before.changesPhotos) {
+      const namedBefore = before.namedFiles;
+      const namedAfter = this.photoFilesNamed(namedBefore);
+      issues.forEach((issue) => {
+        if (hasRow(issue) || !namedBefore.has(issue.filename)) return;
+        if (!namedAfter.has(issue.filename)) drop.add(issue);
+      });
+    }
 
     this.dropSubmissionIssues(drop);
   }

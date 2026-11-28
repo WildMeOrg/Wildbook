@@ -1125,16 +1125,56 @@ describe("server issues on cells", () => {
       type: "GROUP_CONFLICT",
       groupKey: "G1",
     };
+    // the same family at another index goes too; another family stays
     const otherSlot = {
       rowNumber: 1,
       fieldName: NAME0,
       type: "INVALID_VALUE",
       groupKey: "G1",
     };
+    const otherFamily = {
+      rowNumber: 1,
+      fieldName: "Encounter.photographer0.emailAddress",
+      type: "INVALID_VALUE",
+      groupKey: "G1",
+    };
     const otherGroup = { ...nameConflict, rowNumber: 5, groupKey: "G9" };
-    store.setSubmissionErrors([nameConflict, otherSlot, otherGroup]);
+    store.setSubmissionErrors([
+      nameConflict,
+      otherSlot,
+      otherFamily,
+      otherGroup,
+    ]);
     expect(store.updateCellValue(0, EMAIL1, "b@x.org")).toBe(true);
-    expect(store.submissionErrors).toEqual([otherSlot, otherGroup]);
+    expect(store.submissionErrors).toEqual([otherFamily, otherGroup]);
+  });
+
+  test("fixing one submitter's email clears a shared-email conflict reported on another submitter", async () => {
+    const EMAIL0 = "Encounter.submitter0.emailAddress";
+    const NAME1 = "Encounter.submitter1.fullName";
+    const store = await parse(
+      `${BASE},${EMAIL0},Encounter.submitter0.fullName,Encounter.submitter1.emailAddress,${NAME1},${A0}\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,a@x.org,Ann,a@x.org,Bea,a.jpg\n" +
+        "G1,,,,,a@x.org,Ann,a@x.org,Bea,b.jpg\n",
+      2,
+      { uploaded: ["a.jpg", "b.jpg"] },
+    );
+    const sharedEmail = {
+      rowNumber: 0,
+      fieldName: NAME1,
+      type: "GROUP_CONFLICT",
+      groupKey: "G1",
+      details: "shared email",
+    };
+    store.setSubmissionErrors([sharedEmail]);
+    store.revalidate();
+    expect(store.validationErrors[0][NAME1]).toBeDefined();
+    [0, 1].forEach((row) =>
+      expect(store.updateCellValue(row, EMAIL0, "b@x.org")).toBe(true),
+    );
+    store.revalidate();
+    expect(store.submissionErrors).toEqual([]);
+    expect(store.validationErrors).toEqual({});
   });
 
   test("a successful upload under a rejected filename clears its issue", async () => {
