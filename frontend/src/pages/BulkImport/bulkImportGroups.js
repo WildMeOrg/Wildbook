@@ -73,6 +73,10 @@ export const storedForm = (field, v, types) => {
     isCoordinate(field)
   ) {
     const trimmed = javaTrim(text);
+    // a whole long is compared exactly (Number loses digits past 2^53)
+    if (kind === "long" && /^[+-]?\d+$/.test(trimmed)) {
+      return String(BigInt(trimmed));
+    }
     const n = Number(trimmed);
     return DECIMAL_RE.test(trimmed) && Number.isFinite(n) ? String(n) : trimmed;
   }

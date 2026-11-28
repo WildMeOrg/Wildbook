@@ -52,9 +52,11 @@ export const isBlank = (val) => javaTrim(val) === "";
 const hasNonAscii = (text) =>
   Array.from(String(text)).some((ch) => ch.charCodeAt(0) > 0x7f);
 
-// mirrors Java Integer.parseInt on one token: "defer" when non-ASCII (the server decides)
-export const javaIntToken = (part) => {
-  const text = javaTrim(part);
+// mirrors Java Integer.parseInt on one token: "defer" when non-ASCII (the server decides).
+// The token is trimmed first (the box parser trims its parts), unless exact: a grouped
+// int cell is sent as it is, and Integer.valueOf does not trim
+export const javaIntToken = (part, { exact = false } = {}) => {
+  const text = exact ? String(part ?? "") : javaTrim(part);
   if (hasNonAscii(text)) return "defer";
   if (!/^[+-]?\d+$/.test(text)) return "invalid";
   const n = Number(text);

@@ -543,12 +543,16 @@ export class BulkImportStore {
     const blank = (val) => !isNonEmpty(val);
     return {
       required: false,
-      validate: (val) => {
+      validate: (val, rowIndex) => {
         if (blank(val)) {
           return this._rawColumns.some((c) => YEAR_COLUMNS.includes(c));
         }
-        // write-back trims the posted millis cell, so the trimmed text is what is sent
-        return isValidMillisText(String(val).trim());
+        // an ungrouped row's millis cell is trimmed at submit; a grouped row's is sent as
+        // it is, and Long.valueOf does not trim
+        const grouped =
+          rowIndex !== undefined &&
+          groupKeyOf(this._rawData[rowIndex]) !== null;
+        return isValidMillisText(grouped ? String(val) : String(val).trim());
       },
       message: (val) =>
         blank(val)
@@ -2540,7 +2544,10 @@ export class BulkImportStore {
         if (!grouped && rules.required && !value.trim()) {
           error = "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD";
         } else if (groupedNumber) {
-          const token = isInt ? javaIntToken(value) : javaDoubleToken(value);
+          // Integer.valueOf takes the cell as sent; Double.valueOf trims it
+          const token = isInt
+            ? javaIntToken(value, { exact: true })
+            : javaDoubleToken(value);
           if (token === "invalid") error = rules.message;
         } else if (rules.validate && !rules.validate(value, rowIndex)) {
           error =

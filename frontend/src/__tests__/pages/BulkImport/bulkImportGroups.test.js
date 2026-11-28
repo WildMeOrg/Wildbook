@@ -109,9 +109,7 @@ describe("equality matches the shared Java/Jest fixture", () => {
   );
 
   test.each(ofKind("scalar").map((c) => [c.name, c]))("scalar %s", (_, c) => {
-    expect(sameValue(c.fieldA, c.a, c.fieldB, c.b, fixtureTypes)).toBe(
-      c.equal,
-    );
+    expect(sameValue(c.fieldA, c.a, c.fieldB, c.b, fixtureTypes)).toBe(c.equal);
   });
 
   test.each(ofKind("compound").map((c) => [c.name, c]))(
@@ -128,7 +126,11 @@ const dateCol = (f) =>
 test("hiddenFieldIssueShownOnDisplayedColumn", () => {
   const ctx = {
     rows: [{}, {}, {}],
-    columnsDef: ["Encounter.genus", "Encounter.decimalLatitude", "Encounter.year"],
+    columnsDef: [
+      "Encounter.genus",
+      "Encounter.decimalLatitude",
+      "Encounter.year",
+    ],
     keepsPhotoSlots: true,
     dateDisplayColumnFor: dateCol,
     photoColumns: [],
@@ -136,9 +138,24 @@ test("hiddenFieldIssueShownOnDisplayedColumn", () => {
   };
   const { cells } = mapServerIssues(
     [
-      { rowNumber: 2, fieldName: "Encounter.specificEpithet", type: "INVALID_VALUE", details: "x" },
-      { rowNumber: 1, fieldName: "Encounter.decimalLongitude", type: "INVALID_VALUE", details: "y" },
-      { rowNumber: 0, fieldName: "Sighting.month", type: "INVALID_VALUE", details: "z" },
+      {
+        rowNumber: 2,
+        fieldName: "Encounter.specificEpithet",
+        type: "INVALID_VALUE",
+        details: "x",
+      },
+      {
+        rowNumber: 1,
+        fieldName: "Encounter.decimalLongitude",
+        type: "INVALID_VALUE",
+        details: "y",
+      },
+      {
+        rowNumber: 0,
+        fieldName: "Sighting.month",
+        type: "INVALID_VALUE",
+        details: "z",
+      },
     ],
     ctx,
   );
@@ -155,10 +172,21 @@ test("mixed-prefix coordinate issue lands on the rendered column", () => {
     photoColumns: [],
     photoNames: () => [],
   };
-  const issue = { rowNumber: 1, fieldName: "Encounter.decimalLongitude", type: "INVALID_VALUE", details: "q" };
-  const placed = mapServerIssues([issue], { ...base, columnsDef: ["Sighting.decimalLatitude"] });
+  const issue = {
+    rowNumber: 1,
+    fieldName: "Encounter.decimalLongitude",
+    type: "INVALID_VALUE",
+    details: "q",
+  };
+  const placed = mapServerIssues([issue], {
+    ...base,
+    columnsDef: ["Sighting.decimalLatitude"],
+  });
   expect(placed.cells[1]["Sighting.decimalLatitude"]).toBeDefined();
-  const none = mapServerIssues([issue], { ...base, columnsDef: ["Encounter.genus"] });
+  const none = mapServerIssues([issue], {
+    ...base,
+    columnsDef: ["Encounter.genus"],
+  });
   expect(none.unplaced).toEqual([issue]);
   expect(none.cells).toEqual({});
 });
@@ -169,7 +197,13 @@ test("filename-only issue marks every referencing cell", () => {
     { "Encounter.mediaAsset0": "b.jpg", "Encounter.mediaAsset1": "a.jpg" },
   ];
   const { cells, unplaced } = mapServerIssues(
-    [{ type: "INVALID_IMAGE", filename: "a.jpg", details: "a.jpg is not a valid file" }],
+    [
+      {
+        type: "INVALID_IMAGE",
+        filename: "a.jpg",
+        details: "a.jpg is not a valid file",
+      },
+    ],
     {
       rows,
       columnsDef: ["Encounter.mediaAsset0", "Encounter.mediaAsset1"],
@@ -200,9 +234,13 @@ test("issue without row or known file is unplaced", () => {
 });
 
 test("storedForm is numeric only through types or coordinates", () => {
-  expect(storedForm("Encounter.measurement0.samplingProtocol", "01", {})).toBe("01");
+  expect(storedForm("Encounter.measurement0.samplingProtocol", "01", {})).toBe(
+    "01",
+  );
   const len = { "Encounter.length": "double" };
-  expect(sameValue("Encounter.length", "3.0", "Encounter.length", "3", len)).toBe(true);
+  expect(
+    sameValue("Encounter.length", "3.0", "Encounter.length", "3", len),
+  ).toBe(true);
   const ms = { "Encounter.dateInMilliseconds": "long" };
   const f = "Encounter.dateInMilliseconds";
   expect(sameValue(f, "0100", f, "100", ms)).toBe(true);
@@ -210,12 +248,27 @@ test("storedForm is numeric only through types or coordinates", () => {
 });
 
 test("coordinate spellings are exact and compare numerically without types", () => {
-  expect(storedForm("Encounter.latitude", "45.10", {})).toBe(storedForm("Encounter.latitude", "45.1", {}));
+  expect(storedForm("Encounter.latitude", "45.10", {})).toBe(
+    storedForm("Encounter.latitude", "45.1", {}),
+  );
   expect(storedForm("Sighting.decimalLongitude", "7.0", {})).toBe("7");
   const { cells } = mapServerIssues(
-    [{ rowNumber: 0, fieldName: "Encounter.longitude", type: "INVALID_VALUE", details: "w" }],
-    { rows: [{}], columnsDef: ["Encounter.decimalLatitude"], keepsPhotoSlots: true,
-      dateDisplayColumnFor: () => null, photoColumns: [], photoNames: () => [] },
+    [
+      {
+        rowNumber: 0,
+        fieldName: "Encounter.longitude",
+        type: "INVALID_VALUE",
+        details: "w",
+      },
+    ],
+    {
+      rows: [{}],
+      columnsDef: ["Encounter.decimalLatitude"],
+      keepsPhotoSlots: true,
+      dateDisplayColumnFor: () => null,
+      photoColumns: [],
+      photoNames: () => [],
+    },
   );
   expect(cells[0]["Encounter.decimalLatitude"]).toBeDefined();
 });
@@ -226,7 +279,15 @@ test("non-decimal numeric forms defer to the server", () => {
   expect(sameValue(f, "1d", f, "1", types)).toBe(true);
   expect(sameValue(f, "0x10", f, "16", types)).toBe(true);
   expect(sameValue(f, "abc", f, "abd", types)).toBe(true);
-  expect(sameValue("Encounter.researcherComments", "1d", "Encounter.researcherComments", "1", types)).toBe(false);
+  expect(
+    sameValue(
+      "Encounter.researcherComments",
+      "1d",
+      "Encounter.researcherComments",
+      "1",
+      types,
+    ),
+  ).toBe(false);
   expect(storedForm(f, "0x10", types)).toBe("0x10");
   expect(storedForm(f, "1e1", types)).toBe("10");
 });
@@ -1028,4 +1089,16 @@ test("every emitted message id resolves", () => {
   expect(emittedIds.size).toBeGreaterThanOrEqual(17);
   for (const id of emittedIds)
     expect([id, typeof en[id]]).toEqual([id, "string"]);
+});
+
+test("two valid longs past 2^53 compare exactly", () => {
+  const f = "Encounter.dateInMilliseconds";
+  const ms = { [f]: "long" };
+  expect(sameValue(f, "-9007199254740992", f, "-9007199254740993", ms)).toBe(
+    false,
+  );
+  expect(sameValue(f, "9007199254740993", f, "+9007199254740993", ms)).toBe(
+    true,
+  );
+  expect(sameValue(f, "0100", f, "100", ms)).toBe(true);
 });

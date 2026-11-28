@@ -605,6 +605,30 @@ describe("grouped validation", () => {
     });
   });
 
+  test("grouped int and millis cells are read as Java reads them: no trimming", async () => {
+    const SIZE = "Sighting.groupSize";
+    const MILLIS = "Encounter.dateInMilliseconds";
+    const store = await parse(
+      `${GROUP_KEY},${MILLIS},${GENUS},${EPITHET},${LOC},${SIZE},${A0}\n` +
+        "G1,1700000000000,Megaptera,novaeangliae,L1,,a.jpg\n" +
+        ",1700000000000,Megaptera,novaeangliae,L1,,b.jpg\n",
+      2,
+      { uploaded: ["a.jpg", "b.jpg"] },
+    );
+    [0, 1].forEach((row) => {
+      store.updateCellValue(row, SIZE, " 5 ");
+      store.updateCellValue(row, MILLIS, " 1700000000000 ");
+    });
+    store.revalidate();
+    // the grouped row is sent as it is, and Java's Integer/Long parsing rejects spaces
+    expect(store.validationErrors[0]).toEqual({
+      [SIZE]: "BULKIMPORT_ERROR_INVALID_INVALIDINTEGER",
+      [MILLIS]: "BULKIMPORT_ERROR_INVALID_INVALIDDATEMILLISECONDS",
+    });
+    // an ungrouped row keeps today's rules (its millis cell is trimmed at submit)
+    expect(store.validationErrors[1]?.[MILLIS]).toBeUndefined();
+  });
+
   test("grouped project pairs are paired by index number, not header text", async () => {
     const PREFIX = "Encounter.project00.projectIdPrefix";
     const NAME = "Encounter.project0.researchProjectName";
