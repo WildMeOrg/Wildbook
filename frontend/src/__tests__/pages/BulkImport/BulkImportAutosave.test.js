@@ -118,7 +118,7 @@ test("an edit typed and blurred is saved by the page's autosave with its raw cel
   expect(at(0, LOCALITY)).toBe("New Bay");
 });
 
-test("the page's autosave never saves raw rows without their grid while a sheet parses", async () => {
+test("the page's autosave saves a sheet only once its parse is complete", async () => {
   const store = groupStore();
   store.setSubmissionId("s1");
   store._uploadedImages = ["a.jpg"];
@@ -132,7 +132,7 @@ test("the page's autosave never saves raw rows without their grid while a sheet 
   const view = renderWithProviders(<BulkImport />);
   mockPageStore.current = null;
   try {
-    // twelve rows: the parser builds the grid in three chunks
+    // twelve rows: the parser reads them in three chunks
     const rows = Array.from(
       { length: 12 },
       (_, i) => `2020,Megaptera,novaeangliae,L1,Bay ${i},a.jpg\n`,
@@ -161,13 +161,16 @@ test("the page's autosave never saves raw rows without their grid while a sheet 
     );
     await waitFor(
       () =>
-        expect(
-          saved.some((snapshot) => snapshot.spreadsheetData.length === 12),
-        ).toBe(true),
+        expect(saved.some((snapshot) => snapshot.rawData.length === 12)).toBe(
+          true,
+        ),
       { timeout: 10000 },
     );
     saved.forEach((snapshot) =>
-      expect(snapshot.rawData.length).toBe(snapshot.spreadsheetData.length),
+      expect([
+        snapshot.spreadsheetUploadProgress,
+        snapshot.rawData.length,
+      ]).toEqual(snapshot.rawData.length === 0 ? [0, 0] : [100, 12]),
     );
   } finally {
     setItem.mockRestore();
