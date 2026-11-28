@@ -26,6 +26,7 @@ import {
   javaDoubleToken,
   javaIntToken,
   javaTrim,
+  labeledKeywordOf,
   ORDINAL_META_RE,
   SLOT_META_RE,
 } from "./bulkImportSlots";
@@ -1895,21 +1896,8 @@ export class BulkImportStore {
     );
   }
 
-  // a labeled photo keyword: the whole suffix after the photo slot is one of the site's
-  // labels ({ index, label }), else null; the one matcher for recognition and value checks
-  labeledKeywordOf(col) {
-    const m = SLOT_META_RE.exec(col);
-    return m && this._labeledKeywordAllowedKeys.includes(m[2])
-      ? { index: Number(m[1]), label: m[2] }
-      : null;
-  }
-
-  // the page's recognition of a column on an ungrouped row (as before group keys): fixed and
-  // minimal fields, and the numbered person, project, keyword and photo fields
-  isLegacyKnownColumn(col) {
-    return this.isFixedColumn(col) || this.isLegacyNumberedColumn(col);
-  }
-
+  // the page's recognition of a numbered column on an ungrouped row (as before group keys):
+  // the numbered person, project, keyword and photo fields
   isLegacyNumberedColumn(col) {
     if (this.isBoxedSheet && (isPhotoSlotColumn(col) || boxSuffixOf(col))) {
       return true;
@@ -1949,7 +1937,7 @@ export class BulkImportStore {
     });
     if (indexed) return true;
     // (measurement spellings and their protocols are minimal fields)
-    const labeled = this.labeledKeywordOf(col);
+    const labeled = labeledKeywordOf(col, this._labeledKeywordAllowedKeys);
     return !!labeled && labeled.index <= MAX_INDEX;
   }
 
@@ -2523,12 +2511,14 @@ export class BulkImportStore {
 
         const boxSuffix = this.isBoxedSheet ? boxSuffixOf(col) : null;
         const labeled =
-          !abstains && !boxSuffix ? this.labeledKeywordOf(col) : null;
+          !abstains && !boxSuffix
+            ? labeledKeywordOf(col, this._labeledKeywordAllowedKeys)
+            : null;
         if (labeled) {
           const allowed =
             this._labeledKeywordAllowedPairs?.[labeled.label] || [];
-          const value = row[col];
-          if (value && !allowed.includes(value)) {
+          // the server compares the value's text (value.toString()); 0 is a value
+          if (text !== "" && !allowed.includes(text)) {
             if (!errors[rowIndex]) errors[rowIndex] = {};
             errors[rowIndex][col] = {
               id: "BULKIMPORT_ERROR_INVALID_LABELEDKEYWORDINVALIDVALUE",
@@ -2615,7 +2605,7 @@ export class BulkImportStore {
         tables: this._groupTables,
         types: this.groupTypes,
         measurementNames: this._groupTables.measurementNames,
-        knownColumn: (col) => this.isKnownColumn(col),
+        knownColumn: (col) => isKnownOn(col, true),
         columnsDef: this._columnsDef,
         keepsPhotoSlots: this.keepsPhotoSlots,
         exactSlotMode: this.isBoxedSheet,

@@ -53,8 +53,13 @@ export const BulkImportSetLocation = observer(({ store }) => {
     const disposer = reaction(
       () => store.spreadsheetData.map((row) => row["Encounter.locationID"]),
       (locationIDs) => {
+        // a cell's ID as text, whether the sheet gave a number or a string
         const uniqueIDs = Array.from(
-          new Set(locationIDs.filter((id) => id && id.length > 0)),
+          new Set(
+            locationIDs
+              .map((id) => (id == null ? "" : String(id)))
+              .filter((id) => id.length > 0),
+          ),
         );
 
         const allIDs = new Set();

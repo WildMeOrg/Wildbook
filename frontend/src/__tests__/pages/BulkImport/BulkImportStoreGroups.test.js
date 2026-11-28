@@ -568,8 +568,8 @@ describe("grouped validation", () => {
     store._uploadedImages = ["a.jpg", "b.jpg"];
     await uploadCsv(
       `${YEAR},${GENUS},${EPITHET},${LOC},${A0},${A0}.bbox,${DOTTED},${HYPHEN}\n` +
-        "2020,Megaptera,novaeangliae,L1,a.jpg,\"1,1,5,5\",left,up\n" +
-        "2020,Megaptera,novaeangliae,L1,b.jpg,\"1,1,5,5\",dorsal,left\n",
+        '2020,Megaptera,novaeangliae,L1,a.jpg,"1,1,5,5",left,up\n' +
+        '2020,Megaptera,novaeangliae,L1,b.jpg,"1,1,5,5",dorsal,left\n',
       2,
       store,
       { unmount: true },
@@ -583,6 +583,59 @@ describe("grouped validation", () => {
       values: { col: DOTTED, allowedValues: "left, right" },
     });
     expect(errors[1][HYPHEN].values.allowedValues).toBe("up, down");
+  });
+
+  test("a numeric location and keyword: setting and clearing a key changes neither the POST nor Next", async () => {
+    const FIN = `${A0}.fin`;
+    const store = groupStore();
+    store.setValidLocationIDs(["1"]);
+    store.setLocationIDOptions(store.convertToTreeData([{ id: "1" }]));
+    store.setLabeledKeywordAllowedKeys(["fin"]);
+    store.setLabeledKeywordAllowedPairs({ fin: ["0", "1"] });
+    store._uploadedImages = ["a.jpg"];
+    await uploadCsv(
+      `${BASE},${A0},${A0}.bbox,${FIN}\n` +
+        ',2020,Megaptera,novaeangliae,1,a.jpg,"1,1,5,5",1\n',
+      1,
+      store,
+      { unmount: true },
+    );
+    // the CSV's 1 is read as a number on the ungrouped row
+    expect(store.rawData[0][LOC]).toBe(1);
+    const submitted = async () => {
+      store.revalidate();
+      expect(isReadyToImport(store)).toBe(true);
+      const { rows } = await startImport(store, submitMock);
+      const [, , , , locationIDs] =
+        submitMock.mock.calls[submitMock.mock.calls.length - 1];
+      return { rows, locationIDs };
+    };
+    const before = await submitted();
+    expect(before.locationIDs).toEqual(["1"]);
+    expect(before.rows[0][LOC]).toBe(1);
+    expect(before.rows[0][FIN]).toBe(1);
+
+    expect(store.updateCellValue(0, GROUP_KEY, "G1")).toBe(true);
+    expect(store.updateCellValue(0, GROUP_KEY, "")).toBe(true);
+    expect(store.spreadsheetData[0][LOC]).toBe(1);
+    const after = await submitted();
+    expect(after).toEqual(before);
+
+    // a keyword value 0 is checked too, as the text "0"
+    const zero = groupStore();
+    zero.setLabeledKeywordAllowedKeys(["fin"]);
+    zero.setLabeledKeywordAllowedPairs({ fin: ["1"] });
+    zero._uploadedImages = ["a.jpg"];
+    await uploadCsv(
+      `${BASE},${A0},${A0}.bbox,${FIN}\n` +
+        ',2020,Megaptera,novaeangliae,L1,a.jpg,"1,1,5,5",0\n',
+      1,
+      zero,
+      { unmount: true },
+    );
+    expect(zero.validationErrors[0][FIN].id).toBe(
+      "BULKIMPORT_ERROR_INVALID_LABELEDKEYWORDINVALIDVALUE",
+    );
   });
 
   test("an ordinary ungrouped sheet keeps the page's unknown-column warnings", async () => {

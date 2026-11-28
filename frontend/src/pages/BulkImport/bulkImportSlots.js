@@ -19,6 +19,14 @@ export const ORDINAL_META_RE = /^Encounter\.(keyword|quality)(\d+)$/;
 // [, index, whole suffix after the slot]
 export const SLOT_META_RE = /^Encounter\.mediaAsset(\d+)\.(.+)$/;
 const SLOT_RE = /^Encounter\.mediaAsset\d+(\..+)?$/;
+// a labeled photo keyword: the whole suffix after the photo slot is one of the site's labels
+// ({ index, label }), else null; the one matcher for recognition and value checks
+export const labeledKeywordOf = (col, labels) => {
+  const m = SLOT_META_RE.exec(col);
+  return m && (labels || []).includes(m[2])
+    ? { index: Number(m[1]), label: m[2] }
+    : null;
+};
 const BOX_RE = new RegExp(
   `^Encounter\\.mediaAsset\\d+\\.(${BOX_SUFFIXES.join("|")})$`,
 );

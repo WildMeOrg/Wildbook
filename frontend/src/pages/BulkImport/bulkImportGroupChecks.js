@@ -6,6 +6,7 @@ import {
   isBlank,
   javaTrim,
   javaIntToken,
+  labeledKeywordOf,
   ORDINAL_META_RE,
   SLOT_META_RE,
 } from "./bulkImportSlots";
@@ -132,11 +133,6 @@ const isCompound = (col, names) =>
 const alleleIndex = (col) => {
   const m = ALLELE_RE.exec(col);
   return m ? Number(m[1]) : -1;
-};
-
-const isLabeledKeyword = (col, labels) => {
-  const m = SLOT_META_RE.exec(col);
-  return !!m && (labels || []).includes(m[2]);
 };
 
 // columns of the set by index (BulkImportUtil.findIndexedFieldNames): a sparse array
@@ -271,7 +267,7 @@ export const checkGroups = (rawRows, opts) => {
           add(r, col, "BULKIMPORT_ERROR_GROUP_NOT_IMPORTED", { key });
         } else if (
           !o.exactSlotMode &&
-          isLabeledKeyword(col, o.labeledKeywordLabels)
+          labeledKeywordOf(col, o.labeledKeywordLabels)
         ) {
           add(r, col, "BULKIMPORT_ERROR_GROUP_NOT_IMPORTED", { key });
         } else if (BARE_PHOTO_RE.test(col)) {
