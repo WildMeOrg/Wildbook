@@ -75,7 +75,21 @@ export const storedForm = (field, v, types) => {
   return text;
 };
 
+const isNumericField = (field, types) =>
+  ["int", "long", "double"].includes(types?.[field]) ||
+  COORDINATE_FIELDS.has(field);
+
+// a non-blank value that is not a plain decimal number may still parse in Java (1d, NaN, hex
+// floats): the server decides, so such a comparison abstains and counts as equal
+const unsureNumber = (field, v, types) => {
+  if (!isNumericField(field, types)) return false;
+  const t = javaTrim(String(v ?? ""));
+  return t !== "" && !DECIMAL_RE.test(t);
+};
+
 export const sameValue = (fieldA, a, fieldB, b, types) =>
+  unsureNumber(fieldA, a, types) ||
+  unsureNumber(fieldB, b, types) ||
   storedForm(fieldA, a, types) === storedForm(fieldB, b, types);
 
 const nonBlankColumns = (row) =>

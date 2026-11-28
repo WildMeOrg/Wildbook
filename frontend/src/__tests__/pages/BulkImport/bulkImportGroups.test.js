@@ -203,10 +203,13 @@ test("coordinate spellings are exact and compare numerically without types", () 
   expect(cells[0]["Encounter.decimalLatitude"]).toBeDefined();
 });
 
-test("only decimal numbers convert; hex and Infinity stay text", () => {
+test("non-decimal numeric forms defer to the server", () => {
   const types = { "Encounter.length": "double" };
   const f = "Encounter.length";
-  expect(sameValue(f, "0x10", f, "16", types)).toBe(false);
-  expect(sameValue(f, "Infinity", f, "Infinity ", types)).toBe(true);
+  expect(sameValue(f, "1d", f, "1", types)).toBe(true);
+  expect(sameValue(f, "0x10", f, "16", types)).toBe(true);
+  expect(sameValue(f, "abc", f, "abd", types)).toBe(true);
+  expect(sameValue("Encounter.researcherComments", "1d", "Encounter.researcherComments", "1", types)).toBe(false);
+  expect(storedForm(f, "0x10", types)).toBe("0x10");
   expect(storedForm(f, "1e1", types)).toBe("10");
 });
