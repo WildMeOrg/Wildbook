@@ -695,19 +695,26 @@ describe("group keys and photo display mode (real parser)", () => {
     expect((await startImport(store, submitMock)).rows[0][OTHER]).toBe(1);
   });
 
-  test("a canceled parse never replaces the sheet that followed it", async () => {
-    const store = groupStore();
-    // hold sheet A's next chunk instead of running it (a plain wrapper: a jest mock would
-    // read as fake timers to waitFor)
+  // holds the first FileReader read (sheet A) instead of starting it; release() starts it
+  const holdFirstRead = () => {
+    const realRead = FileReader.prototype.readAsArrayBuffer;
     const held = [];
-    const realSetTimeout = window.setTimeout;
-    window.setTimeout = (fn, ms, ...args) => {
-      if (fn.name === "processChunk" && held.length === 0) {
-        held.push(fn);
-        return 0;
-      }
-      return realSetTimeout(fn, ms, ...args);
+    FileReader.prototype.readAsArrayBuffer = function (file) {
+      if (held.length > 0) return realRead.call(this, file);
+      held.push(() => realRead.call(this, file));
     };
+    return {
+      held,
+      release: () => held[0](),
+      restore: () => {
+        FileReader.prototype.readAsArrayBuffer = realRead;
+      },
+    };
+  };
+
+  test("a canceled read never replaces the sheet that followed it", async () => {
+    const store = groupStore();
+    const readA = holdFirstRead();
     try {
       const view = renderWithProviders(<BulkImportSpreadsheet store={store} />);
       const rowsA = Array.from(
@@ -719,8 +726,8 @@ describe("group keys and photo display mode (real parser)", () => {
           files: [new File([`${BASE},${A0}\n${rowsA}`], "a.csv")],
         },
       });
-      await waitFor(() => expect(held.length).toBe(1), { timeout: 5000 });
-      // the user closes sheet A and uploads sheet B, which finishes
+      expect(readA.held.length).toBe(1);
+      // while sheet A is read, Close is shown; the user closes it and uploads sheet B
       fireEvent.click(document.getElementById("close-button"));
       fireEvent.change(screen.getByTestId("spreadsheet-input"), {
         target: {
@@ -739,63 +746,50 @@ describe("group keys and photo display mode (real parser)", () => {
         },
         { timeout: 5000 },
       );
-      // sheet A's pending chunk now fires
-      held[0]();
-      await new Promise((resolve) => realSetTimeout(resolve, 50));
+      // sheet A's read now finishes
+      readA.release();
+      await new Promise((resolve) => setTimeout(resolve, 50));
       expect(store.spreadsheetFileName).toBe("b.csv");
       expect(store.rawData.map((r) => r[A0])).toEqual(["b.jpg"]);
       expect(store.spreadsheetData.map((r) => r[A0])).toEqual(["b.jpg"]);
       view.unmount();
     } finally {
-      window.setTimeout = realSetTimeout;
+      readA.restore();
     }
   });
 
-  test("an autosave while the last chunk is pending never saves a complete parse without rows", async () => {
+  test("an autosave while the sheet is read saves no rows; the read publishes rows and 100% together", async () => {
     const store = groupStore();
     store.setSubmissionId("s1");
-    // hold the chunk scheduled once the parse looks (nearly) done: on a 201-row sheet the
-    // chunk before the last one has read 200 rows, which rounds to 100%
-    const held = [];
-    const realSetTimeout = window.setTimeout;
-    window.setTimeout = (fn, ms, ...args) => {
-      if (
-        fn.name === "processChunk" &&
-        held.length === 0 &&
-        store.spreadsheetUploadProgress >= 99
-      ) {
-        held.push(fn);
-        return 0;
-      }
-      return realSetTimeout(fn, ms, ...args);
-    };
+    const readA = holdFirstRead();
     try {
       const rows = Array.from(
-        { length: 201 },
+        { length: 12 },
         (_, i) => `,2020,Megaptera,novaeangliae,L1,a${i}.jpg\n`,
       ).join("");
       const view = renderWithProviders(<BulkImportSpreadsheet store={store} />);
       fireEvent.change(screen.getByTestId("spreadsheet-input"), {
         target: { files: [new File([`${BASE},${A0}\n${rows}`], "a.csv")] },
       });
-      await waitFor(() => expect(held.length).toBe(1), { timeout: 5000 });
+      expect(readA.held.length).toBe(1);
       store.saveState();
       const saved = JSON.parse(localStorage.getItem("BulkImportStore"));
       expect(saved.rawData).toEqual([]);
       expect(saved.spreadsheetUploadProgress).toBe(0);
-      expect(store.spreadsheetUploadProgress).toBe(99);
+      expect(document.getElementById("close-button")).toBeVisible();
       expect(document.getElementById("next-button")).toBeDisabled();
-      // the last chunk publishes the rows and 100% together
-      act(() => held[0]());
-      expect(store.spreadsheetUploadProgress).toBe(100);
-      expect(store.rawData.length).toBe(201);
+      readA.release();
+      await waitFor(() => expect(store.spreadsheetUploadProgress).toBe(100), {
+        timeout: 5000,
+      });
+      expect(store.rawData.length).toBe(12);
       store.saveState();
       const done = JSON.parse(localStorage.getItem("BulkImportStore"));
       expect(done.spreadsheetUploadProgress).toBe(100);
-      expect(done.rawData.length).toBe(201);
+      expect(done.rawData.length).toBe(12);
       view.unmount();
     } finally {
-      window.setTimeout = realSetTimeout;
+      readA.restore();
       localStorage.removeItem("BulkImportStore");
     }
   });

@@ -37,30 +37,39 @@ const isUnsafeInteger = (v) =>
 export const BulkImportSpreadsheet = observer(({ store }) => {
   const theme = useContext(ThemeContext);
 
-  const CHUNK_SIZE = 5;
   const [isDragging, setIsDragging] = React.useState(false);
-  // each parse has a generation; closing the sheet or starting another file ends the
-  // current one, and its pending read and chunk callbacks then do nothing
-  const parseRun = React.useRef(0);
+  // the one read in flight: closing the sheet or starting another file aborts it, and a
+  // superseded reader's callbacks do nothing; Close is shown while it reads
+  const activeReader = React.useRef(null);
+  const [reading, setReading] = React.useState(false);
+  const stopRead = () => {
+    const reader = activeReader.current;
+    activeReader.current = null;
+    setReading(false);
+    reader?.abort();
+  };
   const processFile = (file) => {
     if (!file) return;
-    const run = ++parseRun.current;
-    const isCurrent = () => run === parseRun.current;
+    stopRead();
     const reader = new FileReader();
+    activeReader.current = reader;
+    setReading(true);
+    // the read is over: true when it is still the current one
+    const finish = () => {
+      if (activeReader.current !== reader) return false;
+      activeReader.current = null;
+      setReading(false);
+      return true;
+    };
 
     reader.onerror = (error) => {
-      if (!isCurrent()) return;
+      if (!finish()) return;
       alert(`Error reading file: ${error.message}`);
       store.resetSpreadsheet();
     };
 
-    const failParse = (error) => {
-      alert(`Error processing file: ${error.message}`);
-      store.resetSpreadsheet();
-    };
-
     reader.onload = (e) => {
-      if (!isCurrent()) return;
+      if (!finish()) return;
       try {
         const data = new Uint8Array(e.target.result);
         const workbook = XLSX.read(data, { type: "array" });
@@ -203,8 +212,6 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
         kept.forEach(({ literal }, i) => {
           if (literal) rawLiteral[i] = literal;
         });
-        const processRows = allJsonData.length;
-        let currentIndex = 0;
 
         // a sheet whose rows are all blank still keeps its headers
         const rowKeys =
@@ -247,37 +254,20 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
           rawColumns.unshift("Encounter.mediaAsset0");
         }
 
-        // the store derives the grid from the raw rows; a parse shows at most 99% until
-        // setParsedSheet publishes the rows together with 100%
-        const processChunk = () => {
-          if (!isCurrent()) return;
-          try {
-            currentIndex += CHUNK_SIZE;
-            if (currentIndex < processRows) {
-              store.setSpreadsheetUploadProgress(
-                Math.min(99, Math.round((currentIndex / processRows) * 100)),
-              );
-              setTimeout(processChunk, 0);
-            } else if (store && store.setParsedSheet) {
-              // raw rows, typed text and columns together (the comma-joined photo cell
-              // until a row gets a group key)
-              store.setParsedSheet({
-                rawData: allJsonData,
-                rawLiteral,
-                rawColumns,
-                columnsDef,
-                photoSlotsKept: grouped,
-              });
-              store.revalidate();
-              store.setActiveStep(2);
-            }
-          } catch (e) {
-            failParse(e);
-          }
-        };
-        processChunk();
+        // raw rows, typed text and columns together, with progress 100 (the store
+        // derives the grid; the comma-joined photo cell until a row gets a group key)
+        store.setParsedSheet({
+          rawData: allJsonData,
+          rawLiteral,
+          rawColumns,
+          columnsDef,
+          photoSlotsKept: grouped,
+        });
+        store.revalidate();
+        store.setActiveStep(2);
       } catch (error) {
-        failParse(error);
+        alert(`Error processing file: ${error.message}`);
+        store.resetSpreadsheet();
       }
     };
     reader.readAsArrayBuffer(file);
@@ -346,7 +336,7 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
         <BulkImportSeeInstructionsButton store={store} />
       </div>
 
-      {store.spreadsheetUploadProgress === 0 ? (
+      {store.spreadsheetUploadProgress === 0 && !reading ? (
         <div
           className={`d-flex 
                 flex-column 
@@ -401,7 +391,7 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
           <div
             id="close-button"
             onClick={() => {
-              parseRun.current++;
+              stopRead();
               store.resetSpreadsheet();
             }}
             className="position-absolute bg-white rounded-circle d-flex align-items-center justify-content-center shadow-sm border"
