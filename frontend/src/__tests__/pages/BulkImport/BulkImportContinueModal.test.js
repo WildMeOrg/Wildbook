@@ -47,6 +47,8 @@ describe("BulkImportContinueModal", () => {
       fetchAndApplyUploaded: jest.fn(),
       resetToDefaults: jest.fn(),
       resetSpreadsheet: jest.fn(),
+      rawData: [],
+      revalidate: jest.fn(),
     };
     setRenderModeMock = jest.fn();
   });

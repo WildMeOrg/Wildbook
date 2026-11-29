@@ -166,6 +166,61 @@ test("resume waits for site settings, so a current boxed draft keeps its slots",
   expect(store.spreadsheetData[0][A2]).toBe("c.jpg");
 });
 
+// a draft saved as valid is checked again on Continue: its location was removed from the
+// site's settings since, and the step bar's Set Location is reachable without the review
+// table mounting
+test("a resumed draft whose location left the settings cannot go straight to Set Location", () => {
+  const { BulkImportUploadProgress } = jest.requireActual(
+    "../../../pages/BulkImport/BulkImportUploadProgress",
+  );
+  const columns = [
+    "Encounter.year",
+    "Encounter.genus",
+    "Encounter.specificEpithet",
+    "Encounter.locationID",
+    A0,
+  ];
+  const saved = groupStore();
+  saved.setSubmissionId("abc-123");
+  saved._uploadedImages = ["a.jpg"];
+  saved.setSpreadsheetFileName("s.csv");
+  saved.setParsedSheet({
+    rawData: [
+      {
+        "Encounter.year": 2020,
+        "Encounter.genus": "Megaptera",
+        "Encounter.specificEpithet": "novaeangliae",
+        "Encounter.locationID": "L1",
+        [A0]: "a.jpg",
+      },
+    ],
+    rawLiteral: {},
+    rawColumns: columns,
+    columnsDef: columns,
+    photoSlotsKept: false,
+  });
+  saved.revalidate();
+  expect(isReadyToImport(saved)).toBe(true);
+  localStorage.setItem("BulkImportStore", JSON.stringify(saved.stateSnapshot));
+
+  // today's settings no longer have L1
+  const store = groupStore();
+  store.setValidLocationIDs(["L2"]);
+  store.fetchAndApplyUploaded = jest.fn();
+  renderWithProviders(
+    <ThemeContext.Provider value={theme}>
+      <BulkImportContinueModal store={store} setRenderMode1={jest.fn()} />
+      <BulkImportUploadProgress store={store} />
+    </ThemeContext.Provider>,
+  );
+  fireEvent.click(screen.getByText("CONTINUE"));
+  expect(store.activeStep).toBe(0);
+  expect(store.rawData).toHaveLength(1);
+  fireEvent.click(screen.getByTestId("step-set-location"));
+  expect(store.activeStep).toBe(0);
+  expect(isReadyToImport(store)).toBe(false);
+});
+
 // ungrouped drafts saved before raw cells were written at edit: the old editor wrote the
 // grid's combined text into the raw row, and the old submit split it again
 describe("old edited ungrouped drafts", () => {

@@ -43,6 +43,9 @@ export const BulkImportContinueModal = observer(({ store, setRenderMode1 }) => {
       // draft with images and no complete sheet continues at the spreadsheet upload
       const spreadsheetCleared = store.hydrate(savedStore);
       if (reuploadSpreadsheet) store.resetSpreadsheet();
+      // a kept sheet is checked against today's settings, not its saved errors: a step
+      // can be reached without the review table mounting
+      if (store.rawData.length > 0) store.revalidate();
       const needsSheet =
         store.uploadedImages.length > 0 &&
         store.spreadsheetUploadProgress !== 100;
