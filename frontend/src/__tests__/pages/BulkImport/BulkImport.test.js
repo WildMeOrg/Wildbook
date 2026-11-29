@@ -94,7 +94,7 @@ describe("BulkImport Component", () => {
     expect(storeMock.setIndexableFields).toHaveBeenCalledWith([]);
   });
 
-  it("publishes the location tree before the settings that allow a parse, and revalidates a sheet when it changes", () => {
+  it("publishes the location tree before the settings that allow a parse, and revalidates a sheet once when it changes", () => {
     const site = (locationID) => ({ data: { locationData: { locationID } } });
     useSiteSettings.mockReturnValue(
       site([{ id: "L1", locationID: [{ id: "L1a" }] }]),
@@ -110,11 +110,14 @@ describe("BulkImport Component", () => {
       },
     ]);
     expect(storeMock.setValidLocationIDs).toHaveBeenCalledWith(["L1", "L1a"]);
-    // once for the tree, once for the option lists
-    expect(storeMock.revalidate).toHaveBeenCalledTimes(2);
+    // once, after every setting is published
+    expect(storeMock.revalidate).toHaveBeenCalledTimes(1);
     const order = (fn) => fn.mock.invocationCallOrder[0];
     expect(order(storeMock.setLocationIDOptions)).toBeLessThan(
       order(storeMock.setIndexableFields),
+    );
+    expect(order(storeMock.setIndexableFields)).toBeLessThan(
+      order(storeMock.revalidate),
     );
     // a re-render with the same locations publishes nothing; new locations do (a new
     // prop gets past the observer's memo, as a settings update would)
@@ -124,11 +127,11 @@ describe("BulkImport Component", () => {
     view.rerender(<BulkImport render={2} />);
     expect(storeMock.setValidLocationIDs).toHaveBeenLastCalledWith(["L2"]);
     expect(storeMock.setLocationIDOptions).toHaveBeenCalledTimes(2);
-    // new settings: the tree and the option lists each revalidate once
-    expect(storeMock.revalidate).toHaveBeenCalledTimes(4);
+    // new settings: the sheet is checked once more
+    expect(storeMock.revalidate).toHaveBeenCalledTimes(2);
   });
 
-  it("publishes the site's option lists once per settings change, before the settings that allow a parse, and revalidates a sheet once", () => {
+  it("publishes the site's settings once per change, in one action, and revalidates a sheet once after the last of them", () => {
     const settings = {
       data: {
         users: [{ username: "u1" }],
@@ -151,11 +154,15 @@ describe("BulkImport Component", () => {
     expect(order(storeMock.setMatchableClasses)).toBeLessThan(
       order(storeMock.setIndexableFields),
     );
-    // after the last setter: the sheet is checked against the published lists
-    const revalidations = storeMock.revalidate.mock.invocationCallOrder;
-    expect(
-      revalidations.filter((n) => n > order(storeMock.setMatchableClasses)),
-    ).toHaveLength(1);
+    // one check of the sheet, after the field tables and templates are published
+    expect(storeMock.revalidate).toHaveBeenCalledTimes(1);
+    [
+      storeMock.setMinimalFields,
+      storeMock.setGroupTables,
+      storeMock.setIndexableFields,
+    ].forEach((setter) =>
+      expect(order(setter)).toBeLessThan(order(storeMock.revalidate)),
+    );
     // the same settings on a re-render publish nothing and check nothing
     const species = storeMock.setValidSpecies.mock.calls[0][0];
     const revalidated = storeMock.revalidate.mock.calls.length;

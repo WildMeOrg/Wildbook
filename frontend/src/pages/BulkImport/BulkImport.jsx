@@ -29,20 +29,21 @@ const BulkImport = observer(() => {
   const locationData = siteData?.locationData?.locationID;
 
   // the site's location tree and its IDs, published together when the site's locations
-  // change, before the settings effect below lets a sheet be parsed or resumed; a sheet
-  // already there is validated again against them
+  // change, before the settings effect below lets a sheet be parsed or resumed (a change
+  // of locations is a change of settings: that effect validates the sheet again)
   useEffect(() => {
     const tree = convertToTreeData(locationData);
     runInAction(() => {
       store.setValidLocationIDs(getAllDescendantValues({ children: tree }));
       store.setLocationIDOptions(tree);
-      if (store.rawData.length > 0) store.revalidate();
     });
   }, [store, locationData]);
 
-  // the site's option lists the checks and select cells read, published together when the
-  // settings change (never on a render), also before the settings effect below; a sheet
-  // already there is validated again against them
+  // the site's settings, published in one action when they change (never on a render):
+  // the option lists the checks and select cells read, then the field types and group
+  // tables (a grouped CSV row keeps numeric columns as numbers) and the box capability,
+  // which a parse, resume or submit needs. A sheet already there is validated once, after
+  // everything it is checked against is published
   useEffect(() => {
     runInAction(() => {
       store.setValidSubmitterIDs(
@@ -68,24 +69,20 @@ const BulkImport = observer(() => {
       );
       store.setValidViewpoints(siteData?.annotationViewpoint);
       store.setMatchableClasses(siteData?.bulkImportMatchableClasses);
+      if (siteData) {
+        store.setMinimalFields(siteData.bulkImportMinimalFields || {});
+        store.setGroupTables({
+          aliases: siteData.bulkImportFieldAliases,
+          sameTarget: siteData.bulkImportSameTargetFields,
+          millis: siteData.bulkImportDateMillisFields,
+          calendar: siteData.bulkImportDateCalendarFields,
+          measurementNames: siteData.measurement,
+        });
+        store.setIndexableFields(siteData.bulkImportIndexableFields || []);
+      }
       if (store.rawData.length > 0) store.revalidate();
     });
   }, [store, siteData]);
-
-  // bulk-import boxes: the capability is needed before any parse, resume or submit; the
-  // field types too, since a grouped CSV row keeps numeric columns as numbers
-  useEffect(() => {
-    if (!siteData) return;
-    store.setMinimalFields(siteData.bulkImportMinimalFields || {});
-    store.setGroupTables({
-      aliases: siteData.bulkImportFieldAliases,
-      sameTarget: siteData.bulkImportSameTargetFields,
-      millis: siteData.bulkImportDateMillisFields,
-      calendar: siteData.bulkImportDateCalendarFields,
-      measurementNames: siteData.measurement,
-    });
-    store.setIndexableFields(siteData.bulkImportIndexableFields || []);
-  }, [siteData]);
 
   useEffect(() => {
     if (!mountedSteps.includes(store.activeStep)) {
