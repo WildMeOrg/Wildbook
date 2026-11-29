@@ -102,16 +102,6 @@ const compoundFamilyOf = (field) => {
 // a coordinate cell's text split at every comma: a pair has exactly two parts. Edit
 // validation (cannotHold) and the raw write-back read the same split
 const coordinateParts = (text) => String(text ?? "").split(",");
-// [row, col, issue] for every issue a server issue mapping places on a cell
-const cellEntriesOf = (mapping) => {
-  const entries = [];
-  Object.entries(mapping?.cells || {}).forEach(([row, byCol]) =>
-    Object.entries(byCol).forEach(([c, entry]) =>
-      entry.issues.forEach((issue) => entries.push([Number(row), c, issue])),
-    ),
-  );
-  return entries;
-};
 // never sent: the server's date has no seconds part
 const UNSENT_COLUMNS = ["Encounter.seconds", "Sighting.seconds"];
 // the server reads a millis cell with Java Long.valueOf: a signed whole number in
@@ -1889,7 +1879,6 @@ export class BulkImportStore {
     const mapping = this.serverIssueMapping ?? null;
     const bulk = {
       mapping,
-      cellEntries: cellEntriesOf(mapping),
       context: this.serverIssueContext,
       drop: new Set(),
     };
@@ -2150,7 +2139,7 @@ export class BulkImportStore {
   // raw components, which the grid shows. Returns false, and writes no raw cell, for a
   // read-only cell, an unchanged value, or text the raw parts cannot hold (cannotHold): that
   // text is shown as typed (a display override) and validateSpreadsheet reports it.
-  // Apply to All passes `bulk`: the issue mapping, its flattened cell entries and the
+  // Apply to All passes `bulk`: the issue mapping (with its placed cell entries), the
   // placement context it read once, and the set the stale issues are collected into (it drops them after the last row).
   updateCellValue(rowIndex, col, value, bulk = null) {
     if (!this.isCellEditable(col) || !this._rawData[rowIndex]) {
@@ -2186,7 +2175,6 @@ export class BulkImportStore {
       oldId: ID_COLUMNS.includes(col) ? raw[col] : null,
       mapping: bulk ? bulk.mapping : (this.serverIssueMapping ?? null),
       context: bulk?.context ?? null,
-      cellEntries: bulk?.cellEntries ?? null,
       namedFiles,
     };
     // the parser's blank rule (Java trim): a non-breaking space is a key
@@ -2257,8 +2245,8 @@ export class BulkImportStore {
     const drop = new Set();
     if (!mapping || this._submissionErrors.length === 0) return drop;
     const issues = this._submissionErrors;
-    // [row, col, issue] for every placed issue; Apply to All flattens them once
-    const cellEntries = before.cellEntries ?? cellEntriesOf(mapping);
+    // [row, col, issue] for every placed issue
+    const { cellEntries } = mapping;
     const hasRow = (issue) => typeof issue.rowNumber === "number";
     const oldKey = before.oldKey == null ? null : foldGroupKey(before.oldKey);
     const inGroup = (issue) =>

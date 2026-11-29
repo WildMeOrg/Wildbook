@@ -241,9 +241,11 @@ export const displayColumnFor = (fieldName, ctx, rowNumber) => {
 const GENERIC_ID = "BULKIMPORT_SERVER_ERROR";
 
 // Places server issues on grid cells. `issues` are the objects themselves (never indexes), so
-// callers can filter their own array by reference.
+// callers can filter their own array by reference. `cellEntries` lists each placement once,
+// as [row, col, issue].
 export const mapServerIssues = (issues, ctx) => {
   const cells = {};
+  const cellEntries = [];
   const unplaced = [];
   const place = (row, col, issue) => {
     if (!cells[row]) cells[row] = {};
@@ -251,7 +253,9 @@ export const mapServerIssues = (issues, ctx) => {
       cells[row][col] = { id: GENERIC_ID, values: {}, issues: [] };
     }
     const cell = cells[row][col];
-    if (!cell.issues.includes(issue)) cell.issues.push(issue);
+    if (cell.issues.includes(issue)) return;
+    cell.issues.push(issue);
+    cellEntries.push([row, col, issue]);
   };
   for (const issue of issues || []) {
     let placed = false;
@@ -293,5 +297,5 @@ export const mapServerIssues = (issues, ctx) => {
       cell.values = { details, groupKey: withKey?.groupKey ?? "none" };
     }
   }
-  return { cells, unplaced };
+  return { cells, cellEntries, unplaced };
 };
