@@ -6,7 +6,7 @@ import ThemeContext from "../../ThemeColorProvider";
 import MainButton from "../../components/MainButton";
 import usePostBulkImport from "../../models/bulkImport/usePostBulkImport";
 import { v4 as uuidv4 } from "uuid";
-import { comparer, reaction } from "mobx";
+import { reaction } from "mobx";
 import SuccessModal from "./BulkImportSuccessModal";
 import { useState } from "react";
 import dayjs from "dayjs";
@@ -29,7 +29,9 @@ export const BulkImportSetLocation = observer(({ store }) => {
   );
 
   // the sheet's locations with their descendants are selected; an edit that leaves that
-  // set as it was (e.g. a locality) keeps the user's own additions
+  // set as it was (e.g. a locality, or a location the sheet already uses elsewhere) keeps
+  // the user's own additions. The sets are compared by membership; the order is the
+  // sheet's, for submission
   useEffect(() => {
     const disposer = reaction(
       // each cell's ID as text, once, whether the sheet gave a number or a string ("0"
@@ -43,7 +45,13 @@ export const BulkImportSetLocation = observer(({ store }) => {
           ),
         ]),
       (locationIDs) => store.setLocationID(locationIDs),
-      { fireImmediately: true, equals: comparer.structural },
+      {
+        fireImmediately: true,
+        equals: (a, b) => {
+          const had = new Set(a);
+          return a.length === b.length && b.every((id) => had.has(id));
+        },
+      },
     );
     return () => disposer();
   }, [store]);

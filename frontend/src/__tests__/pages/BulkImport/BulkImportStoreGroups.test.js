@@ -361,19 +361,27 @@ describe("display and commit", () => {
     expect(displayRow.mock.calls.length).toBeLessThanOrEqual(2 * n);
   });
 
-  test("a location the user added survives going back to Review and editing a locality", async () => {
+  test("a location the user added survives going back to Review and editing a locality or a location", async () => {
     const LOCALITY = "Encounter.verbatimLocality";
     useSiteSettings.mockReturnValue({
       data: groupSiteData({
         locationData: {
-          locationID: [{ id: "L1" }, { id: "L2", locationID: [{ id: "L2a" }] }],
+          locationID: [
+            { id: "L1" },
+            { id: "L2", locationID: [{ id: "L2a" }] },
+            { id: "L3" },
+          ],
         },
       }),
     });
+    // the sheet's locations are L1, L3, L1
     const store = await parse(
-      `${BASE},${A0},${LOCALITY}\nG1,2020,Megaptera,novaeangliae,L1,a.jpg,Bay\n`,
-      1,
-      { uploaded: ["a.jpg"] },
+      `${BASE},${A0},${LOCALITY}\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,a.jpg,Bay\n" +
+        "G2,2020,Megaptera,novaeangliae,L3,b.jpg,Bay\n" +
+        "G3,2020,Megaptera,novaeangliae,L1,c.jpg,Bay\n",
+      3,
+      { uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
     );
     // the page keeps the review and location steps mounted together
     renderWithProviders(
@@ -383,13 +391,15 @@ describe("display and commit", () => {
       </>,
     );
     const picker = await screen.findByTestId("tree-select");
-    expect(toJS(store.locationID)).toEqual(["L1"]);
+    expect(toJS(store.locationID)).toEqual(["L1", "L3"]);
     fireEvent.change(picker, { target: { value: "L2" } });
-    expect(toJS(store.locationID)).toEqual(["L1", "L2", "L2a"]);
-    // back to Review: a locality edit, committed as the grid commits it
+    expect(toJS(store.locationID)).toEqual(["L1", "L3", "L2", "L2a"]);
+    // back to Review: a locality edit, then the first row's L1 becomes L3 (the sheet
+    // still uses L1 and L3, now listed L3 first), committed as the grid commits them
     act(() => {
       store.setActiveStep(2);
       store.updateCellValue(0, LOCALITY, "New Bay");
+      store.updateCellValue(0, LOC, "L3");
       store.revalidate();
     });
     act(() => store.setActiveStep(3));
@@ -399,7 +409,8 @@ describe("display and commit", () => {
     });
     expect(submitMock).toHaveBeenCalledTimes(1);
     expect(submitMock.mock.calls[0][2][0][LOCALITY]).toBe("New Bay");
-    expect(submitMock.mock.calls[0][4]).toEqual(["L1", "L2", "L2a"]);
+    expect(submitMock.mock.calls[0][2][0][LOC]).toBe("L3");
+    expect(submitMock.mock.calls[0][4]).toEqual(["L1", "L3", "L2", "L2a"]);
   });
 
   test("edits survive save, resume and submit", async () => {
