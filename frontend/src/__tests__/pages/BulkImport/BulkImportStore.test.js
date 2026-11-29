@@ -1169,3 +1169,10 @@ describe("BulkImportStore dates keep their source columns", () => {
     expect(rule["Sighting.millis"].validate("")).toBe(true);
   });
 });
+
+// with no server issues the mapping has the same shape as a populated one
+test("the empty server issue mapping lists no cell entries", () => {
+  const mapping = new BulkImportStore().serverIssueMapping;
+  expect(mapping).toEqual({ cells: {}, cellEntries: [], unplaced: [] });
+  expect(Object.isFrozen(mapping)).toBe(true);
+});

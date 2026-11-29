@@ -73,7 +73,7 @@ const MILLIS_COLUMNS = [
 ];
 const PHOTO0 = "Encounter.mediaAsset0";
 const REQUIRED_ERROR = "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD";
-const NO_ISSUES = Object.freeze({ cells: {}, unplaced: [] });
+const NO_ISSUES = Object.freeze(mapServerIssues([]));
 // a cell error that says a required value is missing: the local string or { id } form, or
 // a server cell carrying a REQUIRED_VALUE issue
 const isRequiredError = (error) =>
