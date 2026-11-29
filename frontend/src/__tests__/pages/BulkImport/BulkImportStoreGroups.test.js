@@ -11,6 +11,7 @@ import {
   GROUP_KEY,
   mapServerIssues,
   displayColumnFor,
+  displayRow,
 } from "../../../pages/BulkImport/bulkImportGroups";
 import { checkGroups } from "../../../pages/BulkImport/bulkImportGroupChecks";
 import { renderWithProviders } from "../../../utils/utils";
@@ -30,6 +31,17 @@ jest.mock("@flowjs/flow.js", () =>
   })),
 );
 jest.mock("../../../models/bulkImport/usePostBulkImport");
+// the real issue placement and grid formatter, counted
+jest.mock("../../../pages/BulkImport/bulkImportGroups", () => {
+  const actual = jest.requireActual(
+    "../../../pages/BulkImport/bulkImportGroups",
+  );
+  return {
+    ...actual,
+    mapServerIssues: jest.fn(actual.mapServerIssues),
+    displayRow: jest.fn(actual.displayRow),
+  };
+});
 jest.mock("../../../SiteSettingsContext", () => ({
   useSiteSettings: jest.fn(),
 }));
@@ -299,6 +311,42 @@ describe("display and commit", () => {
       expect(store.rawData[r][EPITHET]).toBe("novaeangliae");
       expect(store.spreadsheetData[r][GENUS]).toBe(SPECIES);
     });
+  });
+
+  test("Apply to All places the server issues and builds the grid a fixed number of times, not once per row", async () => {
+    const LOCALITY = "Encounter.verbatimLocality";
+    const n = 20;
+    const rows = Array.from(
+      { length: n },
+      (_, i) => `G${i},2020,Megaptera,novaeangliae,L1,a${i}.jpg,old\n`,
+    ).join("");
+    const store = await parse(`${BASE},${A0},${LOCALITY}\n${rows}`, n, {
+      uploaded: Array.from({ length: n }, (_, i) => `a${i}.jpg`),
+    });
+    // one issue the edit makes stale, and one it leaves
+    const stale = {
+      rowNumber: 3,
+      fieldName: LOCALITY,
+      type: "INVALID_VALUE",
+      groupKey: "G3",
+    };
+    const unrelated = {
+      rowNumber: 1,
+      fieldName: LOC,
+      type: "INVALID_VALUE",
+      groupKey: "G1",
+    };
+    store.setSubmissionErrors([stale, unrelated]);
+    const revalidate = jest.spyOn(store, "revalidate");
+    mapServerIssues.mockClear();
+    displayRow.mockClear();
+    store.applyToAllRows(LOCALITY, "Bay");
+    expect(revalidate).toHaveBeenCalledTimes(1);
+    expect(store.submissionErrors).toEqual([unrelated]);
+    expect(store.rawData.every((r) => r[LOCALITY] === "Bay")).toBe(true);
+    // the issue mapping once before the edits; the grid rebuilt at most twice
+    expect(mapServerIssues.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(displayRow.mock.calls.length).toBeLessThanOrEqual(2 * n);
   });
 
   test("edits survive save, resume and submit", async () => {

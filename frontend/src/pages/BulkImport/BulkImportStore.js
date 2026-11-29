@@ -1879,11 +1879,19 @@ export class BulkImportStore {
     }
   }
 
-  // apply-to-all: commits the value in every row, then validates once
+  // apply-to-all: commits the value in every row, then drops the stale server issues and
+  // validates once. The issue mapping and its context are read once, before the edits:
+  // each edit invalidates the grid they are built from
   applyToAllRows(col, value) {
+    const bulk = {
+      mapping: this.serverIssueMapping ?? null,
+      context: this.serverIssueContext,
+      drop: new Set(),
+    };
     this._rawData.forEach((_, rowIndex) =>
-      this.updateCellValue(rowIndex, col, value),
+      this.updateCellValue(rowIndex, col, value, bulk),
     );
+    this.dropSubmissionIssues(bulk.drop);
     this.revalidate();
   }
 
@@ -2137,7 +2145,9 @@ export class BulkImportStore {
   // raw components, which the grid shows. Returns false, and writes no raw cell, for a
   // read-only cell, an unchanged value, or text the raw parts cannot hold (cannotHold): that
   // text is shown as typed (a display override) and validateSpreadsheet reports it.
-  updateCellValue(rowIndex, col, value) {
+  // Apply to All passes `bulk`: the issue mapping and placement context it read once, and
+  // the set the stale issues are collected into (it drops them after the last row).
+  updateCellValue(rowIndex, col, value, bulk = null) {
     if (!this.isCellEditable(col) || !this._rawData[rowIndex]) {
       return false;
     }
@@ -2169,7 +2179,8 @@ export class BulkImportStore {
     const before = {
       oldKey: groupKeyOf(raw),
       oldId: ID_COLUMNS.includes(col) ? raw[col] : null,
-      mapping: this.serverIssueMapping ?? null,
+      mapping: bulk ? bulk.mapping : (this.serverIssueMapping ?? null),
+      context: bulk?.context ?? null,
       namedFiles,
     };
     // the parser's blank rule (Java trim): a non-breaking space is a key
@@ -2181,7 +2192,9 @@ export class BulkImportStore {
       this.rebuildPhotoSlotsFromRaw();
     }
     this.writeRawComponents(rowIndex, col, value);
-    this.invalidateServerIssuesForCell(rowIndex, col, before);
+    const stale = this.staleServerIssuesForCell(rowIndex, col, before);
+    if (bulk) stale.forEach((issue) => bulk.drop.add(issue));
+    else this.dropSubmissionIssues(stale);
     this.invalidateValidation();
     return true;
   }
@@ -2215,15 +2228,15 @@ export class BulkImportStore {
     };
   }
 
-  // Drops the server issues an edit of (rowIndex, col) makes stale. Works only from what
-  // updateCellValue captured before the write (the mapping, the row's key, an edited
-  // ID's old value, the named files). The cell rules (a, b, c, d) read the captured mapping;
+  // The server issues an edit of (rowIndex, col) makes stale. Works only from what
+  // updateCellValue captured before the write (the mapping and its context, the row's key,
+  // an edited ID's old value, the named files). The cell rules (a, b, c, d) read the captured mapping;
   // the group, slot, date, species and filename rules go through the issue list itself. A
   // filename-only issue (INVALID_IMAGE) is dropped only by rule (h).
-  invalidateServerIssuesForCell(rowIndex, col, before) {
+  staleServerIssuesForCell(rowIndex, col, before) {
     const mapping = before?.mapping;
-    if (!mapping || this._submissionErrors.length === 0) return;
     const drop = new Set();
+    if (!mapping || this._submissionErrors.length === 0) return drop;
     const issues = this._submissionErrors;
     const cellEntries = []; // [row, col, issue] for every placed issue
     Object.entries(mapping.cells || {}).forEach(([row, byCol]) =>
@@ -2256,10 +2269,7 @@ export class BulkImportStore {
     if (col === GROUP_KEY) {
       const newKey = groupKeyOf(this._rawData[rowIndex]);
       const folded = newKey == null ? null : foldGroupKey(newKey);
-      if (folded === oldKey) {
-        this.dropSubmissionIssues(drop);
-        return;
-      }
+      if (folded === oldKey) return drop;
       const keys = new Set([oldKey, folded].filter((k) => k !== null));
       issues.forEach((issue) => {
         if (issue.rowNumber === rowIndex) {
@@ -2302,7 +2312,7 @@ export class BulkImportStore {
       const family = this.familyColumnsOf(
         rowIndex,
         col,
-        this.serverIssueContext,
+        before.context ?? this.serverIssueContext,
       );
       const familyByRow = new Map();
       cellEntries.forEach(([row, c, issue]) => {
@@ -2372,7 +2382,7 @@ export class BulkImportStore {
       });
     }
 
-    this.dropSubmissionIssues(drop);
+    return drop;
   }
 
   // removes these issue objects from the server's list (a new array; identity kept)
