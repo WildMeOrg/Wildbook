@@ -26,6 +26,7 @@ import {
   boxSuffixOf,
   DRAFT_FORMAT,
   hasBoxColumns,
+  isBlank,
   isPhotoSlotColumn,
   isSlotColumn,
   isValidBbox,
@@ -2116,14 +2117,15 @@ export class BulkImportStore {
   // nonblank text a cell's raw parts cannot hold: date text that does not parse, or
   // coordinate text that is not a pair of numbers. On a grouped row a coordinate side may
   // be empty (another member can supply it) and each side is read as Java reads it; the
-  // group checks then judge the merged pair
+  // group checks then judge the merged pair. Only a cell blank as Java trims clears a
+  // grouped coordinate; any other text needs exactly two sides
   cannotHold(rowIndex, col, text) {
-    if (!isNonEmpty(text)) return false;
+    const groupedCoordinate =
+      this.longitudeOf[col] && groupKeyOf(this._rawData[rowIndex]) !== null;
+    if (groupedCoordinate ? isBlank(text) : !isNonEmpty(text)) return false;
     if (this.dateDisplayMap[col]) return !FLEXIBLE_DATE_RE.test(text.trim());
     if (!this.longitudeOf[col]) return false;
-    if (groupKeyOf(this._rawData[rowIndex]) === null) {
-      return !LATLONG_PAIR_RE.test(text);
-    }
+    if (!groupedCoordinate) return !LATLONG_PAIR_RE.test(text);
     // exactly two sides, before any side is left to the server
     const parts = coordinateParts(text);
     if (parts.length !== 2) return true;

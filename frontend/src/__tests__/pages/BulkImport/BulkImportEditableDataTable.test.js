@@ -619,6 +619,16 @@ describe("EditableDataTable on a real store", () => {
     edit(0, "46, ");
     expect(store.rawData[0][LAT]).toBe("46");
     expect(store.spreadsheetData[0][LAT]).toBe("46, ");
+    // a non-breaking space is not blank as Java trims: one side, not a clear
+    edit(0, "\u00A0");
+    expect(store.spreadsheetData[0][LAT]).toBe("\u00A0");
+    expect(store.validationErrors[0][LAT]).toBe(
+      "BULKIMPORT_ERROR_INVALID_INVALIDLATLONG",
+    );
+    expect(store.rawData[0][LAT]).toBe("46");
+    expect(isReadyToImport(store)).toBe(false);
+    edit(0, "46, ");
+    expect(store.validationErrors).toEqual({});
     edit(2, "1e1, 34");
     expect(store.rawData[2][LAT]).toBe("1e1");
     expect(store.rawData[2][LON]).toBe("34");
