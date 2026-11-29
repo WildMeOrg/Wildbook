@@ -1,10 +1,16 @@
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import BulkImport from "../../../pages/BulkImport/BulkImport";
 import BulkImportStore from "../../../pages/BulkImport/BulkImportStore";
 import useGetBulkImportTask from "../../../models/bulkImport/useGetBulkImportTask";
 import { useSiteSettings } from "../../../SiteSettingsContext";
+import { GROUP_KEY } from "../../../pages/BulkImport/bulkImportGroups";
+import { isReadyToImport } from "../../../pages/BulkImport/bulkImportReady";
+import {
+  INDEXABLE,
+  groupSiteData,
+} from "../../../__fixtures__/bulkImportGroupSettings";
 
 jest.mock("../../../pages/BulkImport/BulkImportImageUpload", () => ({
   BulkImportImageUpload: () => <div data-testid="image-upload" />,
@@ -180,6 +186,72 @@ describe("BulkImport Component", () => {
     expect(storeMock.setValidSpecies).toHaveBeenCalledTimes(2);
     expect(storeMock.setValidSpecies).toHaveBeenLastCalledWith(["Lynx"]);
     expect(storeMock.revalidate).toHaveBeenCalledTimes(revalidated + 1);
+  });
+
+  // a settings refresh that changes what a sheet is checked against, on a real store: the
+  // page validates the sheet once, after the field tables and templates are published, so
+  // the readiness Next and Start Import read follows the new settings both ways
+  it("a settings refresh revalidates a sheet against the published templates, both ways", () => {
+    const QUALITY = "Encounter.quality0";
+    const columns = [
+      GROUP_KEY,
+      "Encounter.year",
+      "Encounter.genus",
+      "Encounter.specificEpithet",
+      "Encounter.locationID",
+      "Encounter.mediaAsset0",
+      QUALITY,
+    ];
+    const RealStore = jest.requireActual(
+      "../../../pages/BulkImport/BulkImportStore",
+    ).default;
+    const store = new RealStore();
+    BulkImportStore.mockImplementationOnce(() => store);
+    useSiteSettings.mockReturnValue({ data: groupSiteData() });
+    const view = renderComponent();
+    act(() => {
+      store._uploadedImages = ["a.jpg"];
+      store.setParsedSheet({
+        rawData: [
+          {
+            [GROUP_KEY]: "G1",
+            "Encounter.year": 2020,
+            "Encounter.genus": "Megaptera",
+            "Encounter.specificEpithet": "novaeangliae",
+            "Encounter.locationID": "L1",
+            "Encounter.mediaAsset0": "a.jpg",
+            [QUALITY]: "0.5",
+          },
+        ],
+        rawLiteral: {},
+        rawColumns: columns,
+        columnsDef: columns,
+        photoSlotsKept: true,
+      });
+      store.revalidate();
+    });
+    expect(store.validationErrors).toEqual({});
+    expect(isReadyToImport(store)).toBe(true);
+
+    // the quality template is removed from the site's indexable fields
+    useSiteSettings.mockReturnValue({
+      data: groupSiteData({
+        bulkImportIndexableFields: INDEXABLE.filter(
+          (f) => f !== "Encounter.quality#",
+        ),
+      }),
+    });
+    view.rerender(<BulkImport refresh={1} />);
+    expect(store.validationErrors[0]?.[QUALITY]).toEqual(
+      expect.objectContaining({ id: "BULKIMPORT_ERROR_GROUP_UNKNOWN_COLUMN" }),
+    );
+    expect(isReadyToImport(store)).toBe(false);
+
+    // and added back
+    useSiteSettings.mockReturnValue({ data: groupSiteData() });
+    view.rerender(<BulkImport refresh={2} />);
+    expect(store.validationErrors).toEqual({});
+    expect(isReadyToImport(store)).toBe(true);
   });
 
   it("renders header and fixed child components", () => {
