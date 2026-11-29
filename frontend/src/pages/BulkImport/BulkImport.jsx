@@ -40,6 +40,38 @@ const BulkImport = observer(() => {
     });
   }, [store, locationData]);
 
+  // the site's option lists the checks and select cells read, published together when the
+  // settings change (never on a render), also before the settings effect below; a sheet
+  // already there is validated again against them
+  useEffect(() => {
+    runInAction(() => {
+      store.setValidSubmitterIDs(
+        siteData?.users?.map((user) => user.username) || [],
+      );
+      store.setValidSpecies(
+        (siteData?.siteTaxonomies || []).map(
+          (species) => species.scientificName,
+        ),
+      );
+      store.setValidCountryIDs(siteData?.country || []);
+      store.setValidStates(siteData?.encounterState || []);
+      store.setSynonymFields(siteData?.bulkImportFieldNameSynonyms || []);
+      store.setValidSex(siteData?.sex || ["male", "female"]);
+      store.setValidLifeStages(siteData?.lifeStage || []);
+      store.setValidLivingStatus(siteData?.livingStatus || []);
+      store.setValidBehavior(siteData?.behavior || []);
+      store.setLabeledKeywordAllowedKeys(
+        Object.keys(siteData?.labeledKeywordAllowedValues || {}),
+      );
+      store.setLabeledKeywordAllowedPairs(
+        siteData?.labeledKeywordAllowedValues,
+      );
+      store.setValidViewpoints(siteData?.annotationViewpoint);
+      store.setMatchableClasses(siteData?.bulkImportMatchableClasses);
+      if (store.rawData.length > 0) store.revalidate();
+    });
+  }, [store, siteData]);
+
   // bulk-import boxes: the capability is needed before any parse, resume or submit; the
   // field types too, since a grouped CSV row keeps numeric columns as numbers
   useEffect(() => {

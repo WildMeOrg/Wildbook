@@ -65,6 +65,19 @@ describe("BulkImport Component", () => {
       setValidLocationIDs: jest.fn(),
       setLocationIDOptions: jest.fn(),
       revalidate: jest.fn(),
+      setValidSubmitterIDs: jest.fn(),
+      setValidSpecies: jest.fn(),
+      setValidCountryIDs: jest.fn(),
+      setValidStates: jest.fn(),
+      setSynonymFields: jest.fn(),
+      setValidSex: jest.fn(),
+      setValidLifeStages: jest.fn(),
+      setValidLivingStatus: jest.fn(),
+      setValidBehavior: jest.fn(),
+      setLabeledKeywordAllowedKeys: jest.fn(),
+      setLabeledKeywordAllowedPairs: jest.fn(),
+      setValidViewpoints: jest.fn(),
+      setMatchableClasses: jest.fn(),
     };
     BulkImportStore.mockImplementation(() => storeMock);
     useSiteSettings.mockReturnValue({ data: {} });
@@ -97,7 +110,8 @@ describe("BulkImport Component", () => {
       },
     ]);
     expect(storeMock.setValidLocationIDs).toHaveBeenCalledWith(["L1", "L1a"]);
-    expect(storeMock.revalidate).toHaveBeenCalledTimes(1);
+    // once for the tree, once for the option lists
+    expect(storeMock.revalidate).toHaveBeenCalledTimes(2);
     const order = (fn) => fn.mock.invocationCallOrder[0];
     expect(order(storeMock.setLocationIDOptions)).toBeLessThan(
       order(storeMock.setIndexableFields),
@@ -109,7 +123,56 @@ describe("BulkImport Component", () => {
     useSiteSettings.mockReturnValue(site([{ id: "L2" }]));
     view.rerender(<BulkImport render={2} />);
     expect(storeMock.setValidLocationIDs).toHaveBeenLastCalledWith(["L2"]);
-    expect(storeMock.revalidate).toHaveBeenCalledTimes(2);
+    expect(storeMock.setLocationIDOptions).toHaveBeenCalledTimes(2);
+    // new settings: the tree and the option lists each revalidate once
+    expect(storeMock.revalidate).toHaveBeenCalledTimes(4);
+  });
+
+  it("publishes the site's option lists once per settings change, before the settings that allow a parse, and revalidates a sheet once", () => {
+    const settings = {
+      data: {
+        users: [{ username: "u1" }],
+        siteTaxonomies: [{ scientificName: "Panthera leo" }],
+        sex: ["female"],
+        labeledKeywordAllowedValues: { side: ["left"] },
+      },
+    };
+    useSiteSettings.mockReturnValue(settings);
+    storeMock.rawData = [{ "Encounter.genus": "Panthera" }];
+    const view = renderComponent();
+    expect(storeMock.setValidSpecies).toHaveBeenCalledTimes(1);
+    expect(storeMock.setValidSpecies).toHaveBeenCalledWith(["Panthera leo"]);
+    expect(storeMock.setValidSubmitterIDs).toHaveBeenCalledWith(["u1"]);
+    expect(storeMock.setValidSex).toHaveBeenCalledWith(["female"]);
+    expect(storeMock.setLabeledKeywordAllowedKeys).toHaveBeenCalledWith([
+      "side",
+    ]);
+    const order = (fn) => fn.mock.invocationCallOrder[0];
+    expect(order(storeMock.setMatchableClasses)).toBeLessThan(
+      order(storeMock.setIndexableFields),
+    );
+    // after the last setter: the sheet is checked against the published lists
+    const revalidations = storeMock.revalidate.mock.invocationCallOrder;
+    expect(
+      revalidations.filter((n) => n > order(storeMock.setMatchableClasses)),
+    ).toHaveLength(1);
+    // the same settings on a re-render publish nothing and check nothing
+    const species = storeMock.setValidSpecies.mock.calls[0][0];
+    const revalidated = storeMock.revalidate.mock.calls.length;
+    view.rerender(<BulkImport render={1} />);
+    view.rerender(<BulkImport render={2} />);
+    expect(storeMock.setValidSpecies).toHaveBeenCalledTimes(1);
+    expect(storeMock.setMatchableClasses).toHaveBeenCalledTimes(1);
+    expect(storeMock.revalidate).toHaveBeenCalledTimes(revalidated);
+    expect(storeMock.setValidSpecies.mock.calls[0][0]).toBe(species);
+    // changed settings publish once and check the sheet once
+    useSiteSettings.mockReturnValue({
+      data: { ...settings.data, siteTaxonomies: [{ scientificName: "Lynx" }] },
+    });
+    view.rerender(<BulkImport render={3} />);
+    expect(storeMock.setValidSpecies).toHaveBeenCalledTimes(2);
+    expect(storeMock.setValidSpecies).toHaveBeenLastCalledWith(["Lynx"]);
+    expect(storeMock.revalidate).toHaveBeenCalledTimes(revalidated + 1);
   });
 
   it("renders header and fixed child components", () => {

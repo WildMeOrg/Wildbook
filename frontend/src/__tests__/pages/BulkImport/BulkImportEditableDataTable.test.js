@@ -101,6 +101,29 @@ describe("EditableDataTable", () => {
     expect(screen.getByText("age")).toBeInTheDocument();
   });
 
+  // the page publishes the site's option lists; a table render writes nothing to the store
+  test("rendering the table twice publishes no settings", () => {
+    const setters = [
+      "setValidSubmitterIDs",
+      "setValidSpecies",
+      "setValidCountryIDs",
+      "setValidStates",
+      "setSynonymFields",
+      "setValidSex",
+      "setValidLifeStages",
+      "setValidLivingStatus",
+      "setValidBehavior",
+      "setLabeledKeywordAllowedKeys",
+      "setLabeledKeywordAllowedPairs",
+      "setValidViewpoints",
+      "setMatchableClasses",
+    ];
+    setters.forEach((name) => mockStore[name].mockClear());
+    renderWithProviders(<DataTable store={mockStore} />);
+    renderWithProviders(<DataTable store={mockStore} />);
+    setters.forEach((name) => expect(mockStore[name]).not.toHaveBeenCalled());
+  });
+
   test("renders table rows and values", () => {
     renderWithProviders(<DataTable store={mockStore} />);
     expect(screen.getByDisplayValue("Alice")).toBeInTheDocument();

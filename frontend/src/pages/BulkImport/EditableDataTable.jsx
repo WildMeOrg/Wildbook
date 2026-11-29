@@ -222,18 +222,6 @@ export const DataTable = observer(({ store }) => {
   const data = store.spreadsheetData || [];
   const columnsDef = store.columnsDef || [];
   const { data: siteData } = useSiteSettings();
-  const validSubmitterIDs = siteData?.users?.map((user) => user.username) || [];
-  const validSpecies = siteData?.siteTaxonomies || [];
-  const validCountryIDs = siteData?.country || [];
-  const validStates = siteData?.encounterState || [];
-  const synonymFields = siteData?.bulkImportFieldNameSynonyms || [];
-  const validSex = siteData?.sex || ["male", "female"];
-  const validLifeStages = siteData?.lifeStage || [];
-  const validLivingStatus = siteData?.livingStatus || [];
-  const validBehavior = siteData?.behavior || [];
-  const LabeledKeywordAllowedKeys =
-    Object.keys(siteData?.labeledKeywordAllowedValues || {}) || [];
-  const LabeledKeywordAllowedPairs = siteData?.labeledKeywordAllowedValues;
   const [columnPinning, setColumnPinning] = useState({
     left: ["rowNumber", columnsDef[0] || ""],
     right: [],
@@ -241,20 +229,6 @@ export const DataTable = observer(({ store }) => {
 
   const [colId, setColId] = useState("");
   const [colValue, setColValue] = useState("");
-
-  store.setValidSubmitterIDs(validSubmitterIDs);
-  store.setValidSpecies(validSpecies.map((species) => species.scientificName));
-  store.setValidCountryIDs(validCountryIDs);
-  store.setValidStates(validStates);
-  store.setSynonymFields(synonymFields);
-  store.setValidSex(validSex);
-  store.setValidLifeStages(validLifeStages);
-  store.setValidLivingStatus(validLivingStatus);
-  store.setValidBehavior(validBehavior);
-  store.setLabeledKeywordAllowedKeys(LabeledKeywordAllowedKeys);
-  store.setLabeledKeywordAllowedPairs(LabeledKeywordAllowedPairs);
-  store.setValidViewpoints(siteData?.annotationViewpoint);
-  store.setMatchableClasses(siteData?.bulkImportMatchableClasses);
 
   useEffect(() => {
     if (!siteData) return;
