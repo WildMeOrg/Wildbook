@@ -198,7 +198,6 @@ describe("photo slots", () => {
     jest.useFakeTimers();
     try {
       renderWithProviders(<BulkImportTableReview store={store} />);
-      act(() => jest.advanceTimersByTime(500));
       expect(store.validationErrors[1][A0].id).toBe(
         "BULKIMPORT_ERROR_GROUP_REPEATED_PHOTO",
       );
@@ -679,7 +678,6 @@ describe("grouped validation", () => {
     jest.useFakeTimers();
     try {
       renderWithProviders(<BulkImportTableReview store={store} />);
-      act(() => jest.advanceTimersByTime(500));
       // what a select change does
       act(() => {
         store.updateCellValue(1, "Encounter.sex", "male");
@@ -1139,14 +1137,7 @@ describe("server issues on cells", () => {
 
   // renders the review step as the page does and returns its Next button
   const renderReview = (store) => {
-    const faked = jest.isMockFunction(setTimeout);
-    if (!faked) jest.useFakeTimers();
-    try {
-      renderWithProviders(<BulkImportTableReview store={store} />);
-      act(() => jest.advanceTimersByTime(500));
-    } finally {
-      if (!faked) jest.useRealTimers();
-    }
+    renderWithProviders(<BulkImportTableReview store={store} />);
     return nextButton();
   };
 

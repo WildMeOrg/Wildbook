@@ -1,7 +1,6 @@
 import React from "react";
 import fs from "fs";
 import path from "path";
-import { act } from "@testing-library/react";
 import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
 import { useSiteSettings } from "../../../SiteSettingsContext";
 import { BulkImportTableReview } from "../../../pages/BulkImport/BulkImportTableReview";
@@ -113,13 +112,7 @@ test("mixedPrefixDateGroupReachesNext", async () => {
     "Sighting.year": "Sighting",
   });
   expect(store.validateSpreadsheet().errors).toEqual({});
-  jest.useFakeTimers();
-  try {
-    renderWithProviders(<BulkImportTableReview store={store} />);
-    act(() => jest.advanceTimersByTime(500));
-  } finally {
-    jest.useRealTimers();
-  }
+  renderWithProviders(<BulkImportTableReview store={store} />);
   expect(store.validationErrors).toEqual({});
   expect(document.getElementById("table-review-next-button")).toBeEnabled();
   const { rows } = await startImport(store, submitMock);

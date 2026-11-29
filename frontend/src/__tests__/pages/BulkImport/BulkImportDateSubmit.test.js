@@ -84,7 +84,7 @@ const submit = async (store) => {
 const count = (list, x) => list.filter((v) => v === x).length;
 
 // a parsed sheet on the review step, with the page's site settings (production
-// synonym groups); the table revalidates 500 ms after settings arrive
+// synonym groups); the table validates the sheet when it mounts
 const reviewSheet = async (csv, rows) => {
   useSiteSettings.mockReturnValue({
     data: {
@@ -100,15 +100,9 @@ const reviewSheet = async (csv, rows) => {
     s.setValidLocationIDs(["L1"]);
   });
   await parse(store, csv, rows);
-  jest.useFakeTimers();
-  try {
-    store.setValidationErrors({ stale: { x: "y" } });
-    renderWithProviders(<BulkImportTableReview store={store} />);
-    expect(store.synonymFields).toEqual(PRODUCTION_SYNONYMS);
-    act(() => jest.advanceTimersByTime(500));
-  } finally {
-    jest.useRealTimers();
-  }
+  store.setValidationErrors({ stale: { x: "y" } });
+  renderWithProviders(<BulkImportTableReview store={store} />);
+  expect(store.synonymFields).toEqual(PRODUCTION_SYNONYMS);
   return store;
 };
 

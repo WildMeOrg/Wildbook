@@ -13,7 +13,6 @@ import {
   flexRender,
 } from "@tanstack/react-table";
 import { observer } from "mobx-react-lite";
-import { useSiteSettings } from "../../SiteSettingsContext";
 import SelectCell from "../../components/SelectCell";
 import BulkImportApplyToAllRowsModal from "./BulkImportApplyToAllRowsModal";
 import { isPhotoSlotColumn } from "./bulkImportSlots";
@@ -221,7 +220,6 @@ const rowNumberColumn = {
 export const DataTable = observer(({ store }) => {
   const data = store.spreadsheetData || [];
   const columnsDef = store.columnsDef || [];
-  const { data: siteData } = useSiteSettings();
   const [columnPinning, setColumnPinning] = useState({
     left: ["rowNumber", columnsDef[0] || ""],
     right: [],
@@ -229,15 +227,6 @@ export const DataTable = observer(({ store }) => {
 
   const [colId, setColId] = useState("");
   const [colValue, setColValue] = useState("");
-
-  useEffect(() => {
-    if (!siteData) return;
-    const timeout = setTimeout(() => {
-      store.revalidate();
-    }, 500);
-
-    return () => clearTimeout(timeout);
-  }, [siteData]);
 
   // a finished upload can fix (or not) a missing-photo error: the whole sheet is checked
   // again, so the photo errors other checks give (repeated photo, cap, no photo) stay

@@ -124,6 +124,21 @@ describe("EditableDataTable", () => {
     setters.forEach((name) => expect(mockStore[name]).not.toHaveBeenCalled());
   });
 
+  // the sheet is validated once when the table mounts; settings changes are validated by
+  // the page that publishes them, so no later timer validates again
+  test("the table validates once on mount and not again later", () => {
+    jest.useFakeTimers();
+    try {
+      mockStore.revalidate.mockClear();
+      renderWithProviders(<DataTable store={mockStore} />);
+      expect(mockStore.revalidate).toHaveBeenCalledTimes(1);
+      act(() => jest.advanceTimersByTime(5000));
+      expect(mockStore.revalidate).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test("renders table rows and values", () => {
     renderWithProviders(<DataTable store={mockStore} />);
     expect(screen.getByDisplayValue("Alice")).toBeInTheDocument();
@@ -604,13 +619,7 @@ describe("EditableDataTable on a real store", () => {
       ["a.jpg", "b.jpg"],
     );
     store.rebuildPhotoSlotsFromRaw();
-    jest.useFakeTimers();
-    try {
-      renderWithProviders(<BulkImportTableReview store={store} />);
-      act(() => jest.advanceTimersByTime(500));
-    } finally {
-      jest.useRealTimers();
-    }
+    renderWithProviders(<BulkImportTableReview store={store} />);
     expect(store.validationWarnings).toEqual({});
     expect(store.validationErrors).toEqual({});
     expect(document.getElementById("table-review-next-button")).toBeEnabled();
