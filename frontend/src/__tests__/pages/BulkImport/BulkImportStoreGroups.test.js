@@ -363,16 +363,13 @@ describe("display and commit", () => {
 
   test("a location the user added survives going back to Review and editing a locality or a location", async () => {
     const LOCALITY = "Encounter.verbatimLocality";
+    const locations = [
+      { id: "L1" },
+      { id: "L2", locationID: [{ id: "L2a" }] },
+      { id: "L3" },
+    ];
     useSiteSettings.mockReturnValue({
-      data: groupSiteData({
-        locationData: {
-          locationID: [
-            { id: "L1" },
-            { id: "L2", locationID: [{ id: "L2a" }] },
-            { id: "L3" },
-          ],
-        },
-      }),
+      data: groupSiteData({ locationData: { locationID: locations } }),
     });
     // the sheet's locations are L1, L3, L1
     const store = await parse(
@@ -383,6 +380,12 @@ describe("display and commit", () => {
       3,
       { uploaded: ["a.jpg", "b.jpg", "c.jpg"] },
     );
+    // the location tree, as the page publishes it
+    act(() => {
+      const tree = convertToTreeData(locations);
+      store.setValidLocationIDs(["L1", "L2", "L2a", "L3"]);
+      store.setLocationIDOptions(tree);
+    });
     // the page keeps the review and location steps mounted together
     renderWithProviders(
       <>

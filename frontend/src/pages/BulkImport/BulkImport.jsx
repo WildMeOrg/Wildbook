@@ -14,6 +14,9 @@ import DraftSaveIndicator from "./BulkImportDraftSavedIndicator";
 import useGetBulkImportTask from "../../models/bulkImport/useGetBulkImportTask";
 import { BulkImportUnfinishedTaskModal } from "./BulkImportUnfinishedTaskModal";
 import { useSiteSettings } from "../../SiteSettingsContext";
+import { runInAction } from "mobx";
+import convertToTreeData from "../../utils/converToTreeData";
+import { getAllDescendantValues } from "../../utils/treeSelectionFunction";
 
 const BulkImport = observer(() => {
   const store = React.useMemo(() => new BulkImportStore(), []);
@@ -23,6 +26,19 @@ const BulkImport = observer(() => {
   const [mountedSteps, setMountedSteps] = useState([0]);
   const [renderMode1, setRenderMode1] = useState();
   const { data: siteData } = useSiteSettings();
+  const locationData = siteData?.locationData?.locationID;
+
+  // the site's location tree and its IDs, published together when the site's locations
+  // change, before the settings effect below lets a sheet be parsed or resumed; a sheet
+  // already there is validated again against them
+  useEffect(() => {
+    const tree = convertToTreeData(locationData);
+    runInAction(() => {
+      store.setValidLocationIDs(getAllDescendantValues({ children: tree }));
+      store.setLocationIDOptions(tree);
+      if (store.rawData.length > 0) store.revalidate();
+    });
+  }, [store, locationData]);
 
   // bulk-import boxes: the capability is needed before any parse, resume or submit; the
   // field types too, since a grouped CSV row keeps numeric columns as numbers

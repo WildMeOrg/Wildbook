@@ -4,6 +4,7 @@ import "@testing-library/jest-dom";
 import BulkImport from "../../../pages/BulkImport/BulkImport";
 import BulkImportStore from "../../../pages/BulkImport/BulkImportStore";
 import useGetBulkImportTask from "../../../models/bulkImport/useGetBulkImportTask";
+import { useSiteSettings } from "../../../SiteSettingsContext";
 
 jest.mock("../../../pages/BulkImport/BulkImportImageUpload", () => ({
   BulkImportImageUpload: () => <div data-testid="image-upload" />,
@@ -41,7 +42,7 @@ jest.mock("../../../pages/BulkImport/BulkImportDraftSavedIndicator", () => {
 jest.mock("../../../pages/BulkImport/BulkImportStore");
 jest.mock("../../../models/bulkImport/useGetBulkImportTask");
 jest.mock("../../../SiteSettingsContext", () => ({
-  useSiteSettings: () => ({ data: {} }),
+  useSiteSettings: jest.fn(),
 }));
 
 describe("BulkImport Component", () => {
@@ -60,8 +61,13 @@ describe("BulkImport Component", () => {
       setIndexableFields: jest.fn(),
       setMinimalFields: jest.fn(),
       setGroupTables: jest.fn(),
+      rawData: [],
+      setValidLocationIDs: jest.fn(),
+      setLocationIDOptions: jest.fn(),
+      revalidate: jest.fn(),
     };
     BulkImportStore.mockImplementation(() => storeMock);
+    useSiteSettings.mockReturnValue({ data: {} });
 
     useGetBulkImportTask.mockReturnValue({ task: null });
   });
@@ -73,6 +79,37 @@ describe("BulkImport Component", () => {
     expect(storeMock.setMinimalFields).toHaveBeenCalledWith({});
     expect(storeMock.setGroupTables).toHaveBeenCalledTimes(1);
     expect(storeMock.setIndexableFields).toHaveBeenCalledWith([]);
+  });
+
+  it("publishes the location tree before the settings that allow a parse, and revalidates a sheet when it changes", () => {
+    const site = (locationID) => ({ data: { locationData: { locationID } } });
+    useSiteSettings.mockReturnValue(
+      site([{ id: "L1", locationID: [{ id: "L1a" }] }]),
+    );
+    storeMock.rawData = [{ "Encounter.locationID": "L1a" }];
+    const view = renderComponent();
+    expect(storeMock.setLocationIDOptions).toHaveBeenCalledTimes(1);
+    expect(storeMock.setLocationIDOptions).toHaveBeenCalledWith([
+      {
+        title: "L1",
+        value: "L1",
+        children: [{ title: "L1a", value: "L1a", children: [] }],
+      },
+    ]);
+    expect(storeMock.setValidLocationIDs).toHaveBeenCalledWith(["L1", "L1a"]);
+    expect(storeMock.revalidate).toHaveBeenCalledTimes(1);
+    const order = (fn) => fn.mock.invocationCallOrder[0];
+    expect(order(storeMock.setLocationIDOptions)).toBeLessThan(
+      order(storeMock.setIndexableFields),
+    );
+    // a re-render with the same locations publishes nothing; new locations do (a new
+    // prop gets past the observer's memo, as a settings update would)
+    view.rerender(<BulkImport render={1} />);
+    expect(storeMock.setLocationIDOptions).toHaveBeenCalledTimes(1);
+    useSiteSettings.mockReturnValue(site([{ id: "L2" }]));
+    view.rerender(<BulkImport render={2} />);
+    expect(storeMock.setValidLocationIDs).toHaveBeenLastCalledWith(["L2"]);
+    expect(storeMock.revalidate).toHaveBeenCalledTimes(2);
   });
 
   it("renders header and fixed child components", () => {

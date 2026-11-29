@@ -17,8 +17,6 @@ import { useSiteSettings } from "../../SiteSettingsContext";
 import SelectCell from "../../components/SelectCell";
 import BulkImportApplyToAllRowsModal from "./BulkImportApplyToAllRowsModal";
 import { isPhotoSlotColumn } from "./bulkImportSlots";
-import convertToTreeData from "../../utils/converToTreeData";
-import { getAllDescendantValues } from "../../utils/treeSelectionFunction";
 
 const EditableCell = observer(
   ({ store, value, rowIndex, columnId, setColId, setColValue }) => {
@@ -224,7 +222,6 @@ export const DataTable = observer(({ store }) => {
   const data = store.spreadsheetData || [];
   const columnsDef = store.columnsDef || [];
   const { data: siteData } = useSiteSettings();
-  const locationData = siteData?.locationData?.locationID;
   const validSubmitterIDs = siteData?.users?.map((user) => user.username) || [];
   const validSpecies = siteData?.siteTaxonomies || [];
   const validCountryIDs = siteData?.country || [];
@@ -245,13 +242,6 @@ export const DataTable = observer(({ store }) => {
   const [colId, setColId] = useState("");
   const [colValue, setColValue] = useState("");
 
-  // the location tree, rebuilt (and handed to the store) only when the site's
-  // locations change, not on every render
-  useMemo(() => {
-    const tree = convertToTreeData(locationData);
-    store.setValidLocationIDs(getAllDescendantValues({ children: tree }));
-    store.setLocationIDOptions(tree);
-  }, [store, locationData]);
   store.setValidSubmitterIDs(validSubmitterIDs);
   store.setValidSpecies(validSpecies.map((species) => species.scientificName));
   store.setValidCountryIDs(validCountryIDs);
