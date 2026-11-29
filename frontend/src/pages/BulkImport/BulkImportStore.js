@@ -98,6 +98,9 @@ const compoundFamilyOf = (field) => {
   const m = COMPOUND_SLOT_RE.exec(field);
   return m ? m[1] : null;
 };
+// a coordinate cell's text split at every comma: a pair has exactly two parts. Edit
+// validation (cannotHold) and the raw write-back read the same split
+const coordinateParts = (text) => String(text ?? "").split(",");
 // never sent: the server's date has no seconds part
 const UNSENT_COLUMNS = ["Encounter.seconds", "Sighting.seconds"];
 // the server reads a millis cell with Java Long.valueOf: a signed whole number in
@@ -2109,11 +2112,10 @@ export class BulkImportStore {
     if (groupKeyOf(this._rawData[rowIndex]) === null) {
       return !LATLONG_PAIR_RE.test(text);
     }
-    const i = text.indexOf(",");
-    if (i === -1) return true;
-    const sides = [text.substring(0, i), text.substring(i + 1)].filter(
-      isNonEmpty,
-    );
+    // exactly two sides, before any side is left to the server
+    const parts = coordinateParts(text);
+    if (parts.length !== 2) return true;
+    const sides = parts.map(javaTrim).filter((side) => side !== "");
     return (
       sides.length === 0 ||
       sides.some((side) => javaDoubleToken(side) === "invalid")
@@ -2184,6 +2186,19 @@ export class BulkImportStore {
     const stale = this.staleServerIssuesForCell(rowIndex, col, before);
     if (bulk) stale.forEach((issue) => bulk.drop.add(issue));
     else this.dropSubmissionIssues(stale);
+    // a row entering a group reads coordinate text as a grouped row does: its pending
+    // coordinate edits are committed again
+    if (
+      col === GROUP_KEY &&
+      before.oldKey === null &&
+      groupKeyOf(raw) !== null
+    ) {
+      Object.entries(this._displayOverrides[rowIndex] || {})
+        .filter(([c]) => this.longitudeOf[c])
+        .forEach(([c, pending]) =>
+          this.updateCellValue(rowIndex, c, pending, bulk),
+        );
+    }
     this.invalidateValidation();
     return true;
   }
@@ -2420,9 +2435,11 @@ export class BulkImportStore {
     }
     const lon = this.longitudeOf[col];
     if (lon) {
-      const i = text.indexOf(",");
-      put(col, (i === -1 ? text : text.substring(0, i)).trim());
-      put(lon, i === -1 ? "" : text.substring(i + 1).trim());
+      // the split cannotHold checked; a grouped row's sides are trimmed as Java trims
+      const [lat, ...rest] = coordinateParts(text);
+      const trim = groupKeyOf(raw) === null ? (side) => side.trim() : javaTrim;
+      put(col, trim(lat));
+      put(lon, trim(rest.join(",")));
       return;
     }
     if (col === PHOTO0 && !this.keepsPhotoSlots) {

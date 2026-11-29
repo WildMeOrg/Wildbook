@@ -625,14 +625,16 @@ describe("EditableDataTable on a real store", () => {
     expect(store.spreadsheetData[2][LAT]).toBe("1e1, 34");
     expect(store.validationErrors).toEqual({});
     expect(isReadyToImport(store)).toBe(true);
-    // both sides empty, or a side Java cannot read, stays shown with its error
-    [",", "abc, 34"].forEach((text) => {
+    // both sides empty, a side Java cannot read, or more than two sides (even with a
+    // side left to the server) stays shown with its error, the pair as it was
+    [",", "abc, 34", "1, 2,\uFF13"].forEach((text) => {
       edit(2, text);
       expect(store.spreadsheetData[2][LAT]).toBe(text);
       expect(store.validationErrors[2][LAT]).toBe(
         "BULKIMPORT_ERROR_INVALID_INVALIDLATLONG",
       );
       expect(store.rawData[2][LAT]).toBe("1e1");
+      expect(store.rawData[2][LON]).toBe("34");
       expect(isReadyToImport(store)).toBe(false);
     });
   });

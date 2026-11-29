@@ -507,6 +507,37 @@ describe("display and commit", () => {
     expect(isReadyToImport(store)).toBe(true);
   });
 
+  test.each([
+    ["the coordinate first, then the key", ["coord", "key"]],
+    ["the key first, then the coordinate", ["key", "coord"]],
+  ])(
+    "a Java-form coordinate on a row that joins a group is committed: %s",
+    async (_name, order) => {
+      const LAT = "Encounter.decimalLatitude";
+      const LON = "Encounter.decimalLongitude";
+      const store = await parse(
+        `${BASE},${A0},${LAT},${LON}\n` +
+          ",2020,Megaptera,novaeangliae,L1,a.jpg,12,34\n",
+        1,
+        { uploaded: ["a.jpg"] },
+      );
+      const steps = {
+        coord: () => store.updateCellValue(0, LAT, "1e1, 34"),
+        key: () => store.updateCellValue(0, GROUP_KEY, "G1"),
+      };
+      order.forEach((step) => steps[step]());
+      store.revalidate();
+      expect(store.spreadsheetData[0][LAT]).toBe("1e1, 34");
+      expect(store.validationErrors[0]?.[LAT]).toBeUndefined();
+      expect(isReadyToImport(store)).toBe(true);
+      expect(store.rawData[0][LAT]).toBe("1e1");
+      expect(store.rawData[0][LON]).toBe("34");
+      const { at } = await startImport(store, submitMock);
+      expect(at(0, LAT)).toBe("1e1");
+      expect(at(0, LON)).toBe("34");
+    },
+  );
+
   test("committing a partly typed year adds no headers", async () => {
     const store = await parse(
       `${YEAR},${GENUS},${LOC}\n2019,Megaptera,L1\n`,
