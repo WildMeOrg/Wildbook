@@ -1318,7 +1318,8 @@ export class BulkImportStore {
   // (not by comparing with displayFromRaw, which shows the same text for "Genus species"
   // written into the raw genus); a date shown in the saved grid but held in no raw cell
   // (old drafts whose raw row kept another prefix's parts) is copied from the grid, or kept
-  // as a display override when it does not parse.
+  // as a display override when it does not parse; a date or coordinate cell saved blank is
+  // cleared, and coordinate text that is not a pair is kept as a display override.
   migrateLegacyDisplayEdits(savedGrid) {
     const dateCols = Object.keys(this.dateDisplayMap);
     const parses = (text) => FLEXIBLE_DATE_RE.test(String(text ?? "").trim());
@@ -1329,6 +1330,12 @@ export class BulkImportStore {
         this.writeRawComponents(rowIndex, GENUS, raw[GENUS]);
       }
       Object.keys(LONGITUDE_OF).forEach((col) => {
+        // saved coordinate text that is not a pair ("," or a lone "12") stays as shown,
+        // with its error, and the raw parts are left as they are
+        if (col in grid && this.cannotHold(rowIndex, col, String(grid[col]))) {
+          this.setDisplayOverride(rowIndex, col, String(grid[col]));
+          return;
+        }
         if (typeof raw[col] === "string" && raw[col].includes(",")) {
           this.writeRawComponents(rowIndex, col, raw[col]);
           return;
@@ -1358,10 +1365,13 @@ export class BulkImportStore {
       });
       dateCols.forEach((col) => {
         const shown = String(grid[col] ?? "");
-        if (
-          !isNonEmpty(shown) ||
-          shown === this.displayFromRaw(rowIndex, col)
-        ) {
+        const derived = this.displayFromRaw(rowIndex, col);
+        if (shown === derived) return;
+        // a date the user cleared, though its source prefix still holds parts
+        if (!isNonEmpty(shown)) {
+          if (col in grid && isNonEmpty(derived)) {
+            this.writeRawComponents(rowIndex, col, "");
+          }
           return;
         }
         if (parses(shown)) this.writeRawComponents(rowIndex, col, shown);
@@ -2092,11 +2102,25 @@ export class BulkImportStore {
   }
 
   // nonblank text a cell's raw parts cannot hold: date text that does not parse, or
-  // coordinate text that is not a pair of numbers
-  cannotHold(col, text) {
+  // coordinate text that is not a pair of numbers. On a grouped row a coordinate side may
+  // be empty (another member can supply it) and each side is read as Java reads it; the
+  // group checks then judge the merged pair
+  cannotHold(rowIndex, col, text) {
     if (!isNonEmpty(text)) return false;
     if (this.dateDisplayMap[col]) return !FLEXIBLE_DATE_RE.test(text.trim());
-    return !!this.longitudeOf[col] && !LATLONG_PAIR_RE.test(text);
+    if (!this.longitudeOf[col]) return false;
+    if (groupKeyOf(this._rawData[rowIndex]) === null) {
+      return !LATLONG_PAIR_RE.test(text);
+    }
+    const i = text.indexOf(",");
+    if (i === -1) return true;
+    const sides = [text.substring(0, i), text.substring(i + 1)].filter(
+      isNonEmpty,
+    );
+    return (
+      sides.length === 0 ||
+      sides.some((side) => javaDoubleToken(side) === "invalid")
+    );
   }
 
   // the text a cell shows in place of its derived value; null removes it
@@ -2119,7 +2143,7 @@ export class BulkImportStore {
     }
     const text = String(value ?? "");
     const unchanged = text === String(this.displayFromRaw(rowIndex, col));
-    if (unchanged || this.cannotHold(col, text)) {
+    if (unchanged || this.cannotHold(rowIndex, col, text)) {
       this.setDisplayOverride(rowIndex, col, unchanged ? null : text);
       return false;
     }

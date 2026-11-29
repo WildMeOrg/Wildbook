@@ -1,5 +1,11 @@
 import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import BulkImportContinueModal from "../../../pages/BulkImport/BulkImportContinueModal";
 import { BulkImportSpreadsheet } from "../../../pages/BulkImport/BulkImportSpreadsheet";
 import BulkImportStore from "../../../pages/BulkImport/BulkImportStore";
@@ -15,6 +21,7 @@ import {
 import BulkImport from "../../../pages/BulkImport/BulkImport";
 import useGetBulkImportTask from "../../../models/bulkImport/useGetBulkImportTask";
 import { useSiteSettings } from "../../../SiteSettingsContext";
+import { isReadyToImport } from "../../../pages/BulkImport/bulkImportReady";
 
 jest.mock("../../../models/bulkImport/usePostBulkImport");
 jest.mock("../../../models/bulkImport/useGetBulkImportTask");
@@ -259,6 +266,87 @@ describe("old edited ungrouped drafts", () => {
     const { rows } = await startImport(store, submitMock);
     expect(rows[0][LAT]).toBe("");
     expect(rows[0][LON]).toBe("");
+  });
+
+  // the draft the resumed store saves, resumed again (format 2)
+  const resumeAgain = (store) => {
+    store.saveState();
+    cleanup();
+    return resume(localStorage.getItem("BulkImportStore"));
+  };
+
+  [
+    // the old editor wrote the text into the raw latitude
+    ["a lone comma", ",", { [LAT]: ",", [LON]: -120 }],
+    ["a lone latitude", "12", { [LAT]: "12", [LON]: 34 }],
+  ].forEach(([name, text, raw]) => {
+    test(`old edited ungrouped draft: ${name} in a coordinate cell stays shown, with its error`, () => {
+      const draft = snapshot({
+        rawColumns: [EPITHET, A0, LAT, LON],
+        columnsDef: [A0, LAT],
+        raw: { [EPITHET]: "novaeangliae", [A0]: "a.jpg", ...raw },
+        grid: { [A0]: "a.jpg", [LAT]: text },
+        uploaded: ["a.jpg"],
+      });
+      let store = resume(draft);
+      [1, 2].forEach(() => {
+        expect(store.spreadsheetData[0][LAT]).toBe(text);
+        expect(store.validationErrors[0][LAT]).toBe(
+          "BULKIMPORT_ERROR_INVALID_INVALIDLATLONG",
+        );
+        expect(isReadyToImport(store)).toBe(false);
+        // the raw parts are not split or completed from the text
+        expect(store.rawData[0][LAT]).toBe(raw[LAT]);
+        expect(store.rawData[0][LON]).toBe(raw[LON]);
+        store = resumeAgain(store);
+      });
+    });
+  });
+
+  test("old edited ungrouped draft: a cleared date stays cleared though its source prefix holds a year", () => {
+    const SYEAR = "Sighting.year";
+    localStorage.setItem(
+      "BulkImportStore",
+      JSON.stringify({
+        submissionId: "abc-123",
+        spreadsheetFileName: "old.csv",
+        spreadsheetUploadProgress: 100,
+        uploadedImages: ["a.jpg"],
+        rawColumns: [SYEAR, GENUS, EPITHET, LOC, A0],
+        columnsDef: [YEAR, GENUS, LOC, A0],
+        // the user cleared the date: the old editor kept the raw Sighting.year
+        rawData: [
+          {
+            [SYEAR]: 2020,
+            [GENUS]: "Megaptera",
+            [EPITHET]: "novaeangliae",
+            [LOC]: "L1",
+            [A0]: "a.jpg",
+          },
+        ],
+        spreadsheetData: [
+          {
+            [YEAR]: "",
+            [GENUS]: "Megaptera novaeangliae",
+            [LOC]: "L1",
+            [A0]: "a.jpg",
+          },
+        ],
+        lastSavedAt: 1620000000000,
+      }),
+    );
+    let store = resume(localStorage.getItem("BulkImportStore"));
+    expect(store.dateDisplaySource).toBe("Sighting");
+    [1, 2].forEach(() => {
+      expect(store.spreadsheetData[0][YEAR]).toBe("");
+      expect(store.rawData[0][SYEAR]).toBe("");
+      // the date is required: the cleared cell asks for one
+      expect(store.validationErrors[0][YEAR]).toBe(
+        "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD",
+      );
+      expect(isReadyToImport(store)).toBe(false);
+      store = resumeAgain(store);
+    });
   });
 
   test("old mixed-prefix draft: a blank coordinate cell over a hidden longitude asks for the spreadsheet again", () => {

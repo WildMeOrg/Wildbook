@@ -13,6 +13,7 @@ import { BulkImportTableReview } from "../../../pages/BulkImport/BulkImportTable
 import { tableHeaderMapping } from "../../../pages/BulkImport/BulkImportConstants";
 import { isSlotColumn } from "../../../pages/BulkImport/bulkImportSlots";
 import { uploadCsv } from "../../../__fixtures__/bulkImportUpload";
+import { isReadyToImport } from "../../../pages/BulkImport/bulkImportReady";
 import {
   groupSiteData,
   groupStore,
@@ -591,5 +592,49 @@ describe("EditableDataTable on a real store", () => {
     expect(store.validationWarnings).toEqual({});
     expect(store.validationErrors).toEqual({});
     expect(document.getElementById("table-review-next-button")).toBeEnabled();
+  });
+
+  // a grouped row's coordinate cell: one side may be empty (another member supplies it)
+  // and each side is read as Java reads it
+  test("grouped coordinate edits through the grid: one side, and a Java number form", async () => {
+    const LAT = "Encounter.decimalLatitude";
+    const LON = "Encounter.decimalLongitude";
+    const store = await parse(
+      `${BASE},${A0},${LAT},${LON}\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,a.jpg,45,\n" +
+        "G1,,,,,b.jpg,,-122\n" +
+        "G2,2020,Megaptera,novaeangliae,L1,c.jpg,12,34\n",
+      3,
+      ["a.jpg", "b.jpg", "c.jpg"],
+    );
+    renderWithProviders(<DataTable store={store} />);
+    act(() => store.revalidate());
+    expect(store.validationErrors).toEqual({});
+    const edit = (row, text) => {
+      const input = inputOf(LAT, row);
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: text } });
+      fireEvent.blur(input);
+    };
+    expect(inputOf(LAT, 0).value).toBe("45, ");
+    edit(0, "46, ");
+    expect(store.rawData[0][LAT]).toBe("46");
+    expect(store.spreadsheetData[0][LAT]).toBe("46, ");
+    edit(2, "1e1, 34");
+    expect(store.rawData[2][LAT]).toBe("1e1");
+    expect(store.rawData[2][LON]).toBe("34");
+    expect(store.spreadsheetData[2][LAT]).toBe("1e1, 34");
+    expect(store.validationErrors).toEqual({});
+    expect(isReadyToImport(store)).toBe(true);
+    // both sides empty, or a side Java cannot read, stays shown with its error
+    [",", "abc, 34"].forEach((text) => {
+      edit(2, text);
+      expect(store.spreadsheetData[2][LAT]).toBe(text);
+      expect(store.validationErrors[2][LAT]).toBe(
+        "BULKIMPORT_ERROR_INVALID_INVALIDLATLONG",
+      );
+      expect(store.rawData[2][LAT]).toBe("1e1");
+      expect(isReadyToImport(store)).toBe(false);
+    });
   });
 });
