@@ -701,11 +701,16 @@ describe("group keys and photo display mode (real parser)", () => {
     const held = [];
     FileReader.prototype.readAsArrayBuffer = function (file) {
       if (held.length > 0) return realRead.call(this, file);
-      held.push(() => realRead.call(this, file));
+      held.push({ reader: this, read: () => realRead.call(this, file) });
     };
     return {
       held,
-      release: () => held[0](),
+      // lets the held read run; resolves on its loadend, after its own callbacks ran
+      release: () =>
+        new Promise((resolve) => {
+          held[0].reader.addEventListener("loadend", resolve, { once: true });
+          held[0].read();
+        }),
       restore: () => {
         FileReader.prototype.readAsArrayBuffer = realRead;
       },
@@ -746,9 +751,8 @@ describe("group keys and photo display mode (real parser)", () => {
         },
         { timeout: 5000 },
       );
-      // sheet A's read now finishes
-      readA.release();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      // sheet A's read now finishes, its callbacks included
+      await readA.release();
       expect(store.spreadsheetFileName).toBe("b.csv");
       expect(store.rawData.map((r) => r[A0])).toEqual(["b.jpg"]);
       expect(store.spreadsheetData.map((r) => r[A0])).toEqual(["b.jpg"]);
