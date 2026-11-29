@@ -193,15 +193,16 @@ describe("BulkImport Component", () => {
   // the readiness Next and Start Import read follows the new settings both ways
   it("a settings refresh revalidates a sheet against the published templates, both ways", () => {
     const QUALITY = "Encounter.quality0";
-    const columns = [
-      GROUP_KEY,
-      "Encounter.year",
-      "Encounter.genus",
-      "Encounter.specificEpithet",
-      "Encounter.locationID",
-      "Encounter.mediaAsset0",
-      QUALITY,
-    ];
+    const row = {
+      [GROUP_KEY]: "G1",
+      "Encounter.year": 2020,
+      "Encounter.genus": "Megaptera",
+      "Encounter.specificEpithet": "novaeangliae",
+      "Encounter.locationID": "L1",
+      "Encounter.mediaAsset0": "a.jpg",
+      [QUALITY]: "0.5",
+    };
+    const columns = Object.keys(row);
     const RealStore = jest.requireActual(
       "../../../pages/BulkImport/BulkImportStore",
     ).default;
@@ -212,17 +213,7 @@ describe("BulkImport Component", () => {
     act(() => {
       store._uploadedImages = ["a.jpg"];
       store.setParsedSheet({
-        rawData: [
-          {
-            [GROUP_KEY]: "G1",
-            "Encounter.year": 2020,
-            "Encounter.genus": "Megaptera",
-            "Encounter.specificEpithet": "novaeangliae",
-            "Encounter.locationID": "L1",
-            "Encounter.mediaAsset0": "a.jpg",
-            [QUALITY]: "0.5",
-          },
-        ],
+        rawData: [row],
         rawLiteral: {},
         rawColumns: columns,
         columnsDef: columns,
