@@ -803,6 +803,36 @@ describe("grouped validation", () => {
     expect(store.validationErrors).toEqual({});
   });
 
+  test("a grouped hour must be 0-23 and minutes 0-59, as Java checks them", async () => {
+    const HOUR = "Encounter.hour";
+    const MINUTES = "Encounter.minutes";
+    const store = await parse(
+      `${BASE},${A0},${HOUR},${MINUTES}\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,a.jpg,23,59\n",
+      1,
+      { uploaded: ["a.jpg"] },
+    );
+    store.revalidate();
+    expect(store.validationErrors).toEqual({});
+    [
+      [24, 0],
+      [0, 60],
+      [-1, 0],
+    ].forEach(([hour, minutes]) => {
+      store._rawData[0][HOUR] = hour;
+      store._rawData[0][MINUTES] = minutes;
+      store.revalidate();
+      expect(store.validationErrors[0]).toEqual({
+        [YEAR]: { id: INVALID_DATE, values: {} },
+      });
+      expect(isReadyToImport(store)).toBe(false);
+    });
+    store._rawData[0][HOUR] = 0;
+    store._rawData[0][MINUTES] = 0;
+    store.revalidate();
+    expect(store.validationErrors).toEqual({});
+  });
+
   test("grouped project pairs are paired by index number, not header text", async () => {
     const PREFIX = "Encounter.project00.projectIdPrefix";
     const NAME = "Encounter.project0.researchProjectName";

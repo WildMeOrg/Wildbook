@@ -33,6 +33,8 @@ const NICKNAME = "MarkedIndividual.nickName";
 const SOCIAL_UNIT = "SocialUnit.socialUnitName";
 const ROLE = "Membership.role";
 const YEAR = "Encounter.year";
+// the largest hour and minutes value the server accepts (BulkValidator)
+const TIME_PART_MAX = { hour: 23, minutes: 59 };
 const MONTH = "Encounter.month";
 const DAY = "Encounter.day";
 const GENUS = "Encounter.genus";
@@ -741,14 +743,18 @@ function checkDependencies(rows, members, ctx) {
   }
 
   // each supplied calendar part is read with Integer.valueOf, which does not trim: a part
-  // that is not an exact integer is an error on the date cell, before the merged date
+  // that is not an exact integer, or an hour outside 0-23 or minutes outside 0-59 (the
+  // server's ranges), is an error on the date cell, before the merged date
   const calendar = new Set(tables.calendar || []);
   for (const r of members) {
     for (const [col, v] of Object.entries(rows[r] || {})) {
+      if (!calendar.has(col) || isBlank(v)) continue;
+      const token = javaIntToken(String(v), { exact: true });
+      const max = TIME_PART_MAX[col.slice(col.lastIndexOf(".") + 1)];
+      const n = Number(v);
       if (
-        calendar.has(col) &&
-        !isBlank(v) &&
-        javaIntToken(String(v), { exact: true }) === "invalid"
+        token === "invalid" ||
+        (token === "valid" && max !== undefined && (n < 0 || n > max))
       ) {
         add(r, col, "BULKIMPORT_ERROR_INVALID_DATEFORMAT", {});
       }
