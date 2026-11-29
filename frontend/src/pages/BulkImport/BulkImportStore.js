@@ -1525,17 +1525,6 @@ export class BulkImportStore {
     return [];
   }
 
-  convertToTreeData(locationData) {
-    return locationData.map((location) => ({
-      title: location.id,
-      value: location.id,
-      children:
-        location.locationID?.length > 0
-          ? this.convertToTreeData(location.locationID)
-          : [],
-    }));
-  }
-
   setImagePreview(preview, action = "add") {
     if (action === "remove") {
       this._imagePreview = this._imagePreview.filter(

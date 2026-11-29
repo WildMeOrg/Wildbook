@@ -17,6 +17,8 @@ import { useSiteSettings } from "../../SiteSettingsContext";
 import SelectCell from "../../components/SelectCell";
 import BulkImportApplyToAllRowsModal from "./BulkImportApplyToAllRowsModal";
 import { isPhotoSlotColumn } from "./bulkImportSlots";
+import convertToTreeData from "../../utils/converToTreeData";
+import { getAllDescendantValues } from "../../utils/treeSelectionFunction";
 
 const EditableCell = observer(
   ({ store, value, rowIndex, columnId, setColId, setColValue }) => {
@@ -222,7 +224,7 @@ export const DataTable = observer(({ store }) => {
   const data = store.spreadsheetData || [];
   const columnsDef = store.columnsDef || [];
   const { data: siteData } = useSiteSettings();
-  const validLocationIDs = siteData?.locationData.locationID || [];
+  const locationData = siteData?.locationData?.locationID;
   const validSubmitterIDs = siteData?.users?.map((user) => user.username) || [];
   const validSpecies = siteData?.siteTaxonomies || [];
   const validCountryIDs = siteData?.country || [];
@@ -243,24 +245,13 @@ export const DataTable = observer(({ store }) => {
   const [colId, setColId] = useState("");
   const [colValue, setColValue] = useState("");
 
-  const extractAllValues = (treeData) => {
-    const values = [];
-    const traverse = (nodes) => {
-      nodes.forEach((node) => {
-        values.push(node.value);
-        if (node.children && node.children.length > 0) {
-          traverse(node.children);
-        }
-      });
-    };
-    traverse(treeData);
-    return values;
-  };
-
-  store.setValidLocationIDs(
-    extractAllValues(store.convertToTreeData(validLocationIDs)),
-  );
-  store.setLocationIDOptions(store.convertToTreeData(validLocationIDs));
+  // the location tree, rebuilt (and handed to the store) only when the site's
+  // locations change, not on every render
+  useMemo(() => {
+    const tree = convertToTreeData(locationData);
+    store.setValidLocationIDs(getAllDescendantValues({ children: tree }));
+    store.setLocationIDOptions(tree);
+  }, [store, locationData]);
   store.setValidSubmitterIDs(validSubmitterIDs);
   store.setValidSpecies(validSpecies.map((species) => species.scientificName));
   store.setValidCountryIDs(validCountryIDs);
@@ -324,6 +315,9 @@ export const DataTable = observer(({ store }) => {
     },
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
+    // each committed edit gives a new data array: the page stays; a new sheet starts at
+    // page 1 (below)
+    autoResetPageIndex: false,
     initialState: {
       pagination: {
         pageIndex: 0,
@@ -332,6 +326,11 @@ export const DataTable = observer(({ store }) => {
       columnPinning: columnPinning,
     },
   });
+
+  const rawRows = store.rawData;
+  useEffect(() => {
+    table.setPageIndex(0);
+  }, [rawRows]);
 
   const pageCount = table.getPageCount();
   const currentPage = table.getState().pagination.pageIndex;

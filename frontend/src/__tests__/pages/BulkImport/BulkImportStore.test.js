@@ -95,18 +95,6 @@ describe("BulkImportStore tests part 1", () => {
     expect(store.getOptionsForSelectCell("Unknown.col")).toEqual([]);
   });
 
-  test("convertToTreeData handles nested structure", () => {
-    const input = [{ id: "A", locationID: [{ id: "B", locationID: [] }] }];
-    const output = store.convertToTreeData(input);
-    expect(output).toEqual([
-      {
-        title: "A",
-        value: "A",
-        children: [{ title: "B", value: "B", children: [] }],
-      },
-    ]);
-  });
-
   test("updateCellValue updates spreadsheetData and rawData", () => {
     setSheet(store, [{ x: 1 }]);
     store.updateCellValue(0, "x", 5);

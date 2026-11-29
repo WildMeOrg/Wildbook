@@ -1,7 +1,7 @@
 import React from "react";
 import { BulkImportSpreadsheet } from "../../../pages/BulkImport/BulkImportSpreadsheet";
 import { renderWithProviders } from "../../../utils/utils";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import * as XLSX from "xlsx";
 import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
 import { checkGroups } from "../../../pages/BulkImport/bulkImportGroupChecks";

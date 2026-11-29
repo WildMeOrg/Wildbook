@@ -1,5 +1,5 @@
 import React from "react";
-import { act, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { toJS } from "mobx";
 import Flow from "@flowjs/flow.js";
 import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
@@ -15,6 +15,7 @@ import {
 } from "../../../pages/BulkImport/bulkImportGroups";
 import { checkGroups } from "../../../pages/BulkImport/bulkImportGroupChecks";
 import { renderWithProviders } from "../../../utils/utils";
+import convertToTreeData from "../../../utils/converToTreeData";
 import { startImport, uploadCsv } from "../../../__fixtures__/bulkImportUpload";
 import {
   groupSiteData,
@@ -45,8 +46,19 @@ jest.mock("../../../pages/BulkImport/bulkImportGroups", () => {
 jest.mock("../../../SiteSettingsContext", () => ({
   useSiteSettings: jest.fn(),
 }));
+// typing a location into the input checks it, as a tree-select check does
 jest.mock("antd/es/tree-select", () => {
-  const TreeSelect = () => <div data-testid="tree-select" />;
+  const TreeSelect = ({ onChange }) => (
+    <input
+      data-testid="tree-select"
+      onChange={(e) =>
+        onChange([e.target.value], null, {
+          triggerValue: e.target.value,
+          checked: true,
+        })
+      }
+    />
+  );
   TreeSelect.displayName = "TreeSelect";
   return TreeSelect;
 });
@@ -347,6 +359,47 @@ describe("display and commit", () => {
     // the issue mapping once before the edits; the grid rebuilt at most twice
     expect(mapServerIssues.mock.calls.length).toBeLessThanOrEqual(2);
     expect(displayRow.mock.calls.length).toBeLessThanOrEqual(2 * n);
+  });
+
+  test("a location the user added survives going back to Review and editing a locality", async () => {
+    const LOCALITY = "Encounter.verbatimLocality";
+    useSiteSettings.mockReturnValue({
+      data: groupSiteData({
+        locationData: {
+          locationID: [{ id: "L1" }, { id: "L2", locationID: [{ id: "L2a" }] }],
+        },
+      }),
+    });
+    const store = await parse(
+      `${BASE},${A0},${LOCALITY}\nG1,2020,Megaptera,novaeangliae,L1,a.jpg,Bay\n`,
+      1,
+      { uploaded: ["a.jpg"] },
+    );
+    // the page keeps the review and location steps mounted together
+    renderWithProviders(
+      <>
+        <BulkImportTableReview store={store} />
+        <BulkImportSetLocation store={store} />
+      </>,
+    );
+    const picker = await screen.findByTestId("tree-select");
+    expect(toJS(store.locationID)).toEqual(["L1"]);
+    fireEvent.change(picker, { target: { value: "L2" } });
+    expect(toJS(store.locationID)).toEqual(["L1", "L2", "L2a"]);
+    // back to Review: a locality edit, committed as the grid commits it
+    act(() => {
+      store.setActiveStep(2);
+      store.updateCellValue(0, LOCALITY, "New Bay");
+      store.revalidate();
+    });
+    act(() => store.setActiveStep(3));
+    const button = screen.getByText(/START_BULK_IMPORT/).closest("button");
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(submitMock).toHaveBeenCalledTimes(1);
+    expect(submitMock.mock.calls[0][2][0][LOCALITY]).toBe("New Bay");
+    expect(submitMock.mock.calls[0][4]).toEqual(["L1", "L2", "L2a"]);
   });
 
   test("edits survive save, resume and submit", async () => {
@@ -675,7 +728,7 @@ describe("grouped validation", () => {
     const FIN = `${A0}.fin`;
     const store = groupStore();
     store.setValidLocationIDs(["1"]);
-    store.setLocationIDOptions(store.convertToTreeData([{ id: "1" }]));
+    store.setLocationIDOptions(convertToTreeData([{ id: "1" }]));
     store.setLabeledKeywordAllowedKeys(["fin"]);
     store.setLabeledKeywordAllowedPairs({ fin: ["0", "1"] });
     store._uploadedImages = ["a.jpg"];

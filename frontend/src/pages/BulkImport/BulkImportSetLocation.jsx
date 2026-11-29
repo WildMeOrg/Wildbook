@@ -6,18 +6,14 @@ import ThemeContext from "../../ThemeColorProvider";
 import MainButton from "../../components/MainButton";
 import usePostBulkImport from "../../models/bulkImport/usePostBulkImport";
 import { v4 as uuidv4 } from "uuid";
-import { reaction } from "mobx";
+import { comparer, reaction } from "mobx";
 import SuccessModal from "./BulkImportSuccessModal";
 import { useState } from "react";
 import dayjs from "dayjs";
 import FailureModal from "./BulkImportFailureModal";
 import { Suspense, lazy } from "react";
 import { isReadyToImport } from "./bulkImportReady";
-import {
-  expandIds,
-  findNodeByValue,
-  getAllDescendantValues,
-} from "../../utils/treeSelectionFunction";
+import { expandIds } from "../../utils/treeSelectionFunction";
 
 const TreeSelect = lazy(() => import("antd/es/tree-select"));
 
@@ -32,29 +28,33 @@ export const BulkImportSetLocation = observer(({ store }) => {
     dayjs().format("YYYY-MM-DD"),
   );
 
+  // the sheet's locations with their descendants are selected; an edit that leaves that
+  // set as it was (e.g. a locality) keeps the user's own additions
   useEffect(() => {
     const disposer = reaction(
-      () => store.spreadsheetData.map((row) => row["Encounter.locationID"]),
-      // each cell's ID as text, whether the sheet gave a number or a string ("0" is
-      // kept, empty cells are skipped), with its descendants
-      (locationIDs) =>
-        store.setLocationID(
-          expandIds(
-            store.locationIDOptions,
-            locationIDs.map((id) => String(id ?? "")),
+      // each cell's ID as text, once, whether the sheet gave a number or a string ("0"
+      // is kept, empty cells are skipped), with its descendants
+      () =>
+        expandIds(store.locationIDOptions, [
+          ...new Set(
+            store.spreadsheetData.map((row) =>
+              String(row["Encounter.locationID"] ?? ""),
+            ),
           ),
-        ),
-      { fireImmediately: true },
+        ]),
+      (locationIDs) => store.setLocationID(locationIDs),
+      { fireImmediately: true, equals: comparer.structural },
     );
     return () => disposer();
-  }, [store.locationIDOptions]);
+  }, [store]);
 
-  const handleChange = (checkedValues, _labelList, extra) => {
+  const handleChange = (
+    _checkedValues,
+    _labelList,
+    { triggerValue, checked },
+  ) => {
     const newSet = new Set(store.locationID);
-    const { triggerValue, checked } = extra;
-
-    const node = findNodeByValue(store.locationIDOptions, triggerValue);
-    [triggerValue, ...getAllDescendantValues(node)].forEach((v) =>
+    expandIds(store.locationIDOptions, [triggerValue]).forEach((v) =>
       checked ? newSet.add(v) : newSet.delete(v),
     );
     store.setLocationID(Array.from(newSet));

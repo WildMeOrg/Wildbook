@@ -35,7 +35,6 @@ const mockStore = {
   validateSpreadsheet: jest.fn(() => ({ errors: {}, warnings: {} })),
   setValidationErrors: jest.fn(),
   setValidationWarnings: jest.fn(),
-  convertToTreeData: jest.fn((data) => data),
   uploadedImages: [],
   errorPages: new Set(),
   setMinimalFields: jest.fn(),
@@ -636,5 +635,43 @@ describe("EditableDataTable on a real store", () => {
       expect(store.rawData[2][LAT]).toBe("1e1");
       expect(isReadyToImport(store)).toBe(false);
     });
+  });
+
+  test("an edit on page 2 stays on page 2", async () => {
+    const LOCALITY = "Encounter.verbatimLocality";
+    const rows = Array.from(
+      { length: 12 },
+      (_, i) => `2020,Megaptera novaeangliae,L1,place${i}\n`,
+    ).join("");
+    const store = await parse(
+      `Encounter.year,Encounter.genus,Encounter.locationID,${LOCALITY}\n${rows}`,
+      12,
+    );
+    renderWithProviders(<DataTable store={store} />);
+    const pageButton = Array.from(
+      document.querySelectorAll("button.page-link"),
+    ).find((b) => b.textContent === "2");
+    fireEvent.click(pageButton);
+    const firstRowNumber = () =>
+      document.querySelector("tbody tr td").textContent;
+    expect(firstRowNumber()).toBe("11");
+    expect(inputOf(LOCALITY, 0).value).toBe("place10");
+    // two edits: the table registers its first data change and would reset the page on
+    // the next (in a microtask)
+    const edit = async (row, text) => {
+      const input = inputOf(LOCALITY, row);
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: text } });
+      fireEvent.blur(input);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+    await edit(0, "Bay");
+    await edit(1, "Cove");
+    expect(store.rawData[10][LOCALITY]).toBe("Bay");
+    expect(store.rawData[11][LOCALITY]).toBe("Cove");
+    expect(firstRowNumber()).toBe("11");
+    expect(inputOf(LOCALITY, 1).value).toBe("Cove");
   });
 });
