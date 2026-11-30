@@ -1,6 +1,6 @@
 /* eslint-disable react/display-name */
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 jest.mock("mobx-react-lite", () => ({
@@ -175,6 +175,36 @@ describe("IdentifySectionEdit", () => {
       { value: "5", label: "Ind5" },
       { value: "6", label: "Ind6" },
     ]);
+  });
+
+  test("INDIVIDUAL_ID hides Create when the typed id matches an existing individual's alternate id (issue 1760)", async () => {
+    const store = makeStore();
+    store.searchIndividualsByNameAndId.mockResolvedValueOnce({
+      data: {
+        hits: [
+          {
+            id: "uuid-213",
+            displayName: "00000213",
+            names: ["00000213", "00000001"],
+          },
+        ],
+      },
+    });
+
+    render(<IdentifySectionEdit store={store} />);
+
+    await act(async () => {
+      await global.__SEARCH_PROPS__["INDIVIDUAL_ID"].loadOptions("00000001");
+    });
+
+    const { isValidNewOption } = global.__SEARCH_PROPS__["INDIVIDUAL_ID"];
+    const options = [{ value: "uuid-213", label: "00000213" }];
+    expect(isValidNewOption("00000001", [], options)).toBe(false);
+    expect(isValidNewOption(" 00000001 ", [], options)).toBe(false);
+    expect(isValidNewOption("UUID-213", [], options)).toBe(false);
+    expect(isValidNewOption("00000213", [], options)).toBe(false);
+    expect(isValidNewOption("00000002", [], options)).toBe(true);
+    expect(isValidNewOption("  ", [], options)).toBe(false);
   });
 
   test("INDIVIDUAL_ID onChange sets field value", async () => {

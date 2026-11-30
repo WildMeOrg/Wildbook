@@ -9,6 +9,9 @@ import MainButton from "../../components/MainButton";
 
 export const IdentifySectionEdit = observer(({ store }) => {
   const [suggestedId, setSuggestedId] = useState(null);
+  // lowercased ids and names (incl. alternate ids) of individuals seen in search
+  // results; saving one of these reuses that individual, so don't offer Create
+  const [takenIds, setTakenIds] = useState(() => new Set());
 
   useEffect(() => {
     const id = store.getFieldValue("identify", "individualId");
@@ -89,12 +92,31 @@ export const IdentifySectionEdit = observer(({ store }) => {
         options={store.individualOptions}
         loadOptions={async (q) => {
           const resp = await store.searchIndividualsByNameAndId(q);
-          const options = (resp.data.hits || []).map((it) => ({
+          const hits = resp.data.hits || [];
+          setTakenIds((prev) => {
+            const next = new Set(prev);
+            hits.forEach((it) =>
+              [it.id, ...(it.names || [])].forEach(
+                (n) => n != null && next.add(String(n).trim().toLowerCase()),
+              ),
+            );
+            return next;
+          });
+          const options = hits.map((it) => ({
             value: String(it.id),
             label: it.displayName,
           }));
           store.setIndividualOptions(options);
           return options;
+        }}
+        isValidNewOption={(input, selectValue, selectOptions) => {
+          const v = (input || "").trim().toLowerCase();
+          if (!v || takenIds.has(v)) return false;
+          return ![...selectValue, ...selectOptions].some(
+            (o) =>
+              String(o.value).toLowerCase() === v ||
+              String(o.label).toLowerCase() === v,
+          );
         }}
         debounceMs={300}
         minChars={2}
