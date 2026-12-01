@@ -122,6 +122,7 @@
 	 			 	"long":116.040826
  			 }, "locationID":[
 			{ "name":"Komodo", "id":"Komodo", "locationID":[] },
+			{"name": "Lombok", "id": "Lombok", "locationID":[]},
 			{ "name":"Nusa Penida", "id":"Nusa Penida", "locationID":[] },
 		    { "name":"Raja Ampat", "id":"Raja Ampat", "locationID":[] },
             { "name":"Sangalaki", "id":"Sangalaki", "locationID":[] },
