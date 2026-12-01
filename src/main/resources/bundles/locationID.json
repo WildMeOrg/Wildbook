@@ -230,7 +230,16 @@
 			   {"name": "Tofo", "id": "Tofo" }
 		   ] }
 		 ] },
-		   {"name":"Oman","id":"Oman", "locationID":[]},
+		   {"name":"Oman","id":"Oman", "locationID":[
+			{"name": "Al Batinah North", "id": "Al Batinah North", "locationID":[]},
+			{"name": "Al Batinah South", "id": "Al Batinah South", "locationID":[]},
+			{"name": "Al Wusta", "id": "Al Wusta", "locationID":[]},
+			{"name": "Ash Sharqiyah North", "id": "Ash Sharqiyah North", "locationID":[]},
+			{"name": "Ash Sharqiyah South", "id": "Ash Sharqiyah South", "locationID":[]},
+			{"name": "Dhofar", "id": "Dhofar", "locationID":[]},
+			{"name": "Musandam", "id": "Musandam", "locationID":[]},
+			{"name": "Muscat", "id": "Muscat", "locationID":[]}
+		   ]},
 		   {"name":"Pakistan","id":"Pakistan","locationID":[
 			   { "name":"PAKISTAN - North", "id":"PAKISTAN - North", "locationID":[] }
 		 ]},
@@ -255,7 +264,9 @@
 		{"name": "Ilha da Trindade", "id": "Ilha da Trindade", "locationID":[]},
 		{ "name":"Rio de Janeiro, Arraial do Cabo", "id":"Rio de Janeiro, Arraial do Cabo", "locationID":[] }
 	] },
-	{ "name":"South Africa", "id":"South Africa", "locationID":[] },
+	{ "name":"South Africa", "id":"South Africa", "locationID":[
+		{"name": "Zingela Nature Reserve", "id": "Zingela Nature Reserve", "locationID":[]}
+	] },
 	{ "name":"Australia", "id":"Australia", "locationID":[
 		{ "name":"New South Wales", "id":"New South Wales", "locationID":[
 				{ "name":"Byron Bay", "id":"Byron Bay", "locationID":[] },
