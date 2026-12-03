@@ -14,6 +14,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 
 import javax.jdo.Query;
 
+import org.apache.commons.lang3.StringEscapeUtils;
 import org.apache.commons.lang3.builder.ToStringBuilder;
 
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -5130,7 +5131,7 @@ public class Encounter extends Base implements java.io.Serializable {
         rtn.put("success", true);
         rtn.put("statusCode", 200);
         this.setDWCDateLastModified();
-        this._log(resArr);
+        this._log(resArr, user);
         this.setSkipAutoIndexing(false);
         // explicitly reindex since postStore fired while skipAutoIndexing was true;
         // enqueueAclReindex honors the global skipAutoIndexing guard
@@ -5717,9 +5718,12 @@ public class Encounter extends Base implements java.io.Serializable {
     that is yet to be written. this can serve as an idea of some things which might be
     desirable to support in general logging. take with a grain of salt.
  */
-    public void _log(org.json.JSONArray arr) {
+    public void _log(org.json.JSONArray arr, User user) {
         if ((arr == null) || (arr.length() == 0)) return;
         String actionId = Util.generateUUID();
+        String userName = (user == null) ? null : user.getDisplayName();
+        // display names are user-controlled, so escape before they go into the history html
+        String who = (userName == null) ? "" : StringEscapeUtils.escapeHtml4(userName) + " ";
         for (int i = 0; i < arr.length(); i++) {
             if (arr.optJSONObject(i) == null) continue;
             org.json.JSONObject p = arr.getJSONObject(i).optJSONObject("_patch");
@@ -5730,12 +5734,11 @@ public class Encounter extends Base implements java.io.Serializable {
             if (p.has("value") && !p.isNull("value")) value = p.get("value");
             String logMessage = "modified by PATCH op=" + op + ", path " + path + " with value: " +
                 ((value == null) ? "NULL" : value.toString());
-            _log2(null, null, null, "Encounter", this.getId(), actionId, logMessage);
+            _log2(null, userName, null, "Encounter", this.getId(), actionId, logMessage);
             // legacy "audit log" (aka some random comment)
-            // TODO really need to add the user/who part here
             this.addComments("<p class=\"patch\" data-action-id=\"" + actionId + "\" data-op=\"" +
-                op + "\" data-path=\"" + path + "\"><i>" + Util.prettyTimeStamp() +
-                "</i> modified <b>" + path + "</b> with operation <b>" + op + "</b>" + ((value ==
+                op + "\" data-path=\"" + path + "\"><i>" + Util.prettyTimeStamp() + "</i> " + who +
+                "modified <b>" + path + "</b> with operation <b>" + op + "</b>" + ((value ==
                 null) ? "" : " and value <b>" + value.toString() + "</b>") + "</p>");
         }
     }
