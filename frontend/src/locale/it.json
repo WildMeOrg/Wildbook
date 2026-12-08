@@ -8,7 +8,7 @@
   "LOGIN_FORGOT_PASSWORD": "Password dimenticata?",
   "LOGIN_NEW_TO_WILDBOOK": "Nuovo su Wildbook?",
   "LOGIN_REQUEST_ACCOUNT": "Richiedi un account",
-  "LOGIN_INVALID_EMAIL_OR_PASSWORD": "Email o password non validi",
+  "LOGIN_INVALID_USERNAME_OR_PASSWORD": "Nome utente o password non validi",
   "LOGIN_LOGIN": "Accedi",
   "LOGIN_LOGOUT": "Esci",
   "MENU_LEARN_ABOUTWILDBOOK": "Informazioni su Wildbook",

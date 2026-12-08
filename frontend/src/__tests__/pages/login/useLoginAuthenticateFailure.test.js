@@ -38,7 +38,9 @@ describe("useLogin - Failed Authentication", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText("Invalid email or password")).toBeInTheDocument();
+      expect(
+        screen.getByText("Invalid username or password"),
+      ).toBeInTheDocument();
     });
   });
 });
