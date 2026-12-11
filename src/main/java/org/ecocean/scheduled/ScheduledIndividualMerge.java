@@ -60,11 +60,15 @@ public class ScheduledIndividualMerge extends WildbookScheduledTask {
             try {
                 System.out.println(
                     "MergeIndividual task is within execution time. Trying to merge individuals.");
-                primaryIndividual.mergeIndividual(secondaryIndividual, initiatorName, myShepherd);
-                myShepherd.updateDBTransaction();
                 MarkedIndividual tempSecondaryIndividual = secondaryIndividual;
-                // avoiding a foreign key error
+                // avoiding a foreign key error. this has to happen before mergeIndividual, which
+                // deletes every scheduled merge still pointing at the secondary individual: while
+                // this task points at it, that includes this task, and writing to it afterwards
+                // throws before the secondary individual is thrown away
                 this.secondaryIndividual = null;
+                myShepherd.updateDBTransaction();
+                primaryIndividual.mergeIndividual(tempSecondaryIndividual, initiatorName,
+                    myShepherd);
                 myShepherd.updateDBTransaction();
                 myShepherd.throwAwayMarkedIndividual(tempSecondaryIndividual);
             } catch (Exception e) {
