@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import javax.jdo.JDOHelper;
 
 import org.ecocean.MarkedIndividual;
 import org.ecocean.shepherd.core.Shepherd;
@@ -57,10 +58,10 @@ public class ScheduledIndividualMerge extends WildbookScheduledTask {
     private void mergeIndividuals(MarkedIndividual primaryIndividual,
         MarkedIndividual secondaryIndividual, Shepherd myShepherd) {
         if (primaryIndividual != null && secondaryIndividual != null) {
+            MarkedIndividual tempSecondaryIndividual = secondaryIndividual;
             try {
                 System.out.println(
                     "MergeIndividual task is within execution time. Trying to merge individuals.");
-                MarkedIndividual tempSecondaryIndividual = secondaryIndividual;
                 // avoiding a foreign key error. this has to happen before mergeIndividual, which
                 // deletes every scheduled merge still pointing at the secondary individual: while
                 // this task points at it, that includes this task, and writing to it afterwards
@@ -72,6 +73,10 @@ public class ScheduledIndividualMerge extends WildbookScheduledTask {
                 myShepherd.updateDBTransaction();
                 myShepherd.throwAwayMarkedIndividual(tempSecondaryIndividual);
             } catch (Exception e) {
+                // keep a failed merge pointing at the individual it was meant to merge
+                if (!JDOHelper.isDeleted(tempSecondaryIndividual)) {
+                    this.secondaryIndividual = tempSecondaryIndividual;
+                }
                 System.out.println(
                     "[ERROR]: Could not perform automatic mergeIndividuals action with ScheduledIndividualMerge.");
                 e.printStackTrace();

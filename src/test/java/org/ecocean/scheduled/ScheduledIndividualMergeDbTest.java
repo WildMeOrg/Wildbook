@@ -33,6 +33,8 @@ class ScheduledIndividualMergeDbTest {
     static String primaryId;
     static String secondaryId;
     static String taskId;
+    static String completedPrimaryId;
+    static String completedTaskId;
 
     @BeforeAll
     static void setUp() throws Exception {
@@ -49,12 +51,17 @@ class ScheduledIndividualMergeDbTest {
         Shepherd sh = new Shepherd("context0", props);
         MarkedIndividual primary;
         MarkedIndividual secondary;
+        MarkedIndividual completedPrimary;
+        MarkedIndividual completedSecondary;
         try {
             sh.beginDBTransaction();
             primary = storeIndividual(sh, "Primary");
             secondary = storeIndividual(sh, "Secondary");
             primaryId = primary.getId();
             secondaryId = secondary.getId();
+            completedPrimary = storeIndividual(sh, "CompletedPrimary");
+            completedSecondary = storeIndividual(sh, "CompletedSecondary");
+            completedPrimaryId = completedPrimary.getId();
             sh.commitDBTransaction();
         } catch (Exception e) {
             sh.rollbackDBTransaction();
@@ -66,6 +73,13 @@ class ScheduledIndividualMergeDbTest {
                 System.currentTimeMillis(), "researcher");
             assertTrue(sh.storeNewScheduledIndividualMerge(task));
             taskId = task.getId();
+
+            // a merge that already ran keeps its row, like denied merges do
+            ScheduledIndividualMerge completed = new ScheduledIndividualMerge(completedPrimary,
+                completedSecondary, System.currentTimeMillis(), "researcher");
+            completed.setTaskComplete();
+            assertTrue(sh.storeNewScheduledIndividualMerge(completed));
+            completedTaskId = completed.getId();
         } finally {
             sh.closeDBTransaction();
         }
@@ -118,6 +132,34 @@ class ScheduledIndividualMergeDbTest {
             assertNotNull(task, "the running task should not delete itself");
             assertTrue(task.isTaskComplete());
             assertNull(((ScheduledIndividualMerge)task).getSecondaryIndividual());
+        } finally {
+            check.rollbackDBTransaction();
+            check.closeDBTransaction();
+        }
+    }
+
+    @Test void throwingAwayAnIndividualRemovesMergesThatPointAtIt() {
+        Shepherd sh = new Shepherd("context0");
+
+        sh.setAction("ScheduledIndividualMergeDbTest.throwAway");
+        sh.beginDBTransaction();
+        try {
+            MarkedIndividual indiv = sh.getMarkedIndividual(completedPrimaryId);
+            Encounter enc = indiv.getEncounters().get(0);
+            indiv.removeEncounter(enc);
+            enc.setIndividual(null);
+            sh.throwAwayMarkedIndividual(indiv);
+            sh.commitDBTransaction();
+        } finally {
+            sh.closeDBTransaction();
+        }
+
+        Shepherd check = new Shepherd("context0");
+        check.setAction("ScheduledIndividualMergeDbTest.throwAway.check");
+        check.beginDBTransaction();
+        try {
+            assertNull(check.getMarkedIndividual(completedPrimaryId));
+            assertNull(check.getWildbookScheduledTask(completedTaskId));
         } finally {
             check.rollbackDBTransaction();
             check.closeDBTransaction();

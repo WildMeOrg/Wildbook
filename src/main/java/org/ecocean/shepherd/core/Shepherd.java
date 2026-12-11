@@ -502,8 +502,26 @@ public class Shepherd {
      * @see MarkedIndividual
      */
     public void throwAwayMarkedIndividual(MarkedIndividual bye_bye_sharky) {
+        throwAwayScheduledIndividualMergesFor(bye_bye_sharky);
         bye_bye_sharky.opensearchUnindexQuiet();
         pm.deletePersistent(bye_bye_sharky);
+    }
+
+    // completed and denied merges keep their foreign keys to both individuals, so they have to go
+    // before the individual does
+    private void throwAwayScheduledIndividualMergesFor(MarkedIndividual indiv) {
+        Query q = pm.newQuery(ScheduledIndividualMerge.class,
+            "primaryIndividual == indiv || secondaryIndividual == indiv");
+
+        q.declareParameters("org.ecocean.MarkedIndividual indiv");
+        try {
+            Collection<?> merges = (Collection<?>)q.execute(indiv);
+            for (Object merge : new ArrayList<Object>(merges)) {
+                if (!JDOHelper.isDeleted(merge)) pm.deletePersistent(merge);
+            }
+        } finally {
+            q.closeAll();
+        }
     }
 
     public Encounter getEncounter(String num) {
