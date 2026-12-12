@@ -43,7 +43,9 @@
 				{"name": "Djibouti", "id": "Djibouti", "locationID":[]},
 				{"name": "Eritrea", "id":"Eritrea", "locationID":[]},
 				{"name": "Ethiopia", "id": "Ethiopia", "locationID":[]},
-				{"name": "Kenya", "id": "Kenya", "locationID":[]},
+				{"name": "Kenya", "id": "Kenya", "locationID":[
+					{"name": "Masai Mara National Reserve", "id": "Masai Mara National Reserve", "locationID":[]}
+				]},
 				{"name": "Rwanda", "id": "Rwanda", "locationID":[]},
 				{"name": "Somalia", "id": "Somalia", "locationID":[]},
 				{"name": "Somaliland", "id": "Somaliland", "locationID":[]},
