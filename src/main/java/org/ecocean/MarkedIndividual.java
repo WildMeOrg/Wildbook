@@ -20,7 +20,6 @@ import org.apache.commons.lang3.builder.ToStringBuilder;
 import org.apache.commons.lang3.StringUtils;
 import org.ecocean.genetics.*;
 import org.ecocean.media.MediaAsset;
-import org.ecocean.scheduled.ScheduledIndividualMerge;
 import org.ecocean.security.Collaboration;
 import org.ecocean.servlet.ServletUtilities;
 import org.ecocean.shepherd.core.Shepherd;
@@ -2948,21 +2947,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
                 member.setMarkedIndividual(this);
                 myShepherd.updateDBTransaction();
             }
-        }
-        // check for a ScheduledIndividualMerge that may have other
-        String filter =
-            "select from org.ecocean.scheduled.ScheduledIndividualMerge where primaryIndividual.individualID =='"
-            + other.getIndividualID() + "' || secondaryIndividual.individualID == '" +
-            other.getIndividualID() + "'";
-        Query q = myShepherd.getPM().newQuery(filter);
-        Collection cTemp = (Collection)q.execute();
-        ArrayList<ScheduledIndividualMerge> c = new ArrayList<ScheduledIndividualMerge>(cTemp);
-        q.closeAll();
-        ArrayList<ScheduledIndividualMerge> merges = new ArrayList<ScheduledIndividualMerge>(c);
-        // throw out any scheduled merge related to this individual as it is now being merged.
-        for (ScheduledIndividualMerge merge : merges) {
-            myShepherd.getPM().deletePersistent(merge);
-            myShepherd.updateDBTransaction();
         }
         refreshDependentProperties();
         // merge moved every encounter from other -> this (per-encounter hooks already fired via

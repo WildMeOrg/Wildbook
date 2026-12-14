@@ -1,25 +1,28 @@
 package org.ecocean.scheduled;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mockStatic;
 
 import java.util.Properties;
 import org.ecocean.CommonConfiguration;
 import org.ecocean.Encounter;
 import org.ecocean.MarkedIndividual;
+import org.ecocean.OpenSearch;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.shepherd.core.TestPMFUtil;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * Runs a scheduled merge through real DataNucleus against real Postgres. mergeIndividual deletes
- * every scheduled merge still pointing at the secondary individual, which used to include the
- * running task itself, so the task threw before the secondary individual was thrown away and
- * left it behind with no encounters (#1893).
+ * Runs a scheduled merge through real DataNucleus against real Postgres. Throwing the secondary
+ * individual away deletes the scheduled merges that point at it, which used to include the running
+ * task itself, so the task threw before the secondary individual was gone and left it behind with
+ * no encounters (#1893).
  */
 @Testcontainers
 class ScheduledIndividualMergeDbTest {
@@ -91,6 +94,12 @@ class ScheduledIndividualMergeDbTest {
     }
 
     // skip auto indexing so no IndexingManager worker PMs keep transactions open past tearDown
+    private static void skipIndexing(MarkedIndividual indiv) {
+        if (indiv == null) return;
+        indiv.setSkipAutoIndexing(true);
+        for (Encounter enc : indiv.getEncounters()) enc.setSkipAutoIndexing(true);
+    }
+
     private static MarkedIndividual storeIndividual(Shepherd sh, String name) {
         Encounter enc = new Encounter();
 
@@ -107,14 +116,16 @@ class ScheduledIndividualMergeDbTest {
 
         sh.setAction("ScheduledIndividualMergeDbTest");
         sh.beginDBTransaction();
-        try {
+        try (MockedStatic<OpenSearch> os = mockStatic(OpenSearch.class)) {
             ScheduledIndividualMerge task =
                 (ScheduledIndividualMerge)sh.getWildbookScheduledTask(taskId);
             assertNotNull(task);
+            skipIndexing(task.getPrimaryIndividual());
+            skipIndexing(task.getSecondaryIndividual());
             task.execute(sh);
             sh.commitDBTransaction();
         } finally {
-            sh.closeDBTransaction();
+            sh.rollbackAndClose();
         }
 
         Shepherd check = new Shepherd("context0");
@@ -143,15 +154,16 @@ class ScheduledIndividualMergeDbTest {
 
         sh.setAction("ScheduledIndividualMergeDbTest.throwAway");
         sh.beginDBTransaction();
-        try {
+        try (MockedStatic<OpenSearch> os = mockStatic(OpenSearch.class)) {
             MarkedIndividual indiv = sh.getMarkedIndividual(completedPrimaryId);
+            skipIndexing(indiv);
             Encounter enc = indiv.getEncounters().get(0);
             indiv.removeEncounter(enc);
             enc.setIndividual(null);
             sh.throwAwayMarkedIndividual(indiv);
             sh.commitDBTransaction();
         } finally {
-            sh.closeDBTransaction();
+            sh.rollbackAndClose();
         }
 
         Shepherd check = new Shepherd("context0");

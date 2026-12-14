@@ -54,7 +54,6 @@ export default function MergeMessages({
               id="MERGE_COMPLETE_MESSAGE"
               values={{
                 indv1: data.primaryIndividualName,
-                indv2: data.secondaryIndividualName,
                 initiator: data.initiator,
                 mergeDate: data.mergeExecutionDate,
                 bold: (chunks) => <strong>{chunks}</strong>,

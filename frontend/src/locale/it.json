@@ -122,7 +122,7 @@
   "MERGE_PENDING_MESSAGE": "La fusione di <bold>{indv2}</bold> in <bold>{indv1}</bold> è stata avviata. Data di completamento automatico: <bold>{mergeDate}</bold>, esecuzione ritardata di 2 settimane.",
   "MERGE_DENIED_MESSAGE": "Una fusione di <bold>{indv2}</bold> in <bold>{indv1}</bold> è stata <bold>negata</bold>. Iniziata da <bold>{initiator}</bold>. Negata dall'utente: <bold>{deniedBy}</bold>",
   "DISMISS": "Scarta",
-  "MERGE_COMPLETE_MESSAGE": "Una fusione di <bold>{indv2}</bold> in <bold>{indv1}</bold> è stata <bold>completata</bold>. Iniziata da <bold>{initiator}</bold>. Data di completamento: <bold>{mergeDate}</bold>",
+  "MERGE_COMPLETE_MESSAGE": "Una fusione in <bold>{indv1}</bold> è stata <bold>completata</bold>. Iniziata da <bold>{initiator}</bold>. Data di completamento: <bold>{mergeDate}</bold>",
   "BANNER_ALERT": "Wildbook sta cambiando look! Grazie per la tua pazienza mentre apportiamo queste modifiche.",
   "ERROR_PAGE_NOT_FOUND": "Pagina Non Trovata",
   "ERROR_PAGE_NOT_FOUND_DESC": "La pagina che stai cercando non esiste. Potrebbe essere stata spostata o eliminata. Torna alla home page.",
