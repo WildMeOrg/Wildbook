@@ -143,6 +143,12 @@ new_message.append("<html><body>");
 
 <p><strong><%=props.getProperty("thankYou") %></strong></p>
 
+<% if (Boolean.TRUE.equals(request.getAttribute("taxonomyNotSaved"))) { %>
+  <div class="alert alert-warning" role="alert">
+    <%=org.apache.commons.lang3.StringEscapeUtils.escapeHtml4(props.getProperty("taxonomyNotSaved"))%>
+  </div>
+<% } %>
+
 <p><strong><%=props.getProperty("confirmFilesOK") %>:</strong> <%=filesOKMessage %></p>
 <p><strong><%=props.getProperty("confirmFilesBad") %>:</strong> <%=filesBadMessage %></p>
 
