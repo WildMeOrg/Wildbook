@@ -289,6 +289,14 @@ if(request.getUserPrincipal()!=null){
                                 },
                                 {
                                     wildcard: {
+                                        encounterAlternateIds: {
+                                            value: '*' + query + '*',
+                                            case_insensitive: true
+                                        }
+                                    }
+                                },
+                                {
+                                    wildcard: {
                                         id: {
                                             value: '*' + query + '*',
                                             case_insensitive: true
