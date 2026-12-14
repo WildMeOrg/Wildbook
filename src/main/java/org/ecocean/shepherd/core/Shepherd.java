@@ -517,6 +517,7 @@ public class Shepherd {
         q.declareParameters("org.ecocean.MarkedIndividual indiv");
         try {
             Collection<?> merges = (Collection<?>)q.execute(indiv);
+            if (merges == null) return;
             for (Object obj : new ArrayList<Object>(merges)) {
                 if (JDOHelper.isDeleted(obj)) continue;
                 ScheduledIndividualMerge merge = (ScheduledIndividualMerge)obj;
