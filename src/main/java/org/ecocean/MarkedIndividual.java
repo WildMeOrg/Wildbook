@@ -2916,6 +2916,7 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     }
 
     // Need request to record which user did it
+    // commits nothing itself: the caller commits the whole merge, or rolls all of it back
     public void mergeIndividual(MarkedIndividual other, String username, Shepherd myShepherd) {
         for (Encounter enc : other.getEncounters()) {
             other.removeEncounter(enc);
@@ -2931,11 +2932,9 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
                 if (rel.getMarkedIndividualName1().equals(other.getIndividualID())) {
                     rel.setIndividual1(this);
                     rel.setMarkedIndividualName1(this.getIndividualID());
-                    myShepherd.updateDBTransaction();
                 } else if (rel.getMarkedIndividualName2().equals(other.getIndividualID())) {
                     rel.setIndividual2(this);
                     rel.setMarkedIndividualName2(this.getIndividualID());
-                    myShepherd.updateDBTransaction();
                 }
             }
         }
@@ -2945,7 +2944,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
                 Membership member = unit.getMembershipForMarkedIndividual(other);
                 member.removeMarkedIndividual();
                 member.setMarkedIndividual(this);
-                myShepherd.updateDBTransaction();
             }
         }
         refreshDependentProperties();

@@ -66,9 +66,9 @@ public class ScheduledIndividualMerge extends WildbookScheduledTask {
         primaryIndividual.mergeIndividual(secondaryIndividual, initiatorName, myShepherd);
         // throwAwayMarkedIndividual deletes the scheduled merges that still point at the
         // individual, so this task lets go of it first. execute() commits the null, the delete
-        // and the completed state together, and rolls back what isn't committed yet if anything
-        // here throws (mergeIndividual commits on its own when it moves relationships or social
-        // units). a failed task keeps its secondary individual, so the next run retries it
+        // and the completed state together with the rest of the merge, and rolls all of it back
+        // if anything here throws. a failed task keeps its secondary individual, so the next run
+        // retries it
         this.secondaryIndividual = null;
         myShepherd.throwAwayMarkedIndividual(secondaryIndividual);
     }

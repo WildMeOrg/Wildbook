@@ -7,6 +7,7 @@ import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.spy;
 
+import java.util.List;
 import java.util.Properties;
 import org.ecocean.CommonConfiguration;
 import org.ecocean.Encounter;
@@ -15,6 +16,7 @@ import org.ecocean.OpenSearch;
 import org.ecocean.StartupWildbook;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.shepherd.core.TestPMFUtil;
+import org.ecocean.social.Relationship;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
@@ -164,6 +166,7 @@ class ScheduledIndividualMergeDbTest {
         String failPrimaryId;
         String failSecondaryId;
         String failTaskId;
+        String failSecondaryIndividualId;
         Shepherd setup = new Shepherd("context0");
         setup.setAction("ScheduledIndividualMergeDbTest.fail.setup");
         try {
@@ -172,6 +175,10 @@ class ScheduledIndividualMergeDbTest {
             MarkedIndividual secondary = storeIndividual(setup, "FailSecondary");
             failPrimaryId = primary.getId();
             failSecondaryId = secondary.getId();
+            failSecondaryIndividualId = secondary.getIndividualID();
+            // mergeIndividual used to commit as soon as it moved a relationship
+            MarkedIndividual partner = storeIndividual(setup, "FailPartner");
+            setup.getPM().makePersistent(new Relationship("social", secondary, partner));
             setup.commitDBTransaction();
             ScheduledIndividualMerge task = new ScheduledIndividualMerge(primary, secondary,
                 System.currentTimeMillis() - 1, "researcher");
@@ -209,6 +216,9 @@ class ScheduledIndividualMergeDbTest {
             assertNotNull(secondary);
             assertEquals(1, secondary.getEncounters().size());
             assertEquals(1, check.getMarkedIndividual(failPrimaryId).getEncounters().size());
+            List<Relationship> rels =
+                check.getAllRelationshipsForMarkedIndividual(failSecondaryIndividualId);
+            assertEquals(1, rels.size(), "the relationship should still point at the secondary");
         } finally {
             check.rollbackDBTransaction();
             check.closeDBTransaction();
