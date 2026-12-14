@@ -60,7 +60,6 @@ describe("MergeMessages Component", () => {
         taskId: "task-456",
         notificationType: "mergeComplete",
         primaryIndividualName: "Alice",
-        secondaryIndividualName: "Bob",
         initiator: "Admin",
         mergeExecutionDate: "2024-03-12",
         ownedByMe: "false",

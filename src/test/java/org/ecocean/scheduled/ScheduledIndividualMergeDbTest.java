@@ -1,30 +1,43 @@
 package org.ecocean.scheduled;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.spy;
 
 import java.util.Properties;
 import org.ecocean.CommonConfiguration;
 import org.ecocean.Encounter;
 import org.ecocean.MarkedIndividual;
 import org.ecocean.OpenSearch;
+import org.ecocean.StartupWildbook;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.shepherd.core.TestPMFUtil;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
+import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * Runs a scheduled merge through real DataNucleus against real Postgres. Throwing the secondary
- * individual away deletes the scheduled merges that point at it, which used to include the running
- * task itself, so the task threw before the secondary individual was gone and left it behind with
- * no encounters (#1893).
+ * Runs scheduled merges the way the scheduler thread does, through real DataNucleus against real
+ * Postgres. Merging used to delete every scheduled merge pointing at the secondary individual,
+ * including the running task, so the task threw before the secondary individual was thrown away
+ * and left it behind with no encounters (#1893). The cleanup now lives in throwAwayMarkedIndividual
+ * and the running task lets go of the secondary individual first. The tests run in order because
+ * the scheduler runs every pending task, so the failing merge is only scheduled once the first
+ * one is done.
  */
 @Testcontainers
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class ScheduledIndividualMergeDbTest {
     @Container
     static PostgreSQLContainer<?> postgres =
@@ -93,7 +106,8 @@ class ScheduledIndividualMergeDbTest {
         TestPMFUtil.closePMF("context0");
     }
 
-    // skip auto indexing so no IndexingManager worker PMs keep transactions open past tearDown
+    // skip auto indexing so no IndexingManager worker PMs keep transactions open past tearDown.
+    // the scheduler loads these same instances, since one PersistenceManager holds one per object
     private static void skipIndexing(MarkedIndividual indiv) {
         if (indiv == null) return;
         indiv.setSkipAutoIndexing(true);
@@ -111,19 +125,16 @@ class ScheduledIndividualMergeDbTest {
         return indiv;
     }
 
-    @Test void executeMergesEncountersAndThrowsAwaySecondary() {
+    // unindexing a thrown away object builds a real OpenSearch and runs it in the background
+    @Test @Order(1) void executeMergesEncountersAndThrowsAwaySecondary() {
         Shepherd sh = new Shepherd("context0");
 
         sh.setAction("ScheduledIndividualMergeDbTest");
-        sh.beginDBTransaction();
-        try (MockedStatic<OpenSearch> os = mockStatic(OpenSearch.class)) {
-            ScheduledIndividualMerge task =
-                (ScheduledIndividualMerge)sh.getWildbookScheduledTask(taskId);
-            assertNotNull(task);
-            skipIndexing(task.getPrimaryIndividual());
-            skipIndexing(task.getSecondaryIndividual());
-            task.execute(sh);
-            sh.commitDBTransaction();
+        try (MockedStatic<OpenSearch> os = mockStatic(OpenSearch.class);
+        MockedConstruction<OpenSearch> oc = mockConstruction(OpenSearch.class)) {
+            skipIndexing(sh.getMarkedIndividual(primaryId));
+            skipIndexing(sh.getMarkedIndividual(secondaryId));
+            StartupWildbook.runScheduledTasks(sh);
         } finally {
             sh.rollbackAndClose();
         }
@@ -149,12 +160,68 @@ class ScheduledIndividualMergeDbTest {
         }
     }
 
-    @Test void throwingAwayAnIndividualRemovesMergesThatPointAtIt() {
+    @Test @Order(2) void failedMergeRollsBackAndKeepsTheTaskPending() throws Exception {
+        String failPrimaryId;
+        String failSecondaryId;
+        String failTaskId;
+        Shepherd setup = new Shepherd("context0");
+        setup.setAction("ScheduledIndividualMergeDbTest.fail.setup");
+        try {
+            setup.beginDBTransaction();
+            MarkedIndividual primary = storeIndividual(setup, "FailPrimary");
+            MarkedIndividual secondary = storeIndividual(setup, "FailSecondary");
+            failPrimaryId = primary.getId();
+            failSecondaryId = secondary.getId();
+            setup.commitDBTransaction();
+            ScheduledIndividualMerge task = new ScheduledIndividualMerge(primary, secondary,
+                System.currentTimeMillis() - 1, "researcher");
+            assertTrue(setup.storeNewScheduledIndividualMerge(task));
+            failTaskId = task.getId();
+        } finally {
+            setup.rollbackAndClose();
+        }
+
+        Shepherd sh = spy(new Shepherd("context0"));
+        sh.setAction("ScheduledIndividualMergeDbTest.fail");
+        doThrow(new RuntimeException("throwing away failed")).when(sh)
+            .throwAwayMarkedIndividual(any(MarkedIndividual.class));
+        try (MockedStatic<OpenSearch> os = mockStatic(OpenSearch.class);
+        MockedConstruction<OpenSearch> oc = mockConstruction(OpenSearch.class)) {
+            skipIndexing(sh.getMarkedIndividual(failPrimaryId));
+            skipIndexing(sh.getMarkedIndividual(failSecondaryId));
+            StartupWildbook.runScheduledTasks(sh);
+        } finally {
+            sh.rollbackAndClose();
+        }
+
+        Shepherd check = new Shepherd("context0");
+        check.setAction("ScheduledIndividualMergeDbTest.fail.check");
+        check.beginDBTransaction();
+        try {
+            ScheduledIndividualMerge task =
+                (ScheduledIndividualMerge)check.getWildbookScheduledTask(failTaskId);
+            assertNotNull(task);
+            assertFalse(task.isTaskComplete(), "a failed merge should stay pending");
+            assertNotNull(task.getSecondaryIndividual(),
+                "a failed merge should keep the individual it was meant to merge");
+
+            MarkedIndividual secondary = check.getMarkedIndividual(failSecondaryId);
+            assertNotNull(secondary);
+            assertEquals(1, secondary.getEncounters().size());
+            assertEquals(1, check.getMarkedIndividual(failPrimaryId).getEncounters().size());
+        } finally {
+            check.rollbackDBTransaction();
+            check.closeDBTransaction();
+        }
+    }
+
+    @Test @Order(3) void throwingAwayAnIndividualRemovesMergesThatPointAtIt() {
         Shepherd sh = new Shepherd("context0");
 
         sh.setAction("ScheduledIndividualMergeDbTest.throwAway");
         sh.beginDBTransaction();
-        try (MockedStatic<OpenSearch> os = mockStatic(OpenSearch.class)) {
+        try (MockedStatic<OpenSearch> os = mockStatic(OpenSearch.class);
+        MockedConstruction<OpenSearch> oc = mockConstruction(OpenSearch.class)) {
             MarkedIndividual indiv = sh.getMarkedIndividual(completedPrimaryId);
             skipIndexing(indiv);
             Encounter enc = indiv.getEncounters().get(0);
