@@ -502,8 +502,32 @@ public class Shepherd {
      * @see MarkedIndividual
      */
     public void throwAwayMarkedIndividual(MarkedIndividual bye_bye_sharky) {
+        throwAwayScheduledIndividualMergesFor(bye_bye_sharky);
         bye_bye_sharky.opensearchUnindexQuiet();
         pm.deletePersistent(bye_bye_sharky);
+    }
+
+    // every scheduled merge (pending, completed or denied) keeps its foreign keys to both
+    // individuals, so they have to go before the individual does. a running merge lets go of its
+    // secondary individual before throwing it away, and is kept
+    private void throwAwayScheduledIndividualMergesFor(MarkedIndividual indiv) {
+        Query q = pm.newQuery(ScheduledIndividualMerge.class,
+            "primaryIndividual == indiv || secondaryIndividual == indiv");
+
+        q.declareParameters("org.ecocean.MarkedIndividual indiv");
+        try {
+            Collection<?> merges = (Collection<?>)q.execute(indiv);
+            if (merges == null) return;
+            for (Object obj : new ArrayList<Object>(merges)) {
+                if (JDOHelper.isDeleted(obj)) continue;
+                ScheduledIndividualMerge merge = (ScheduledIndividualMerge)obj;
+                if (merge.getPrimaryIndividual() != indiv &&
+                    merge.getSecondaryIndividual() != indiv) continue;
+                pm.deletePersistent(merge);
+            }
+        } finally {
+            q.closeAll();
+        }
     }
 
     public Encounter getEncounter(String num) {

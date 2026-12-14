@@ -476,20 +476,28 @@ public class StartupWildbook implements ServletContextListener {
                 Shepherd myShepherd = new Shepherd(context);
                 myShepherd.setAction("WildbookScheduledTaskThread");
                 try {
-                    ArrayList<WildbookScheduledTask> scheduledTasks =
-                    myShepherd.getAllIncompleteWildbookScheduledTasks();
-                    for (WildbookScheduledTask scheduledTask : scheduledTasks) {
-                        if (scheduledTask.isTaskEligibleForExecution()) {
-                            scheduledTask.execute(myShepherd);
-                        }
-                    }
+                    runScheduledTasks(myShepherd);
                 } catch (Exception e) {
-                    myShepherd.rollbackAndClose();
                     e.printStackTrace();
+                } finally {
+                    // each task commits its own work, so whatever is left open here is empty
+                    myShepherd.rollbackAndClose();
                 }
-                myShepherd.closeDBTransaction();
             }
         }, 0, 1, TimeUnit.HOURS);
+    }
+
+    // a task's execute() commits its work or rolls it back, which only works inside a transaction:
+    // without one every write is committed on its own as it happens
+    public static void runScheduledTasks(Shepherd myShepherd) {
+        myShepherd.beginDBTransaction();
+        ArrayList<WildbookScheduledTask> scheduledTasks =
+            myShepherd.getAllIncompleteWildbookScheduledTasks();
+        for (WildbookScheduledTask scheduledTask : scheduledTasks) {
+            if (scheduledTask.isTaskEligibleForExecution()) {
+                scheduledTask.execute(myShepherd);
+            }
+        }
     }
 
     /**

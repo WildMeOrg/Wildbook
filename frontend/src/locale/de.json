@@ -122,7 +122,7 @@
   "MERGE_PENDING_MESSAGE": "Die Zusammenführung von <bold>{indv2}</bold> in <bold>{indv1}</bold> wurde eingeleitet. Auto Datum der Fertigstellung: <bold>{mergeDate}</bold>, 2 Wochen verzögerte Ausführung.",
   "MERGE_DENIED_MESSAGE": "Eine Zusammenführung von <bold>{indv2}</bold> in <bold>{indv1}</bold> wurde <bold>abgelehnt</bold>. Initiated by <bold>{initiator}</bold>. Verweigert durch Benutzer: <bold>{deniedBy}</bold> ",
   "DISMISS": "Dismiss",
-  "MERGE_COMPLETE_MESSAGE": "Eine Zusammenführung von <bold>{indv2}</bold> in <bold>{indv1}</bold> wurde <bold>abgeschlossen</bold>. Initiiert von <bold>{initiator}</bold>. Datum der Fertigstellung: <bold>{mergeDate}</bold>",
+  "MERGE_COMPLETE_MESSAGE": "Eine Zusammenführung in <bold>{indv1}</bold> wurde <bold>abgeschlossen</bold>. Initiiert von <bold>{initiator}</bold>. Datum der Fertigstellung: <bold>{mergeDate}</bold>",
   "BANNER_ALERT": "Wildbook bekommt ein neues Aussehen! Wir danken Ihnen für Ihre Geduld, während wir diese Änderungen vornehmen.",
   "ERROR_PAGE_NOT_FOUND": "Seite nicht gefunden",
   "ERROR_PAGE_NOT_FOUND_DESC": "Die Seite, die Sie suchen, existiert nicht. Sie wurde möglicherweise verschoben oder gelöscht. Gehen Sie zurück zur Startseite.",
