@@ -1935,6 +1935,8 @@ public class OpenSearch {
             }
             JSONObject clean = new JSONObject(sourceDoc.toString());
             scrubAclFields(clean);
+            // search-only: these come from every encounter, including ones the user can't see
+            clean.remove("encounterAlternateIds");
             return clean;
         }
         // these we return some kinda cleaned value
