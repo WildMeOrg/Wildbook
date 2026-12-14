@@ -366,14 +366,14 @@ function projectHTMLForTable(json, encounters, currentEncounterIndex) {
   projectHTML += '</div>';
   //end lower action row
 
-  projectHTML += '<div id="adding-div_'+encounterId+'" class="alert alert-info" role="alert" style="display: none;"><%= projectProps.getProperty("AssingingIndividualToProjWait")%></div>';
+  projectHTML += '<div id="adding-div_'+encounterId+'" class="alert alert-info" role="alert" style="display: none;">' + txt.AssingingIndividualToProjWait + '</div>';
   projectHTML += '<div id="alert-div_'+encounterId+'" class="alert alert-success" role="alert" style="display: none;">';
   projectHTML += '  <button type="button" class="close" onclick="dismissAlert(\''+encounterId+'\')" aria-label="Close"><span aria-hidden="true">&times;</span></button>';
   projectHTML += '  <strong><%= projectProps.getProperty("Success")%></strong><%= projectProps.getProperty("IdAdded")%>';
   projectHTML += '</div>';
   projectHTML += '<div id="alert-div-warn_'+encounterId+'" class="alert alert-danger" role="alert" style="display: none;">';
   projectHTML += '  <button type="button" class="close" onclick="dismissAlert(\''+encounterId+'\')" aria-label="Close"><span aria-hidden="true">&times;</span></button>';
-  projectHTML += '  <%= projectProps.getProperty("IdNotAdded")%>';
+  projectHTML += '  ' + txt.IdNotAdded;
   projectHTML += '</div>';
   projectHTML += '<div id="match-start-adding-div_'+encounterId+'" class="alert alert-info" role="alert" style="display: none;">' + txt.matchingIntiatedWait + '</div>';
   projectHTML += '<div id="match-start-alert-div_'+encounterId+'" class="alert alert-success" role="alert" style="display: none;">';
