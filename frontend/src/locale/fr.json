@@ -902,5 +902,5 @@
   "API_SERVICE_KEY_STATUS_ACTIVE": "Active",
   "API_SERVICE_KEY_STATUS_REVOKED": "Révoquée",
   "API_SERVICE_KEY_STATUS_EXPIRED": "Expirée",
-  "APP_UPDATE_AVAILABLE": "Une nouvelle version de Wildbook est disponible. Fermez tous les onglets Wildbook lorsque cela vous convient pour commencer à l'utiliser."
+  "APP_UPDATE_AVAILABLE": "Une nouvelle version de Wildbook est disponible. Fermez tous les onglets Wildbook lorsque cela vous convient pour commencer à l’utiliser."
 }
