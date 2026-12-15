@@ -559,6 +559,7 @@
   "BULK_IMPORT_TASK_STATUS_processing-detection": "procesamiento de detección",
   "BULK_IMPORT_TASK_STATUS_processing-pipeline": "flujo de procesamiento",
   "BULK_IMPORT_TASK_STATUS_error": "error",
+  "BULK_IMPORT_TASK_STATUS_failed": "fallido",
   "BULK_IMPORT_TASK_STATUS_sent": "enviado",
   "BULK_IMPORT_TASK_STATUS_identification_not_started": "identificación no iniciada",
   "BULK_IMPORT_TASK_STATUS_not_started": "no iniciado",
