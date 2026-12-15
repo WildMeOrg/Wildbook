@@ -58,26 +58,29 @@ function registerValidSW(swUrl, config) {
   navigator.serviceWorker
     .register(swUrl)
     .then((registration) => {
-      registration.onupdatefound = () => {
-        const installingWorker = registration.installing;
+      const announceUpdate = () => {
+        // At this point, the updated precached content has been fetched,
+        // but the previous service worker will still serve the older
+        // content until all client tabs are closed.
+        console.log(
+          "New content is available and will be used when all " +
+            "tabs for this page are closed. See https://cra.link/PWA.",
+        );
+
+        // Execute callback
+        if (config && config.onUpdate) {
+          config.onUpdate(registration);
+        }
+      };
+
+      const watchInstall = (installingWorker) => {
         if (installingWorker == null) {
           return;
         }
         installingWorker.onstatechange = () => {
           if (installingWorker.state === "installed") {
             if (navigator.serviceWorker.controller) {
-              // At this point, the updated precached content has been fetched,
-              // but the previous service worker will still serve the older
-              // content until all client tabs are closed.
-              console.log(
-                "New content is available and will be used when all " +
-                  "tabs for this page are closed. See https://cra.link/PWA.",
-              );
-
-              // Execute callback
-              if (config && config.onUpdate) {
-                config.onUpdate(registration);
-              }
+              announceUpdate();
             } else {
               // At this point, everything has been precached.
               // It's the perfect time to display a
@@ -92,6 +95,15 @@ function registerValidSW(swUrl, config) {
           }
         };
       };
+
+      registration.onupdatefound = () => watchInstall(registration.installing);
+
+      // A page that opens after another tab already found the update gets no updatefound
+      // event, so look at where the registration stands right now as well.
+      watchInstall(registration.installing);
+      if (registration.waiting && navigator.serviceWorker.controller) {
+        announceUpdate();
+      }
     })
     .catch((error) => {
       console.error("Error during service worker registration:", error);
