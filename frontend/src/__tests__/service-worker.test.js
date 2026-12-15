@@ -1,15 +1,18 @@
 /**
  * Issue #1759: the service worker called skipWaiting() as soon as it loaded, so a new build
- * took over every open tab and the page reloaded itself, losing half-typed sign-ins and match
- * selections.
+ * took over every open tab; the page then reloaded itself, losing half-typed sign-ins and
+ * match selections.
  *
- * These tests run the real service-worker.js (with Workbox stubbed out) and check that nothing
- * in it activates a waiting worker: not loading it, not its lifecycle events, and not the
- * SKIP_WAITING message that pages from older releases still post when they see an update.
+ * These tests run the real service-worker.js (with Workbox stubbed out) and check that it
+ * never calls skipWaiting(): not when it loads, not from a lifecycle event, and not in
+ * response to the SKIP_WAITING message that pages from older releases still post when they
+ * see an update.
  */
 
 jest.mock("workbox-core", () => ({
   clientsClaim: jest.fn(),
+  // Workbox's own wrapper counts as calling it too
+  skipWaiting: () => globalThis.skipWaiting(),
   cacheNames: { runtime: "workbox-runtime-test" },
 }));
 jest.mock("workbox-expiration", () => ({ ExpirationPlugin: jest.fn() }));
@@ -41,33 +44,53 @@ const loadWorker = () => {
   });
   addEventListener.mockRestore();
 
-  // Fires an event at every listener the worker registered for it, and waits for whatever
-  // those listeners handed to event.waitUntil().
+  // Fires an event at every handler the worker set up for it -- addEventListener or the
+  // on<event> property -- then waits for anything those handlers started: what they returned,
+  // what they gave to event.waitUntil(), and any timers.
   const dispatch = async (type, props = {}) => {
     const pending = [];
-    const event = { ...props, waitUntil: (promise) => pending.push(promise) };
+    const event = {
+      ...props,
+      type,
+      waitUntil: (promise) => pending.push(promise),
+    };
+    const handlers = [...(listeners[type] || []), self[`on${type}`]];
 
-    (listeners[type] || []).forEach((fn) => fn(event));
+    handlers
+      .filter((fn) => typeof fn === "function")
+      .forEach((fn) => pending.push(fn.call(self, event)));
     await Promise.all(pending);
+    jest.runAllTimers();
   };
 
+  jest.runAllTimers();
   return { dispatch, skipWaiting: self.skipWaiting };
 };
 
+const handlerProperties = ["oninstall", "onactivate", "onmessage"];
+
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+
 afterEach(() => {
+  jest.useRealTimers();
   jest.restoreAllMocks();
   delete self.skipWaiting;
   delete self.__WB_MANIFEST;
+  handlerProperties.forEach((name) => {
+    self[name] = null;
+  });
 });
 
 describe("service-worker.js", () => {
-  it("does not activate itself when it loads", () => {
+  it("does not call skipWaiting when it loads", () => {
     const { skipWaiting } = loadWorker();
 
     expect(skipWaiting).not.toHaveBeenCalled();
   });
 
-  it("does not activate itself while installing or activating", async () => {
+  it("does not call skipWaiting while installing or activating", async () => {
     const { dispatch, skipWaiting } = loadWorker();
 
     await dispatch("install");
@@ -82,7 +105,7 @@ describe("service-worker.js", () => {
     ["an unrelated message", { type: "SOMETHING_ELSE" }],
     ["a message with no type", {}],
     ["a message with no data", undefined],
-  ])("does not activate itself on %s", async (_name, data) => {
+  ])("does not call skipWaiting on %s", async (_name, data) => {
     const { dispatch, skipWaiting } = loadWorker();
 
     await dispatch("message", { data });
@@ -90,8 +113,8 @@ describe("service-worker.js", () => {
   });
 
   // Claiming is what lets the page that registered the very first worker be served by it
-  // straight away; it is deliberately kept.
-  it("still claims uncontrolled pages", () => {
+  // straight away; that call is deliberately kept.
+  it("still calls clientsClaim when it loads", () => {
     const { clientsClaim } = require("workbox-core");
 
     clientsClaim.mockClear();
