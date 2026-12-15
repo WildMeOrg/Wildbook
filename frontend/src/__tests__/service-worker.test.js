@@ -73,10 +73,26 @@ const loadWorker = () => {
   return { dispatch, skipWaiting: self.skipWaiting };
 };
 
+// A stand-in for the browser's Cache Storage holding the given URLs in the runtime cache.
+const fakeCaches = (urls) => {
+  const stored = urls.map((url) => ({ url }));
+  const cache = {
+    keys: jest.fn(async () => [...stored]),
+    delete: jest.fn(async (request) => {
+      stored.splice(stored.indexOf(request), 1);
+      return true;
+    }),
+  };
+
+  self.caches = { open: jest.fn(async () => cache) };
+  return { remaining: () => stored.map(({ url }) => url) };
+};
+
 const handlerProperties = ["oninstall", "onactivate", "onmessage"];
 
 beforeEach(() => {
   jest.useFakeTimers();
+  fakeCaches([]);
 });
 
 afterEach(() => {
@@ -84,6 +100,7 @@ afterEach(() => {
   jest.restoreAllMocks();
   delete self.skipWaiting;
   delete self.__WB_MANIFEST;
+  delete self.caches;
   handlerProperties.forEach((name) => {
     self[name] = null;
   });
@@ -126,5 +143,30 @@ describe("service-worker.js", () => {
     clientsClaim.mockClear();
     loadWorker();
     expect(clientsClaim).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Earlier releases cached every response that was not under /api/, including ones from other
+// sites (map tiles, fonts). Those are removed when a worker with this fix takes over.
+describe("service-worker.js cache tidy-up on activate", () => {
+  it("removes responses cached from other sites and keeps Wildbook's own", async () => {
+    const own = `${self.location.origin}/react/static/js/main.js`;
+    const { remaining } = fakeCaches([
+      "https://tile.example.org/5/10/12.png",
+      own,
+      "https://fonts.example.com/font.woff2",
+    ]);
+    const { dispatch } = loadWorker();
+
+    await dispatch("activate");
+    expect(self.caches.open).toHaveBeenCalledWith("workbox-runtime-test");
+    expect(remaining()).toEqual([own]);
+  });
+
+  it("does not stop the worker activating when the cache cannot be read", async () => {
+    self.caches = { open: jest.fn().mockRejectedValue(new Error("no storage")) };
+    const { dispatch } = loadWorker();
+
+    await expect(dispatch("activate")).resolves.toBeUndefined();
   });
 });
