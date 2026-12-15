@@ -68,13 +68,19 @@ const loadWorker = () => {
     return { waited, returned };
   };
 
-  // Fires the event and lets everything the handlers started run to the end: pending
-  // timers, the promises above, then timers scheduled once those settled.
+  // Fires the event and lets everything the handlers started run to the end. A handler can
+  // set a timer before or after waiting on a promise, so timers and promise callbacks are
+  // run in turns before the promises above are awaited.
   const dispatch = async (type, props) => {
     const { waited, returned } = fire(type, props);
+    const finished = Promise.all([...waited, ...returned]);
 
-    jest.runAllTimers();
-    await Promise.all([...waited, ...returned]);
+    finished.catch(() => {});
+    for (let round = 0; round < 10; round += 1) {
+      jest.runAllTimers();
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    }
+    await finished;
     jest.runAllTimers();
     return { waited };
   };
