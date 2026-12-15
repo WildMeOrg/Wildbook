@@ -47,6 +47,11 @@ const register = async ({ controller, installing = null, waiting = null }) => {
   onLoad();
   // let the fetch and register promises settle
   await new Promise((resolve) => setTimeout(resolve, 0));
+  // a registration that silently never happened must not look like "nothing to announce"
+  expect(navigator.serviceWorker.register).toHaveBeenCalledWith(
+    "/react/service-worker.js",
+  );
+  expect(registration.onupdatefound).toEqual(expect.any(Function));
 
   return { registration, onUpdate, onSuccess };
 };
@@ -122,11 +127,37 @@ describe("service worker registration", () => {
 
   // On a first visit the new worker is briefly "waiting" before it takes over.
   it("does not call a first install an update even if it is caught waiting", async () => {
-    const { onUpdate } = await register({
+    const { onUpdate, onSuccess } = await register({
       controller: null,
       waiting: makeWorker("installed"),
     });
 
     expect(onUpdate).not.toHaveBeenCalled();
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("announces a second update that replaces one already waiting", async () => {
+    const { registration, onUpdate } = await register({
+      controller: {},
+      waiting: makeWorker("installed"),
+    });
+
+    registration.installing = makeWorker("installing");
+    registration.onupdatefound();
+    finishInstall(registration.installing);
+    expect(onUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it("says nothing when a download fails", async () => {
+    const installing = makeWorker("installing");
+    const { onUpdate, onSuccess } = await register({
+      controller: {},
+      installing,
+    });
+
+    installing.state = "redundant";
+    installing.onstatechange();
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
   });
 });

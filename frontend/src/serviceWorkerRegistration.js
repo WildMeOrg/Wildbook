@@ -58,18 +58,32 @@ function registerValidSW(swUrl, config) {
   navigator.serviceWorker
     .register(swUrl)
     .then((registration) => {
-      const announceUpdate = () => {
-        // At this point, the updated precached content has been fetched,
-        // but the previous service worker will still serve the older
-        // content until all client tabs are closed.
-        console.log(
-          "New content is available and will be used when all " +
-            "tabs for this page are closed. See https://cra.link/PWA.",
-        );
+      // A worker has finished installing: an update if this page already runs under an
+      // earlier one, otherwise the first install.
+      const handleInstalled = () => {
+        if (navigator.serviceWorker.controller) {
+          // At this point, the updated precached content has been fetched,
+          // but the previous service worker will still serve the older
+          // content until all client tabs are closed.
+          console.log(
+            "New content is available and will be used when all " +
+              "tabs for this page are closed. See https://cra.link/PWA.",
+          );
 
-        // Execute callback
-        if (config && config.onUpdate) {
-          config.onUpdate(registration);
+          // Execute callback
+          if (config && config.onUpdate) {
+            config.onUpdate(registration);
+          }
+        } else {
+          // At this point, everything has been precached.
+          // It's the perfect time to display a
+          // "Content is cached for offline use." message.
+          console.log("Content is cached for offline use.");
+
+          // Execute callback
+          if (config && config.onSuccess) {
+            config.onSuccess(registration);
+          }
         }
       };
 
@@ -79,19 +93,7 @@ function registerValidSW(swUrl, config) {
         }
         installingWorker.onstatechange = () => {
           if (installingWorker.state === "installed") {
-            if (navigator.serviceWorker.controller) {
-              announceUpdate();
-            } else {
-              // At this point, everything has been precached.
-              // It's the perfect time to display a
-              // "Content is cached for offline use." message.
-              console.log("Content is cached for offline use.");
-
-              // Execute callback
-              if (config && config.onSuccess) {
-                config.onSuccess(registration);
-              }
-            }
+            handleInstalled();
           }
         };
       };
@@ -101,8 +103,8 @@ function registerValidSW(swUrl, config) {
       // A page that opens after another tab already found the update gets no updatefound
       // event, so look at where the registration stands right now as well.
       watchInstall(registration.installing);
-      if (registration.waiting && navigator.serviceWorker.controller) {
-        announceUpdate();
+      if (registration.waiting) {
+        handleInstalled();
       }
     })
     .catch((error) => {
