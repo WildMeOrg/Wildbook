@@ -3,10 +3,7 @@ import ReactDOM from "react-dom/client";
 import "./index.css";
 import App from "./App";
 import * as serviceWorkerRegistration from "./serviceWorkerRegistration";
-import {
-  handleUpdateFound,
-  watchForControllerChange,
-} from "./utils/serviceWorkerUpdates";
+import { announceUpdate } from "./utils/serviceWorkerUpdates";
 import reportWebVitals from "./reportWebVitals";
 
 const root = ReactDOM.createRoot(document.getElementById("root"));
@@ -16,16 +13,10 @@ root.render(
   </React.StrictMode>,
 );
 
-// See utils/serviceWorkerUpdates.js for why a new version is never taken live under a page
-// that is already open (issue #1759).
-if ("serviceWorker" in navigator) {
-  watchForControllerChange(navigator.serviceWorker, () =>
-    window.location.reload(),
-  );
-}
-
+// A new version is announced, never taken live under an open page, and nothing here reloads
+// the page (issue #1759). See utils/serviceWorkerUpdates.js.
 serviceWorkerRegistration.register({
-  onUpdate: handleUpdateFound,
+  onUpdate: announceUpdate,
   onSuccess: () => {
     console.log("Wildbook is ready for offline use.");
   },

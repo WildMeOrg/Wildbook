@@ -1,122 +1,105 @@
 /**
- * Issue #1759: /react/login and /react/match-results refreshed themselves a moment after you
- * navigated to them, losing half-typed credentials and match selections.
- *
- * Cause: the service worker called skipWaiting() + clientsClaim(), and index.js reloaded the
- * page on every `controllerchange`. A page that loads uncontrolled becomes controlled as soon
- * as the freshly installed worker claims it, so the very first visit in any browser reloaded
- * itself; and a worker that takes over mid-session reloaded every open tab.
+ * Issue #1759: a new Wildbook version used to take over open pages and reload them. Now the
+ * only thing a waiting version does is raise this notice.
  */
+import React from "react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { IntlProvider } from "react-intl";
+import { ToastContainer, toast } from "react-toastify";
+import { announceUpdate } from "../../utils/serviceWorkerUpdates";
 
-const loadModule = () => {
-  let mod;
+// setupTests.js replaces FormattedMessage with a stub that prints the message id; these
+// tests are about the real translated text.
+jest.mock("react-intl", () => jest.requireActual("react-intl"));
 
-  jest.isolateModules(() => {
-    mod = require("../../utils/serviceWorkerUpdates");
-  });
-  return mod;
+const messages = {
+  en: { APP_UPDATE_AVAILABLE: "A new version is available." },
+  fr: { APP_UPDATE_AVAILABLE: "Une nouvelle version est disponible." },
 };
 
-// Minimal stand-in for navigator.serviceWorker: only `controller` and the event plumbing
-// matter here.
-const makeContainer = (controller) => {
-  const listeners = {};
+// The part of App.jsx that matters here: the toast container inside the language provider.
+const Page = ({ locale = "en" }) => (
+  <IntlProvider locale={locale} messages={messages[locale]}>
+    <ToastContainer />
+  </IntlProvider>
+);
 
-  return {
-    controller,
-    addEventListener: (type, fn) => {
-      listeners[type] = listeners[type] || [];
-      listeners[type].push(fn);
-    },
-    removeEventListener: (type, fn) => {
-      listeners[type] = (listeners[type] || []).filter((l) => l !== fn);
-    },
-    // pretend a worker took over
-    emitControllerChange: () =>
-      (listeners.controllerchange || []).forEach((fn) => fn()),
-  };
-};
-
-describe("watchForControllerChange", () => {
-  // The regression. On a first visit the page is uncontrolled, clients.claim() controls it,
-  // and reloading at that point destroys whatever the user has already typed for nothing --
-  // a first load is already running the newest assets.
-  it("does not reload a page that was not controlled when it loaded", () => {
-    const { watchForControllerChange } = loadModule();
-    const container = makeContainer(null);
-    const reload = jest.fn();
-
-    watchForControllerChange(container, reload);
-    container.emitControllerChange();
-    expect(reload).not.toHaveBeenCalled();
-  });
-
-  // The other half: if a page WAS controlled and its controller is swapped underneath it, the
-  // document is now running old JS against a new worker whose activation may have pruned the
-  // bundles it still lazy-imports. Reloading is the safe response there.
-  it("reloads a page whose controller is replaced mid-session", () => {
-    const { watchForControllerChange } = loadModule();
-    const container = makeContainer({});
-    const reload = jest.fn();
-
-    watchForControllerChange(container, reload);
-    container.emitControllerChange();
-    expect(reload).toHaveBeenCalledTimes(1);
-  });
-
-  it("reloads at most once", () => {
-    const { watchForControllerChange } = loadModule();
-    const container = makeContainer({});
-    const reload = jest.fn();
-
-    watchForControllerChange(container, reload);
-    container.emitControllerChange();
-    container.emitControllerChange();
-    expect(reload).toHaveBeenCalledTimes(1);
-  });
-
-  it("does nothing when the browser has no service worker support", () => {
-    const { watchForControllerChange } = loadModule();
-
-    expect(() => watchForControllerChange(undefined, jest.fn())).not.toThrow();
-  });
+afterEach(() => {
+  act(() => toast.dismiss());
 });
 
-describe("handleUpdateFound", () => {
-  // Posting SKIP_WAITING activates the new worker immediately, which changes the controller of
-  // every open tab and reloads them all mid-work. The waiting worker must be left alone; it
-  // takes over once every Wildbook tab is closed.
-  it("never activates the waiting worker", () => {
-    const { handleUpdateFound } = loadModule();
-    const waiting = { postMessage: jest.fn() };
-
-    handleUpdateFound({ waiting });
-    expect(waiting.postMessage).not.toHaveBeenCalled();
+describe("announceUpdate", () => {
+  it("shows the notice", async () => {
+    render(<Page />);
+    act(() => announceUpdate());
+    expect(await screen.findByText(messages.en.APP_UPDATE_AVAILABLE))
+      .toBeInTheDocument();
   });
 
-  it("announces the available update to the app", () => {
-    const { handleUpdateFound, SW_UPDATE_AVAILABLE_EVENT } = loadModule();
-    const onAnnounce = jest.fn();
-
-    window.addEventListener(SW_UPDATE_AVAILABLE_EVENT, onAnnounce);
-    handleUpdateFound({ waiting: { postMessage: jest.fn() } });
-    window.removeEventListener(SW_UPDATE_AVAILABLE_EVENT, onAnnounce);
-    expect(onAnnounce).toHaveBeenCalledTimes(1);
+  // The update can be found before React has drawn anything.
+  it("shows the notice even when announced before the page has rendered", async () => {
+    announceUpdate();
+    render(<Page />);
+    expect(await screen.findByText(messages.en.APP_UPDATE_AVAILABLE))
+      .toBeInTheDocument();
   });
 
-  // The notice component can mount after the update was found, so the announcement latches.
-  it("latches so a late-mounting listener can still see the update", () => {
-    const { handleUpdateFound, isUpdateAvailable } = loadModule();
-
-    expect(isUpdateAvailable()).toBe(false);
-    handleUpdateFound({ waiting: { postMessage: jest.fn() } });
-    expect(isUpdateAvailable()).toBe(true);
+  it("shows one notice when the same update is announced twice", async () => {
+    render(<Page />);
+    act(() => {
+      announceUpdate();
+      announceUpdate();
+    });
+    expect(
+      await screen.findAllByText(messages.en.APP_UPDATE_AVAILABLE),
+    ).toHaveLength(1);
   });
 
-  it("survives a registration with no waiting worker", () => {
-    const { handleUpdateFound } = loadModule();
+  // The update stays pending for as long as the tabs stay open, so the notice must too.
+  // A toast that times out closes when its countdown bar finishes animating.
+  it("does not time out", async () => {
+    render(<Page />);
+    act(() => announceUpdate());
+    await screen.findByText(messages.en.APP_UPDATE_AVAILABLE);
+    const toastElement = document.getElementById("wildbook-sw-update");
 
-    expect(() => handleUpdateFound({})).not.toThrow();
-    expect(() => handleUpdateFound(null)).not.toThrow();
+    fireEvent.animationEnd(toastElement.querySelector('[role="progressbar"]'));
+    fireEvent.animationEnd(toastElement);
+    expect(screen.getByText(messages.en.APP_UPDATE_AVAILABLE)).toBeVisible();
+    expect(toastElement).toHaveAttribute("data-in", "true");
+  });
+
+  it("follows a change of language while it is open", async () => {
+    const { rerender } = render(<Page />);
+
+    act(() => announceUpdate());
+    await screen.findByText(messages.en.APP_UPDATE_AVAILABLE);
+    rerender(<Page locale="fr" />);
+    expect(await screen.findByText(messages.fr.APP_UPDATE_AVAILABLE))
+      .toBeInTheDocument();
+    expect(screen.queryByText(messages.en.APP_UPDATE_AVAILABLE)).toBeNull();
+  });
+
+  // It used to come back every time the language changed.
+  it("stays closed after a change of language once dismissed", async () => {
+    const { rerender } = render(<Page />);
+
+    act(() => announceUpdate());
+    await screen.findByText(messages.en.APP_UPDATE_AVAILABLE);
+    act(() => toast.dismiss("wildbook-sw-update"));
+    // the toast leaves once its closing animation ends, which jsdom never plays
+    fireEvent.animationEnd(document.getElementById("wildbook-sw-update"));
+    await waitFor(() =>
+      expect(screen.queryByText(messages.en.APP_UPDATE_AVAILABLE)).toBeNull(),
+    );
+    rerender(<Page locale="fr" />);
+    expect(screen.queryByText(messages.fr.APP_UPDATE_AVAILABLE)).toBeNull();
+    expect(screen.queryByText(messages.en.APP_UPDATE_AVAILABLE)).toBeNull();
   });
 });
