@@ -13,8 +13,15 @@ const realEnv = process.env;
 const makeWorker = (state) => ({ state, onstatechange: null });
 
 // Registers with a fake browser and returns the callbacks plus the fake registration.
-const register = async ({ controller, installing = null, waiting = null }) => {
-  const registration = { installing, waiting, onupdatefound: null };
+// `active` is the version already in use, if any; `controller` is whether this page runs
+// under it (a page reloaded with shift held does not).
+const register = async ({
+  active = null,
+  controller = active,
+  installing = null,
+  waiting = null,
+}) => {
+  const registration = { active, installing, waiting, onupdatefound: null };
   const onUpdate = jest.fn();
   const onSuccess = jest.fn();
 
@@ -77,7 +84,7 @@ afterEach(() => {
 describe("service worker registration", () => {
   it("announces an update that was already waiting when the page opened", async () => {
     const { registration, onUpdate, onSuccess } = await register({
-      controller: {},
+      active: makeWorker("activated"),
       waiting: makeWorker("installed"),
     });
 
@@ -88,7 +95,7 @@ describe("service worker registration", () => {
 
   it("announces an update that was still downloading when the page opened", async () => {
     const installing = makeWorker("installing");
-    const { onUpdate } = await register({ controller: {}, installing });
+    const { onUpdate } = await register({ active: makeWorker("activated"), installing });
 
     expect(onUpdate).not.toHaveBeenCalled();
     finishInstall(installing);
@@ -96,7 +103,7 @@ describe("service worker registration", () => {
   });
 
   it("announces an update that arrives while the page is open", async () => {
-    const { registration, onUpdate } = await register({ controller: {} });
+    const { registration, onUpdate } = await register({ active: makeWorker("activated") });
 
     expect(onUpdate).not.toHaveBeenCalled();
     registration.installing = makeWorker("installing");
@@ -106,7 +113,7 @@ describe("service worker registration", () => {
   });
 
   it("says nothing when the page is up to date", async () => {
-    const { onUpdate, onSuccess } = await register({ controller: {} });
+    const { onUpdate, onSuccess } = await register({ active: makeWorker("activated") });
 
     expect(onUpdate).not.toHaveBeenCalled();
     expect(onSuccess).not.toHaveBeenCalled();
@@ -115,10 +122,7 @@ describe("service worker registration", () => {
   // A first visit has no previous version, so there is nothing to update from.
   it("does not call a first install an update", async () => {
     const installing = makeWorker("installing");
-    const { onUpdate, onSuccess } = await register({
-      controller: null,
-      installing,
-    });
+    const { onUpdate, onSuccess } = await register({ installing });
 
     finishInstall(installing);
     expect(onUpdate).not.toHaveBeenCalled();
@@ -128,7 +132,6 @@ describe("service worker registration", () => {
   // On a first visit the new worker is briefly "waiting" before it takes over.
   it("does not call a first install an update even if it is caught waiting", async () => {
     const { onUpdate, onSuccess } = await register({
-      controller: null,
       waiting: makeWorker("installed"),
     });
 
@@ -136,9 +139,35 @@ describe("service worker registration", () => {
     expect(onSuccess).toHaveBeenCalledTimes(1);
   });
 
+  // ...or has already taken over by the time the page hears that it installed.
+  it("does not call a first install an update once it has become the active one", async () => {
+    const installing = makeWorker("installing");
+    const { registration, onUpdate, onSuccess } = await register({
+      installing,
+    });
+
+    registration.active = installing;
+    finishInstall(installing);
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  // A page reloaded with shift held runs outside the current version, but an update waiting
+  // behind that version is still an update.
+  it("announces a waiting update to a page that is not running under the current version", async () => {
+    const { onUpdate, onSuccess } = await register({
+      active: makeWorker("activated"),
+      controller: null,
+      waiting: makeWorker("installed"),
+    });
+
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+
   it("announces a second update that replaces one already waiting", async () => {
     const { registration, onUpdate } = await register({
-      controller: {},
+      active: makeWorker("activated"),
       waiting: makeWorker("installed"),
     });
 
@@ -151,7 +180,7 @@ describe("service worker registration", () => {
   it("says nothing when a download fails", async () => {
     const installing = makeWorker("installing");
     const { onUpdate, onSuccess } = await register({
-      controller: {},
+      active: makeWorker("activated"),
       installing,
     });
 

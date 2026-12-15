@@ -58,10 +58,10 @@ function registerValidSW(swUrl, config) {
   navigator.serviceWorker
     .register(swUrl)
     .then((registration) => {
-      // A worker has finished installing: an update if this page already runs under an
-      // earlier one, otherwise the first install.
-      const handleInstalled = () => {
-        if (navigator.serviceWorker.controller) {
+      // A worker has finished installing: an update if an earlier worker is still the
+      // active one, otherwise the first install.
+      const handleInstalled = (worker) => {
+        if (registration.active && registration.active !== worker) {
           // At this point, the updated precached content has been fetched,
           // but the previous service worker will still serve the older
           // content until all client tabs are closed.
@@ -93,7 +93,7 @@ function registerValidSW(swUrl, config) {
         }
         installingWorker.onstatechange = () => {
           if (installingWorker.state === "installed") {
-            handleInstalled();
+            handleInstalled(installingWorker);
           }
         };
       };
@@ -104,7 +104,7 @@ function registerValidSW(swUrl, config) {
       // event, so look at where the registration stands right now as well.
       watchInstall(registration.installing);
       if (registration.waiting) {
-        handleInstalled();
+        handleInstalled(registration.waiting);
       }
     })
     .catch((error) => {
