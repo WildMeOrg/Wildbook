@@ -44,9 +44,10 @@ const loadWorker = () => {
   });
   addEventListener.mockRestore();
 
-  // Fires an event at every handler the worker set up for it -- addEventListener or the
-  // on<event> property -- then waits for anything those handlers started: what they returned,
-  // what they gave to event.waitUntil(), and any timers.
+  // Fires an event at every handler the worker set up for it (addEventListener with a
+  // function or a handleEvent object, or the on<event> property). Then runs pending timers,
+  // waits for the promises the handlers returned or gave to event.waitUntil(), and runs
+  // timers once more for anything scheduled after those promises settled.
   const dispatch = async (type, props = {}) => {
     const pending = [];
     const event = {
@@ -56,9 +57,14 @@ const loadWorker = () => {
     };
     const handlers = [...(listeners[type] || []), self[`on${type}`]];
 
-    handlers
-      .filter((fn) => typeof fn === "function")
-      .forEach((fn) => pending.push(fn.call(self, event)));
+    handlers.forEach((handler) => {
+      if (typeof handler === "function") {
+        pending.push(handler.call(self, event));
+      } else if (handler && typeof handler.handleEvent === "function") {
+        pending.push(handler.handleEvent(event));
+      }
+    });
+    jest.runAllTimers();
     await Promise.all(pending);
     jest.runAllTimers();
   };
