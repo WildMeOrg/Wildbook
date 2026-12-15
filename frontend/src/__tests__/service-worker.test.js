@@ -45,32 +45,55 @@ const loadWorker = () => {
   addEventListener.mockRestore();
 
   // Fires an event at every handler the worker set up for it (addEventListener with a
-  // function or a handleEvent object, or the on<event> property). Then runs pending timers,
-  // waits for the promises the handlers returned or gave to event.waitUntil(), and runs
-  // timers once more for anything scheduled after those promises settled.
-  const dispatch = async (type, props = {}) => {
-    const pending = [];
+  // function or a handleEvent object, or the on<event> property). Returns what the handlers
+  // gave to event.waitUntil() -- the only promises a browser waits for -- and what they
+  // returned.
+  const fire = (type, props = {}) => {
+    const waited = [];
+    const returned = [];
     const event = {
       ...props,
       type,
-      waitUntil: (promise) => pending.push(promise),
+      waitUntil: (promise) => waited.push(promise),
     };
     const handlers = [...(listeners[type] || []), self[`on${type}`]];
 
     handlers.forEach((handler) => {
       if (typeof handler === "function") {
-        pending.push(handler.call(self, event));
+        returned.push(handler.call(self, event));
       } else if (handler && typeof handler.handleEvent === "function") {
-        pending.push(handler.handleEvent(event));
+        returned.push(handler.handleEvent(event));
       }
     });
+    return { waited, returned };
+  };
+
+  // Fires the event and lets everything the handlers started run to the end: pending
+  // timers, the promises above, then timers scheduled once those settled.
+  const dispatch = async (type, props) => {
+    const { waited, returned } = fire(type, props);
+
     jest.runAllTimers();
-    await Promise.all(pending);
+    await Promise.all([...waited, ...returned]);
     jest.runAllTimers();
+    return { waited };
   };
 
   jest.runAllTimers();
-  return { dispatch, skipWaiting: self.skipWaiting };
+  return { fire, dispatch, skipWaiting: self.skipWaiting };
+};
+
+// Lets pending promise callbacks run until the expectation holds. Timers are faked in this
+// file, so this cannot simply wait.
+const waitForExpect = async (expectation) => {
+  for (let turn = 0; turn < 20; turn += 1) {
+    try {
+      return expectation();
+    } catch (error) {
+      await Promise.resolve();
+    }
+  }
+  return expectation();
 };
 
 // A stand-in for the browser's Cache Storage holding the given URLs in the runtime cache.
@@ -79,13 +102,16 @@ const fakeCaches = (urls) => {
   const cache = {
     keys: jest.fn(async () => [...stored]),
     delete: jest.fn(async (request) => {
-      stored.splice(stored.indexOf(request), 1);
+      const index = stored.indexOf(request);
+
+      if (index === -1) return false;
+      stored.splice(index, 1);
       return true;
     }),
   };
 
   self.caches = { open: jest.fn(async () => cache) };
-  return { remaining: () => stored.map(({ url }) => url) };
+  return { cache, remaining: () => stored.map(({ url }) => url) };
 };
 
 const handlerProperties = ["oninstall", "onactivate", "onmessage"];
@@ -157,16 +183,75 @@ describe("service-worker.js cache tidy-up on activate", () => {
       "https://fonts.example.com/font.woff2",
     ]);
     const { dispatch } = loadWorker();
+    const { waited } = await dispatch("activate");
 
-    await dispatch("activate");
     expect(self.caches.open).toHaveBeenCalledWith("workbox-runtime-test");
     expect(remaining()).toEqual([own]);
+    expect(waited).toHaveLength(1);
   });
 
-  it("does not stop the worker activating when the cache cannot be read", async () => {
-    self.caches = { open: jest.fn().mockRejectedValue(new Error("no storage")) };
-    const { dispatch } = loadWorker();
+  // The browser may stop a worker as soon as the promise given to waitUntil() settles, so
+  // that promise has to cover the deletions themselves.
+  it("keeps the worker alive until the removal has finished", async () => {
+    const { cache } = fakeCaches(["https://tile.example.org/5/10/12.png"]);
+    let finishDelete;
+    let settled = false;
 
-    await expect(dispatch("activate")).resolves.toBeUndefined();
+    cache.delete.mockImplementation(
+      () => new Promise((resolve) => (finishDelete = resolve)),
+    );
+    const { fire } = loadWorker();
+    const { waited } = fire("activate");
+
+    expect(waited).toHaveLength(1);
+    waited[0].then(() => (settled = true));
+    await waitForExpect(() => expect(cache.delete).toHaveBeenCalledTimes(1));
+    expect(settled).toBe(false);
+    finishDelete(true);
+    await waited[0];
+    expect(settled).toBe(true);
+  });
+
+  // One entry failing must not cut the wait short while the others are still going.
+  it("still waits for the rest when one entry cannot be removed", async () => {
+    const { cache } = fakeCaches([
+      "https://tile.example.org/1.png",
+      "https://tile.example.org/2.png",
+    ]);
+    let finishSecond;
+    let settled = false;
+
+    cache.delete
+      .mockImplementationOnce(async () => {
+        throw new Error("locked");
+      })
+      .mockImplementationOnce(
+        () => new Promise((resolve) => (finishSecond = resolve)),
+      );
+    const { fire } = loadWorker();
+    const { waited } = fire("activate");
+
+    waited[0].then(() => (settled = true));
+    await waitForExpect(() => expect(cache.delete).toHaveBeenCalledTimes(2));
+    // give a short-cut wait every chance to settle early
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    expect(settled).toBe(false);
+    finishSecond(true);
+    await expect(waited[0]).resolves.toBeUndefined();
+  });
+
+  it.each([
+    [
+      "cannot be opened",
+      () => ({ open: jest.fn().mockRejectedValue(new Error("no storage")) }),
+    ],
+    ["is not available at all", () => undefined],
+  ])("does not fail activation when the cache %s", async (_name, makeCaches) => {
+    self.caches = makeCaches();
+    const { fire } = loadWorker();
+    const { waited } = fire("activate");
+
+    expect(waited).toHaveLength(1);
+    await expect(waited[0]).resolves.toBeUndefined();
   });
 });
