@@ -20,7 +20,6 @@ import org.apache.commons.lang3.builder.ToStringBuilder;
 import org.apache.commons.lang3.StringUtils;
 import org.ecocean.genetics.*;
 import org.ecocean.media.MediaAsset;
-import org.ecocean.scheduled.ScheduledIndividualMerge;
 import org.ecocean.security.Collaboration;
 import org.ecocean.servlet.ServletUtilities;
 import org.ecocean.shepherd.core.Shepherd;
@@ -470,7 +469,9 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     public void enqueueAclReindex() {
         if (this.getSkipAutoIndexing() || OpenSearch.skipAutoIndexing()) return;
         try {
-            IndexingManagerFactory.getIndexingManager().addIndexingQueueEntry(this, false);
+            // Deferred while this object's transaction is open -- see Encounter.enqueueAclReindex().
+            IndexingManager.addPendingEntry(javax.jdo.JDOHelper.getPersistenceManager(this), this,
+                false);
         } catch (Exception ex) {
             System.out.println("MarkedIndividual.enqueueAclReindex failed for " + this.getId() + ": " + ex);
         }
@@ -2915,6 +2916,7 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     }
 
     // Need request to record which user did it
+    // commits nothing itself: the caller commits the whole merge, or rolls all of it back
     public void mergeIndividual(MarkedIndividual other, String username, Shepherd myShepherd) {
         for (Encounter enc : other.getEncounters()) {
             other.removeEncounter(enc);
@@ -2930,11 +2932,9 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
                 if (rel.getMarkedIndividualName1().equals(other.getIndividualID())) {
                     rel.setIndividual1(this);
                     rel.setMarkedIndividualName1(this.getIndividualID());
-                    myShepherd.updateDBTransaction();
                 } else if (rel.getMarkedIndividualName2().equals(other.getIndividualID())) {
                     rel.setIndividual2(this);
                     rel.setMarkedIndividualName2(this.getIndividualID());
-                    myShepherd.updateDBTransaction();
                 }
             }
         }
@@ -2944,23 +2944,7 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
                 Membership member = unit.getMembershipForMarkedIndividual(other);
                 member.removeMarkedIndividual();
                 member.setMarkedIndividual(this);
-                myShepherd.updateDBTransaction();
             }
-        }
-        // check for a ScheduledIndividualMerge that may have other
-        String filter =
-            "select from org.ecocean.scheduled.ScheduledIndividualMerge where primaryIndividual.individualID =='"
-            + other.getIndividualID() + "' || secondaryIndividual.individualID == '" +
-            other.getIndividualID() + "'";
-        Query q = myShepherd.getPM().newQuery(filter);
-        Collection cTemp = (Collection)q.execute();
-        ArrayList<ScheduledIndividualMerge> c = new ArrayList<ScheduledIndividualMerge>(cTemp);
-        q.closeAll();
-        ArrayList<ScheduledIndividualMerge> merges = new ArrayList<ScheduledIndividualMerge>(c);
-        // throw out any scheduled merge related to this individual as it is now being merged.
-        for (ScheduledIndividualMerge merge : merges) {
-            myShepherd.getPM().deletePersistent(merge);
-            myShepherd.updateDBTransaction();
         }
         refreshDependentProperties();
         // merge moved every encounter from other -> this (per-encounter hooks already fired via

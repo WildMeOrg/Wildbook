@@ -120,21 +120,12 @@ public class StartupWildbook implements ServletContextListener {
                 myShepherd.beginDBTransaction();
                 System.out.println("Creating tomcat roles...");
 
-                Role newRole1 = new Role("tomcat", "admin");
-                newRole1.setContext("context0");
-                myShepherd.getPM().makePersistent(newRole1);
-                Role newRole1a = new Role("tomcat", "orgAdmin");
-                newRole1a.setContext("context0");
-                myShepherd.getPM().makePersistent(newRole1a);
-                Role newRole2 = new Role("tomcat", "researcher");
-                newRole2.setContext("context0");
-                myShepherd.getPM().makePersistent(newRole2);
-                Role newRole3 = new Role("tomcat", "machinelearning");
-                newRole3.setContext("context0");
-                myShepherd.getPM().makePersistent(newRole3);
-                Role newRole5 = new Role("tomcat", "rest");
-                newRole5.setContext("context0");
-                myShepherd.getPM().makePersistent(newRole5);
+                // seeded in hierarchy order; the order these rows are written is not significant
+                for (String rolename : Role.SYSTEM_ROLES) {
+                    Role newRole = new Role("tomcat", rolename);
+                    newRole.setContext("context0");
+                    myShepherd.getPM().makePersistent(newRole);
+                }
                 myShepherd.commitDBTransaction();
                 System.out.println("Creating tomcat user account...");
             }
@@ -165,6 +156,8 @@ public class StartupWildbook implements ServletContextListener {
     }
 
     // these get run with each tomcat startup/shutdown, if web.xml is configured accordingly.  see, e.g. https://stackoverflow.com/a/785802
+    private org.ecocean.api.submission.SubmissionWorker submissionWorker;
+
     public void contextInitialized(ServletContextEvent sce) {
         ServletContext sContext = sce.getServletContext();
         String context = "context0";
@@ -176,6 +169,7 @@ public class StartupWildbook implements ServletContextListener {
             return;
         }
         Setting.initialize(context);
+        OrganizationMembershipSchema.check(context); // logs an ERROR if the membership migration was skipped
         // Eagerly build the shared OpenSearch REST client BEFORE any consumer threads start, so no
         // match thread ever hits the (now double-checked, synchronized) cold init concurrently.
         // Constructing the client does not contact OpenSearch, so this is safe here.
@@ -221,6 +215,21 @@ public class StartupWildbook implements ServletContextListener {
         } catch (Exception e) {
             e.printStackTrace();
         }
+        // Bulk-import boxes (spec 4.4): the same at-most-once gap for imported-box extraction
+        // children; republish the stale ones' queue messages once at startup.
+        try {
+            org.ecocean.ia.ImportedBoxReplay.replay(context,
+                System.currentTimeMillis() - STALE_MLSERVICE_THRESHOLD_MS);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+        // Bulk-import boxes (spec 4.1): build the labeled-keyword map now so a configured label
+        // that collides with a reserved box-column suffix is warned about at startup.
+        try {
+            org.ecocean.api.bulk.BulkImportUtil.getLabeledKeywordMap();
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
         // initialize the MarkedIndividual names cache
         // moved initNamesCache here
         Shepherd myShepherd = new Shepherd(context);
@@ -231,6 +240,8 @@ public class StartupWildbook implements ServletContextListener {
         } catch (Exception f) {
             f.printStackTrace();
         } finally { myShepherd.rollbackAndClose(); }
+        if (org.ecocean.api.submission.SubmissionPolicy.workerEnabled(context))
+            submissionWorker = new org.ecocean.api.submission.SubmissionWorker(sContext);
     }
 
     private void startIAQueues(String context) {
@@ -354,6 +365,15 @@ public class StartupWildbook implements ServletContextListener {
         } catch (IOException ex) {
             System.out.println("+ ERROR: acmid queue startup exception: " + ex.toString());
         }
+        // Interactive ("fastlane") match lane. Deliberately OUTSIDE the all-queues-required
+        // check below: it is optional, and failing to start it must degrade to the previous
+        // behaviour (fastlane work published to the detection queue) rather than abort IA.
+        Queue fastlaneQ = null;
+        try {
+            fastlaneQ = QueueUtil.getBest(context, "iafastlane");
+        } catch (IOException ex) {
+            System.out.println("+ ERROR: iafastlane queue startup exception: " + ex.toString());
+        }
         if ((queue == null) || (queueCallback == null) || (detectionQ == null) || (acmidQ == null)) {
             System.out.println("+ WARNING: IA queue service(s) NOT started");
             return;
@@ -400,6 +420,40 @@ public class StartupWildbook implements ServletContextListener {
             System.out.println("+ StartupWildbook.startIAQueues() detectionQ.consume() FAILED on " +
                 detectionQ.toString() + ": " + iox.toString());
         }
+        // Interactive match lane. CONCURRENT, unlike detection: its work is OpenSearch kNN
+        // rather than a blocking ml-service round trip. Consumers start regardless of
+        // iaFastlaneQueueEnabled so that an install which later disables the flag still
+        // drains whatever it already published. FileQueue.consume(handler,int) remains the
+        // authoritative gate -- it probes for atomic moves and clamps to 1 when unsupported.
+        if (fastlaneQ == null) {
+            System.out.println(
+                "+ WARNING: iafastlane queue unavailable; interactive matches stay on the detection queue");
+            org.ecocean.servlet.IAGateway.setFastlaneReady(false);
+        } else {
+            int fastWorkers = 2;
+            String fastCfg = CommonConfiguration.getProperty("iaFastlaneConsumerThreads", context);
+            if ((fastCfg != null) && (fastCfg.trim().length() > 0)) {
+                try { fastWorkers = Integer.parseInt(fastCfg.trim()); } catch (
+                    NumberFormatException nfe) {
+                    System.out.println("+ WARNING: iaFastlaneConsumerThreads not an int ('" +
+                        fastCfg + "'); using 2");
+                }
+            }
+            try {
+                fastlaneQ.consume(new IAMessageHandler(), fastWorkers);
+                // Consume-return flag only -- see IAGateway.setFastlaneReady. This does NOT
+                // prove the workers are alive, only that registration did not throw.
+                org.ecocean.servlet.IAGateway.setFastlaneReady(true);
+                System.out.println(
+                    "+ StartupWildbook.startIAQueues() fastlaneQ.consume() started on " +
+                    fastlaneQ.toString() + " (requested " + fastWorkers + " worker(s))");
+            } catch (IOException iox) {
+                org.ecocean.servlet.IAGateway.setFastlaneReady(false);
+                System.out.println(
+                    "+ StartupWildbook.startIAQueues() fastlaneQ.consume() FAILED on " +
+                    fastlaneQ.toString() + ": " + iox.toString());
+            }
+        }
         //ACM ID queue handler
         AcmIdMessageHandler qh4 = new AcmIdMessageHandler();
         try {
@@ -422,20 +476,28 @@ public class StartupWildbook implements ServletContextListener {
                 Shepherd myShepherd = new Shepherd(context);
                 myShepherd.setAction("WildbookScheduledTaskThread");
                 try {
-                    ArrayList<WildbookScheduledTask> scheduledTasks =
-                    myShepherd.getAllIncompleteWildbookScheduledTasks();
-                    for (WildbookScheduledTask scheduledTask : scheduledTasks) {
-                        if (scheduledTask.isTaskEligibleForExecution()) {
-                            scheduledTask.execute(myShepherd);
-                        }
-                    }
+                    runScheduledTasks(myShepherd);
                 } catch (Exception e) {
-                    myShepherd.rollbackAndClose();
                     e.printStackTrace();
+                } finally {
+                    // each task commits its own work, so whatever is left open here is empty
+                    myShepherd.rollbackAndClose();
                 }
-                myShepherd.closeDBTransaction();
             }
         }, 0, 1, TimeUnit.HOURS);
+    }
+
+    // a task's execute() commits its work or rolls it back, which only works inside a transaction:
+    // without one every write is committed on its own as it happens
+    public static void runScheduledTasks(Shepherd myShepherd) {
+        myShepherd.beginDBTransaction();
+        ArrayList<WildbookScheduledTask> scheduledTasks =
+            myShepherd.getAllIncompleteWildbookScheduledTasks();
+        for (WildbookScheduledTask scheduledTask : scheduledTasks) {
+            if (scheduledTask.isTaskEligibleForExecution()) {
+                scheduledTask.execute(myShepherd);
+            }
+        }
     }
 
     /**
@@ -671,12 +733,14 @@ public class StartupWildbook implements ServletContextListener {
             // topTask so the helper creates a root task internally. The
             // reconciler doesn't need an aggregator parent.
             //
-            // The helper internally calls storeNewTask, which commits the
-            // surrounding transaction. So when we get here, either:
+            // The helper commits the child Task with status before it
+            // publishes (IA.enqueueMlServiceJob). So when we get here, either:
             //   - enqueue succeeded: the child Task + queue file are durable;
-            //   - enqueue failed: the child Task IS still persisted (orphan,
-            //     unreachable without a queued job) but the asset remains
-            //     in processing-mlservice for next-startup retry.
+            //   - the queue write failed: the child Task IS still persisted
+            //     (orphan, unreachable without a queued job) but the asset
+            //     remains in processing-mlservice for next-startup retry;
+            //   - the persist or commit failed: nothing was published and
+            //     the asset remains in processing-mlservice as well.
             boolean enqueued = org.ecocean.ia.IA.enqueueOneAssetForMlService(
                 shep, ma, taxy, /* topTask */ null, context, /* baseUrl */ null);
             if (!enqueued) {
@@ -715,9 +779,9 @@ public class StartupWildbook implements ServletContextListener {
      *       {@link org.ecocean.ia.plugin.WildbookIAM#registerOneByDto}.
      *   <li>Phase C: Shepherd open, re-load, persist outcome, close.
      * </ul>
-     * Ineligible annotations (missing media asset, missing acmId, fails
-     * {@code validForIdentification}) are parked at MAX_ATTEMPTS so they
-     * fall out of the polling query.
+     * Ineligible annotations (see
+     * {@link org.ecocean.ia.plugin.WildbookIAM#wbiaEligibilityReason}) are
+     * parked at MAX_ATTEMPTS so they fall out of the polling query.
      */
     private static void registerOneAnnotationWithWbia(String context, String annId) {
         // ---- Phase A: load DTO under a short transaction. ----
@@ -782,27 +846,11 @@ public class StartupWildbook implements ServletContextListener {
                 shep.commitDBTransaction();
                 return null;
             }
-            // Eligibility checks. Any failure here is permanent for this
-            // annotation under its current state, so park it.
             org.ecocean.media.MediaAsset ma = ann.getMediaAsset();
-            String reason = null;
-            if (ma == null) reason = "missing media asset";
-            else if (!Util.stringExists(ma.getAcmId())) reason = "media asset has no acmId";
-            else if (!Util.stringExists(ann.getId())) reason = "annotation has no id";
-            else if (!org.ecocean.identity.IBEISIA.validForIdentification(ann))
-                reason = "validForIdentification returned false (bbox/iaClass/etc.)";
-            // Image-side eligibility for the new Phase 0 image-registration
-            // path. Order mirrors sendMediaAssetsForceId in WildbookIAM (the
-            // isValidImageForIA + validMediaAsset pair, in that order), so
-            // the polling thread parks the same media assets the legacy
-            // batch path would skip. Phase B trusts Phase A's verdict —
-            // these are not re-checked against the DB after the Shepherd
-            // closes. (Empty-match-prospects design Track 1 C5: WBIA
-            // Phase 0 eligibility extension.)
-            else if (ma.isValidImageForIA() != null && !ma.isValidImageForIA())
-                reason = "MediaAsset.isValidImageForIA() == false (corrupt/invalid)";
-            else if (!org.ecocean.ia.plugin.WildbookIAM.validMediaAsset(ma))
-                reason = "MediaAsset failed validMediaAsset (mime/dims/url)";
+            // Issue #1787: one eligibility chain shared with the identify-time registration
+            // (WildbookIAM.wbiaEligibilityReason). Any failure is permanent for this
+            // annotation under its current state, so park it.
+            String reason = org.ecocean.ia.plugin.WildbookIAM.wbiaEligibilityReason(ann);
             if (reason != null) {
                 System.out.println("WARN: WbiaRegistrationPoll parking " + annId +
                     " (ineligible: " + reason + ")");
@@ -910,7 +958,9 @@ public class StartupWildbook implements ServletContextListener {
         // nulling the executor handle and waits up to 15s for in-flight
         // ticks; any tick still running after that gets shutdownNow().
         // The poll loop's interrupt/null checks make subsequent work bail.
+        if (submissionWorker != null) submissionWorker.close();
         shutdownWbiaRegisterExecutor();
+        OpenSearch.shutdownBackground();
         AnnotationLite.cleanup(sContext, context);
         QueueUtil.cleanup();
         org.ecocean.ia.ParallelIdentify.shutdown();

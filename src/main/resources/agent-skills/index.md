@@ -7,11 +7,17 @@ exactly what to do; you review and make the final decisions in Wildbook.
 ## What you'll need
 
 Most tools here need a short-lived access token from Wildbook. In Wildbook, open your account menu
-and choose **API Access** to create one, then paste **only that token** to your assistant — never
+and choose **API Access → Read data** to create one, then paste **only that token** to your assistant — never
 your username or password. The token has an expiration date that may vary by Wildbook; create a
-fresh one when it stops working. Full technical detail is in the **api-reference** page (fetch
-`/api/v3/agent-skill/api-reference`). The import-prep tools below are the exception — they need no
-token, because they only prepare files you upload yourself.
+fresh one when it stops working. If your organization has been given a **service key** instead, your assistant can use it to get
+these tokens itself; the api-reference page explains how. Full technical detail is in the **api-reference** page (fetch
+`/api/v3/agent-skill/api-reference`). The import-prep tools below are the exception — preparing a
+spreadsheet needs no token, because you upload it yourself; sending detector boxes directly uses
+the submissions pilot below and its token. Direct API submission is a separate,
+limited pilot: a site administrator must assign your account the **api-submission** role.
+Then choose **API Access → Data import** and confirm your password to create a
+**submissions:write** token. The **Read data** token does not grant submission access,
+and the **Data import** token does not work with the general read API.
 
 ## Check and tidy your catalog (read-only — the tools only suggest; you make the changes in Wildbook)
 
@@ -22,11 +28,24 @@ token, because they only prepare files you upload yourself.
 | how-good-is-our-matching | understand how reliable the automatic matching is for a species or site | `/api/v3/agent-skill/how-good-is-our-matching` |
 | review-id-problems | go through suspected ID problems photo-by-photo and build a to-do list | `/api/v3/agent-skill/review-id-problems` |
 
-## Get sightings into Wildbook (import prep — no token needed)
+## Get sightings into Wildbook (import prep — no token needed to prepare a spreadsheet)
 
 | Tool | Use this when you want to… | Fetch |
 |---|---|---|
 | inat-to-wildbook-import | pull recent iNaturalist sightings of your species and prepare them for bulk import | `/api/v3/agent-skill/inat-to-wildbook-import` |
+| import-your-own-detections | bring in your own detector's animal boxes (camera traps, BRUVs, drones) so Wildbook matches them without detecting again; sends them directly (submissions pilot) or prepares a spreadsheet | `/api/v3/agent-skill/import-your-own-detections` |
+
+## Submit sightings directly (enrolled pilot — creates records when committed)
+
+| Tool | Use this when you want to… | Fetch |
+|---|---|---|
+| submit-sightings | send photographs and sighting data through the submissions API, fix validation errors, and retrieve imported record IDs | `/api/v3/agent-skill/submit-sightings` |
+
+This tool stages and validates your data first. Commit only within the person's authorized scope;
+if they asked for a preview or preparation only, show the preview without committing.
+New submissions request detection and individual matching by default; explicit
+`import-only` skips both. The skill documents exact input fields, examples, processing
+choices and recovery after interrupted requests.
 
 ## How this works
 

@@ -16,6 +16,7 @@ import {
 
 export default class MatchResultsStore {
   _viewMode = "individual"; // "individual" | "image"
+  _viewModeChosen = false; // the user picked a tab; keep it while it has results
   _encounterId = "";
   _annotResults = [];
   _indivResults = [];
@@ -145,11 +146,14 @@ export default class MatchResultsStore {
     // secondary finding.)
     const annotHasResults = (this._annotResults || []).some((r) => r?.hasResults);
     const indivHasResults = (this._indivResults || []).some((r) => r?.hasResults);
-    if (!annotHasResults) {
-      this._viewMode = "individual";
-    }
-    if (!indivHasResults) {
-      this._viewMode = "image";
+    // Individual Score is the default; Image Score only when it is the
+    // only tab with results. Re-evaluated on every load (polls included),
+    // so a first load that only had image results doesn't stick (#1814).
+    const currentHasResults =
+      this._viewMode === "image" ? annotHasResults : indivHasResults;
+    if (!this._viewModeChosen || !currentHasResults) {
+      this._viewMode =
+        !indivHasResults && annotHasResults ? "image" : "individual";
     }
 
     const querySource = this._findBestQuerySource();
@@ -245,6 +249,7 @@ export default class MatchResultsStore {
           queryIndividualId: first.queryIndividualId ?? null,
           queryIndividualDisplayName: first.queryIndividualDisplayName ?? null,
           encounterLocationId: first.encounterLocationId ?? null,
+          queryEncounterDate: first.queryEncounterDate ?? null,
           emptyStateType: first.emptyStateType ?? null,
           errors: first.errors ?? null,
         },
@@ -290,6 +295,7 @@ export default class MatchResultsStore {
     this._individualDisplayName = null;
     this._statusOverall = "";
     this._viewMode = "individual";
+    this._viewModeChosen = false;
     this._newIndividualName = "";
     this._hasResults = false;
     this._taskStillRunning = false;
@@ -602,6 +608,7 @@ export default class MatchResultsStore {
 
   setViewMode(mode) {
     this._viewMode = mode;
+    this._viewModeChosen = true;
   }
 
   setNumResults(n) {
@@ -678,7 +685,15 @@ export default class MatchResultsStore {
           },
         ];
       } else {
-        patchOps = [{ op: "replace", path: "individualId", value: newName }];
+        // type "name" always creates a new individual and fails if the name
+        // is already in use, while a plain string would reuse that individual
+        patchOps = [
+          {
+            op: "replace",
+            path: "individualId",
+            value: { type: "name", value: newName },
+          },
+        ];
       }
 
       if (selectedRemark && selectedRemark.trim() !== "") {
@@ -710,6 +725,15 @@ export default class MatchResultsStore {
       const firstResult = await doPatch(firstId, patchOps);
 
       if (firstResult.status !== "fulfilled") {
+        const errors = firstResult.error?.response?.data?.errors;
+        if (
+          Array.isArray(errors) &&
+          errors.some((e) => e?.code === "DUPLICATE")
+        ) {
+          this._matchRequestError = "INDIVIDUAL_ID_IN_USE";
+          toast.error(`The individual ID "${newName}" is already in use`);
+          return { ok: false, error: "INDIVIDUAL_ID_IN_USE" };
+        }
         // no individual was created; don't retry the same ops per-encounter
         this._matchRequestError = "CREATE_NEW_INDIVIDUAL_FAILED";
         toast.error("Failed to create new individual");
