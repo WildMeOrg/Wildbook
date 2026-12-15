@@ -13,8 +13,6 @@ root.render(
   </React.StrictMode>,
 );
 
-// A new version is announced, never taken live under an open page, and nothing here reloads
-// the page (issue #1759). See utils/serviceWorkerUpdates.js.
 serviceWorkerRegistration.register({
   onUpdate: announceUpdate,
   onSuccess: () => {
