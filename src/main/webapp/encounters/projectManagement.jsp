@@ -72,9 +72,6 @@ if(request.getQueryString()!=null){queryString=request.getQueryString();}
   <li><a
     href="mappedSearchResults.jsp?<%=StringEscapeUtils.escapeHtml4(queryString.replaceAll("startNum","uselessNum").replaceAll("endNum","uselessNum")) %>"><%=projProps.getProperty("mappedResults")%>
   </a></li>
-  <li><a
-    href="../xcalendar/calendar.jsp?<%=StringEscapeUtils.escapeHtml4(queryString.replaceAll("startNum","uselessNum").replaceAll("endNum","uselessNum")) %>"><%=projProps.getProperty("resultsCalendar")%>
-  </a></li>
         <li><a
      href="searchResultsAnalysis.jsp?<%=StringEscapeUtils.escapeHtml4(queryString) %>"><%=projProps.getProperty("analysis")%>
    </a></li>
