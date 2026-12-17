@@ -375,7 +375,9 @@ class BulkImportDuplicateGuardTest {
         assertEquals(409, c.status());
         assertEquals("DUPLICATE_IMPORT", c.firstError().getString("type"));
         assertEquals("INVALID", c.firstError().getString("code"));
-        assertEquals("bulkImportId " + BULK_ID + " has already been submitted", c.firstError().getString("details"));
+        assertEquals("bulkImportId " + BULK_ID + " has already been submitted. Each bulkImportId is" +
+            " imported once; to try again, use a new bulkImportId and upload the images again.",
+            c.firstError().getString("details"));
         assertFalse(c.response.getBoolean("success"));
         assertFalse(c.response.getBoolean("annotationsImported"));
         assertFalse(c.archivedAny(), "a refused request archives nothing: " + c.archived);

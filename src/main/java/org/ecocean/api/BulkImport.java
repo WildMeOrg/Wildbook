@@ -42,7 +42,8 @@ public class BulkImport extends ApiBase {
     /** A bulkImportId that has already been submitted (or is being submitted right now). */
     private static class DuplicateImport extends Exception {
         DuplicateImport(String id) {
-            super("bulkImportId " + id + " has already been submitted");
+            super("bulkImportId " + id + " has already been submitted. Each bulkImportId is imported" +
+                " once; to try again, use a new bulkImportId and upload the images again.");
         }
     }
 
