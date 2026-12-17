@@ -143,6 +143,10 @@ public class BulkImporter {
     throws ServletException {
         JSONObject rtn = new JSONObject();
         List<Base> needIndexing = new ArrayList<Base>();
+        // a non-deferred import saves through storeNew* calls that commit the caller's transaction;
+        // a caller that came in with an open transaction gets one back (a new one), so it can
+        // commit its own final update, such as the ImportTask status
+        boolean reopenTransaction = !deferSideEffects && myShepherd.isDBTransactionActive();
 
         logProgress("begin processRows");
         for (int rowNum = 0; rowNum < dataRows.size(); rowNum++) {
@@ -294,6 +298,8 @@ public class BulkImporter {
                 BulkImportUtil.bulkOpensearchIndex(needIndexing);
             }
         });
+        if (reopenTransaction && !myShepherd.isDBTransactionActive())
+            myShepherd.beginDBTransaction();
         logProgress("end createImport()");
         return rtn;
     }
