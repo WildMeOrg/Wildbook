@@ -4,23 +4,9 @@ import Badge from "react-bootstrap/Badge";
 import { FormattedMessage } from "react-intl";
 
 const ErrorSummaryBar = observer(({ store }) => {
-  const errors = store.validationErrors || {};
-
-  let error = 0;
-  let missingField = 0;
-
-  Object.values(errors).forEach((rowErrors) => {
-    Object.values(rowErrors).forEach((errMsg) => {
-      if (/require/i.test(JSON.stringify(errMsg))) {
-        missingField += 1;
-      } else if (
-        /invalid/i.test(JSON.stringify(errMsg)) ||
-        /missing/i.test(JSON.stringify(errMsg))
-      ) {
-        error += 1;
-      }
-    });
-  });
+  // every cell with an error (local or the server's) counts once
+  const missingField = store.requiredCellCount;
+  const error = store.errorCellCount - missingField;
 
   return (
     <div className="d-flex gap-2 py-2" id="bulk-import-error-summary-bar">

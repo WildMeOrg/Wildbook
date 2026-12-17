@@ -1,8 +1,8 @@
 import React from "react";
-import { act, renderHook } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { BulkImportTableReview } from "../../../pages/BulkImport/BulkImportTableReview";
+import { BulkImportSetLocation } from "../../../pages/BulkImport/BulkImportSetLocation";
 import BulkImportStore from "../../../pages/BulkImport/BulkImportStore";
-import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
 import { client } from "../../../api/client";
 import { useSiteSettings } from "../../../SiteSettingsContext";
 import { PRODUCTION_SYNONYMS } from "../../../__fixtures__/productionSynonyms";
@@ -22,6 +22,11 @@ jest.mock("../../../api/client", () => ({ client: { post: jest.fn() } }));
 jest.mock("../../../SiteSettingsContext", () => ({
   useSiteSettings: jest.fn(),
 }));
+jest.mock("antd/es/tree-select", () => {
+  const TreeSelect = () => <div data-testid="tree-select" />;
+  TreeSelect.displayName = "TreeSelect";
+  return TreeSelect;
+});
 
 const A0 = "Encounter.mediaAsset0";
 
@@ -39,23 +44,37 @@ const newStore = (setup) => {
 const parse = (store, csv, rows) =>
   uploadCsv(csv, rows, store, { unmount: true });
 
-// what handleStartImport does: write back, then post the submittable columns
+// a sheet the location step accepts: every data row gets a valid location
+const withLocation = (csv) =>
+  csv
+    .split("\n")
+    .map((line, i) =>
+      line === "" ? line : `${line},${i === 0 ? "Encounter.locationID" : "L1"}`,
+    )
+    .join("\n");
+
+// a store whose sheet passes validation: known species, location and photos
+const validStore = (setup) =>
+  newStore((s) => {
+    s.setValidSpecies(["Tursiops truncatus", "Tursiops"]);
+    s.setValidLocationIDs(["L1"]);
+    s._uploadedImages = ["a.jpg", "b.jpg"];
+    if (setup) setup(s);
+  });
+
+// clicks Start Import on the location step and returns what was posted
 const submit = async (store) => {
-  client.post.mockResolvedValue({ status: 200 });
+  client.post.mockResolvedValue({ status: 200, data: {} });
   const before = client.post.mock.calls.length;
-  store.updateRawFromNormalizedRow();
-  const { result } = renderHook(() => usePostBulkImport());
-  await act(() =>
-    result.current.submit(
-      "id",
-      store.submittableColumns,
-      store.rawData,
-      "sheet.csv",
-      [],
-      false,
-      false,
-    ),
-  );
+  store.revalidate();
+  const view = renderWithProviders(<BulkImportSetLocation store={store} />);
+  const start = screen.getByText(/START_BULK_IMPORT/).closest("button");
+  expect(start).toBeEnabled();
+  await act(async () => {
+    fireEvent.click(start);
+  });
+  view.unmount();
+  expect(client.post.mock.calls.length).toBe(before + 1);
   // this submit's own call, never a late post from an earlier test
   const payload = client.post.mock.calls[before][1];
   const at = (r, f) => payload.rows[r][payload.fieldNames.indexOf(f)];
@@ -65,7 +84,7 @@ const submit = async (store) => {
 const count = (list, x) => list.filter((v) => v === x).length;
 
 // a parsed sheet on the review step, with the page's site settings (production
-// synonym groups); the table revalidates 500 ms after settings arrive
+// synonym groups); the table validates the sheet when it mounts
 const reviewSheet = async (csv, rows) => {
   useSiteSettings.mockReturnValue({
     data: {
@@ -81,15 +100,9 @@ const reviewSheet = async (csv, rows) => {
     s.setValidLocationIDs(["L1"]);
   });
   await parse(store, csv, rows);
-  jest.useFakeTimers();
-  try {
-    store.setValidationErrors({ stale: { x: "y" } });
-    renderWithProviders(<BulkImportTableReview store={store} />);
-    expect(store.synonymFields).toEqual(PRODUCTION_SYNONYMS);
-    act(() => jest.advanceTimersByTime(500));
-  } finally {
-    jest.useRealTimers();
-  }
+  store.setValidationErrors({ stale: { x: "y" } });
+  renderWithProviders(<BulkImportTableReview store={store} />);
+  expect(store.synonymFields).toEqual(PRODUCTION_SYNONYMS);
   return store;
 };
 
@@ -108,12 +121,14 @@ describe("bulk-import dates on submit", () => {
   });
 
   test("two Sighting-date rows keep their source columns once", async () => {
-    const store = newStore();
+    const store = validStore();
     await parse(
       store,
-      `Sighting.year,Sighting.month,Sighting.day,Encounter.genus,Encounter.specificEpithet,${A0}\n` +
-        "2021,3,4,Tursiops,truncatus,a.jpg\n" +
-        "2022,5,6,Tursiops,truncatus,b.jpg\n",
+      withLocation(
+        `Sighting.year,Sighting.month,Sighting.day,Encounter.genus,Encounter.specificEpithet,${A0}\n` +
+          "2021,3,4,Tursiops,truncatus,a.jpg\n" +
+          "2022,5,6,Tursiops,truncatus,b.jpg\n",
+      ),
       2,
     );
     const { payload, at } = await submit(store);
@@ -134,11 +149,13 @@ describe("bulk-import dates on submit", () => {
   });
 
   test("millis-only sheet posts no calendar columns", async () => {
-    const store = newStore();
+    const store = validStore();
     await parse(
       store,
-      `Encounter.dateInMilliseconds,Encounter.genus,${A0}\n` +
-        "1700000000000,Tursiops,a.jpg\n",
+      withLocation(
+        `Encounter.dateInMilliseconds,Encounter.genus,${A0}\n` +
+          "1700000000000,Tursiops,a.jpg\n",
+      ),
       1,
     );
     const { payload, at } = await submit(store);
@@ -147,14 +164,16 @@ describe("bulk-import dates on submit", () => {
   });
 
   test("labeled photo keyword named seconds is posted", async () => {
-    const store = newStore((s) => {
+    const store = validStore((s) => {
       s.setLabeledKeywordAllowedKeys(["seconds"]);
       s.setLabeledKeywordAllowedPairs({ seconds: ["fast"] });
     });
     await parse(
       store,
-      `Encounter.year,Encounter.genus,${A0},${A0}.seconds\n` +
-        "2020,Tursiops,a.jpg,fast\n",
+      withLocation(
+        `Encounter.year,Encounter.genus,${A0},${A0}.seconds\n` +
+          "2020,Tursiops,a.jpg,fast\n",
+      ),
       1,
     );
     const { payload, at } = await submit(store);
@@ -164,11 +183,13 @@ describe("bulk-import dates on submit", () => {
   });
 
   test("uploaded seconds header is not posted", async () => {
-    const store = newStore();
+    const store = validStore();
     await parse(
       store,
-      `Encounter.year,Encounter.month,Encounter.seconds,Encounter.genus,${A0}\n` +
-        "2020,6,5,Tursiops,a.jpg\n",
+      withLocation(
+        `Encounter.year,Encounter.month,Encounter.seconds,Encounter.genus,${A0}\n` +
+          "2020,6,5,Tursiops,a.jpg\n",
+      ),
       1,
     );
     expect(store.rawColumns).toContain("Encounter.seconds");
@@ -215,15 +236,17 @@ describe("bulk-import dates on submit", () => {
   });
 
   test("a millis cell typed with spaces is posted trimmed", async () => {
-    const store = newStore();
+    const store = validStore();
     await parse(
       store,
-      `Encounter.dateInMilliseconds,Encounter.genus,${A0}\n` +
-        "1600000000000,Tursiops,a.jpg\n",
+      withLocation(
+        `Encounter.dateInMilliseconds,Encounter.genus,${A0}\n` +
+          "1600000000000,Tursiops,a.jpg\n",
+      ),
       1,
     );
     store.updateCellValue(0, "Encounter.dateInMilliseconds", " 1700000000000 ");
-    expect(store.validateRow(0).errors).not.toHaveProperty(
+    expect(store.validateSpreadsheet().errors[0] ?? {}).not.toHaveProperty(
       "Encounter.dateInMilliseconds",
     );
     const { at } = await submit(store);
@@ -244,9 +267,11 @@ describe("bulk-import dates on submit", () => {
       "Encounter.dateInMilliseconds",
       "-9223372036854775809",
     );
-    expect(store.validateRow(0).errors["Encounter.dateInMilliseconds"]).toBe(
-      "BULKIMPORT_ERROR_INVALID_INVALIDDATEMILLISECONDS",
-    );
+    expect(
+      (store.validateSpreadsheet().errors[0] ?? {})[
+        "Encounter.dateInMilliseconds"
+      ],
+    ).toBe("BULKIMPORT_ERROR_INVALID_INVALIDDATEMILLISECONDS");
   });
 
   test("a header-only sheet does not enable Next", async () => {
@@ -268,16 +293,20 @@ describe("bulk-import dates on submit", () => {
   });
 
   test("an edited Sighting date with a one-digit hour posts that hour", async () => {
-    const store = newStore();
+    const store = validStore();
     await parse(
       store,
-      `Sighting.year,Sighting.month,Sighting.day,Encounter.genus,${A0}\n` +
-        "2020,1,2,Tursiops,a.jpg\n",
+      withLocation(
+        `Sighting.year,Sighting.month,Sighting.day,Encounter.genus,${A0}\n` +
+          "2020,1,2,Tursiops,a.jpg\n",
+      ),
       1,
     );
     store.updateCellValue(0, "Encounter.year", "2021-03-04T9");
     // the date cell accepts it...
-    expect(store.validateRow(0).errors).not.toHaveProperty("Encounter.year");
+    expect(store.validateSpreadsheet().errors[0] ?? {}).not.toHaveProperty(
+      "Encounter.year",
+    );
     const { payload, at } = await submit(store);
     // ...and write-back reads the same parts
     expect(store.rawData[0]).toMatchObject({

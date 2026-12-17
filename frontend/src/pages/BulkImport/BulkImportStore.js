@@ -1,4 +1,10 @@
-import { makeAutoObservable, runInAction, toJS } from "mobx";
+import {
+  computed,
+  makeAutoObservable,
+  observable,
+  runInAction,
+  toJS,
+} from "mobx";
 import Flow from "@flowjs/flow.js";
 import { v4 as uuidv4 } from "uuid";
 import dayjs from "dayjs";
@@ -11,26 +17,53 @@ import {
   stringRule,
   allColumns,
   latlongRule,
+  LATLONG_PAIR_RE,
   parseEncounterDateString,
   FLEXIBLE_DATE_RE,
 } from "./BulkImportConstants";
 import { defaultMaxMediaSize } from "../../constants/photoUpload.js";
 import {
   boxSuffixOf,
+  DRAFT_FORMAT,
   hasBoxColumns,
+  isBlank,
   isPhotoSlotColumn,
+  isSlotColumn,
   isValidBbox,
   isValidTheta,
+  javaDoubleToken,
+  javaIntToken,
   javaTrim,
+  labeledKeywordOf,
+  ORDINAL_META_RE,
+  SLOT_META_RE,
 } from "./bulkImportSlots";
 import { toast } from "react-toastify";
 import {
   DATE_PARTS,
   dateDisplayMapFor,
+  normalizeHeader,
   datePrefixOf,
+  getLatLong,
   isNonEmpty,
   YEAR_COLUMNS,
 } from "./bulkImportHeaders";
+import {
+  buildGroups,
+  coordinatePairsFor,
+  displayCell,
+  displayColumnFor,
+  displayRow,
+  effectiveRow,
+  foldGroupKey,
+  GROUP_KEY,
+  groupKeyOf,
+  ID_COLUMNS,
+  isPerPhotoColumn,
+  LONGITUDE_OF,
+  mapServerIssues,
+} from "./bulkImportGroups";
+import { checkGroups } from "./bulkImportGroupChecks";
 
 // date-in-milliseconds columns: each stands in for the calendar date
 const MILLIS_COLUMNS = [
@@ -38,6 +71,37 @@ const MILLIS_COLUMNS = [
   "Sighting.dateInMilliseconds",
   "Sighting.millis",
 ];
+const PHOTO0 = "Encounter.mediaAsset0";
+const REQUIRED_ERROR = "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD";
+const NO_ISSUES = Object.freeze(mapServerIssues([]));
+// a cell error that says a required value is missing: the local string or { id } form, or
+// a server cell carrying a REQUIRED_VALUE issue
+const isRequiredError = (error) =>
+  error === REQUIRED_ERROR ||
+  error?.id === REQUIRED_ERROR ||
+  (Array.isArray(error?.issues) &&
+    error.issues.some((issue) => issue.type === "REQUIRED_VALUE"));
+const GENUS = "Encounter.genus";
+const EPITHET = "Encounter.specificEpithet";
+// the numbered person fields the page knows: [, role, field]
+const PERSON_FIELD_RE =
+  /^Encounter\.(photographer|submitter|informOther)\d+\.(emailAddress|fullName|affiliation)$/;
+// the server's highest index in a numbered column (BulkValidator.MAX_INDEX)
+const MAX_INDEX = 199;
+const slotIndex = (col) => Number(/(\d+)$/.exec(col)[1]);
+const byIndex = (a, b) => slotIndex(a) - slotIndex(b);
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// the numbered compound family of a column (e.g. "Encounter.submitter" for
+// Encounter.submitter1.fullName), else null
+const COMPOUND_SLOT_RE =
+  /^(Encounter\.(?:submitter|photographer|informOther|project)|MarkedIndividual\.name)\d+\.[^.]+$/;
+const compoundFamilyOf = (field) => {
+  const m = COMPOUND_SLOT_RE.exec(field);
+  return m ? m[1] : null;
+};
+// a coordinate cell's text split at every comma: a pair has exactly two parts. Edit
+// validation (cannotHold) and the raw write-back read the same split
+const coordinateParts = (text) => String(text ?? "").split(",");
 // never sent: the server's date has no seconds part
 const UNSENT_COLUMNS = ["Encounter.seconds", "Sighting.seconds"];
 // the server reads a millis cell with Java Long.valueOf: a signed whole number in
@@ -91,7 +155,6 @@ export class BulkImportStore {
   _imageCountGenerateThumbnail = 50;
   _flow = null;
   _submissionId = null;
-  _spreadsheetData = [];
   _spreadsheetFileName = "";
   _rawData = [];
   _activeStep = 0;
@@ -116,7 +179,8 @@ export class BulkImportStore {
     rowCount: 0,
     uploadProgress: this._spreadsheetUploadProgress,
   };
-  _submissionErrors = {};
+  // the server's issues from the last rejected Submit (objects, filtered by identity)
+  _submissionErrors = [];
   _submissionTransportError = null;
   _showInstructions = false;
   _isSavingDraft = false;
@@ -133,6 +197,25 @@ export class BulkImportStore {
   _MAX_DROP_FILE_COUNT = 1000;
   _skipDetection = false;
   _skipIdentification = false;
+  // photo slots stay separate cells (a grouped sheet); never reset by an edit
+  _photoSlotsKept = false;
+  // a CSV's text cells as typed, only where the text differs from the parsed value held in
+  // the raw row ({ row: { column: text } }); a grouped row is read with this text
+  // (effectiveRow), an ungrouped row with the parsed value. An edit drops the entries of
+  // the cells it writes.
+  _rawLiteral = {};
+  // text a cell shows that its raw parts cannot hold ({ row: { column: text } }): date
+  // text that does not parse, coordinate text that is not a pair. The grid shows it in
+  // place of the derived value and validation reports it until the cell is committed again.
+  _displayOverrides = {};
+  // the server's tables the group checks use (site settings)
+  _groupTables = {
+    aliases: [],
+    sameTarget: [],
+    millis: [],
+    calendar: [],
+    measurementNames: [],
+  };
 
   isValidISO(val) {
     const dt = new Date(val);
@@ -163,8 +246,8 @@ export class BulkImportStore {
   _validationRules = {
     "Encounter.mediaAsset0": {
       required: false,
-      validate: (val) => this.photoCellValid(val),
-      message: (val) => this.photoCellMessage(val),
+      validate: (val, rowIndex) => this.photoCellValid(val, rowIndex),
+      message: (val, rowIndex) => this.photoCellMessage(val, rowIndex),
     },
     "Encounter.year": {
       required: true,
@@ -287,7 +370,12 @@ export class BulkImportStore {
   };
 
   constructor() {
-    makeAutoObservable(this);
+    // the issue array is replaced, never mutated, and its objects keep their identity (an
+    // edit filters them by reference); the grid stays cached between reads
+    makeAutoObservable(this, {
+      _submissionErrors: observable.ref,
+      spreadsheetData: computed({ keepAlive: true }),
+    });
 
     this._validationRules = {
       ...this._validationRules,
@@ -299,26 +387,41 @@ export class BulkImportStore {
     };
   }
 
+  // A draft holds only a committed sheet: while a parse runs (progress below 100) it keeps
+  // its images and no spreadsheet, so it resumes at the upload with Browse available
   get stateSnapshot() {
+    const committed = this._spreadsheetUploadProgress === 100;
     return {
       submissionId: this._submissionId,
 
-      rawData: toJS(this._rawData),
-      rawColumns: toJS(this._rawColumns),
-      columnsDef: toJS(this._columnsDef),
+      rawData: committed ? toJS(this._rawData) : [],
+      rawColumns: committed ? toJS(this._rawColumns) : [],
+      columnsDef: committed ? toJS(this._columnsDef) : [],
 
       imagePreview: toJS(this._imagePreview),
       imageSectionFileNames: toJS(this._imageSectionFileNames),
       imageUploadProgress: "100%",
       uploadedImages: toJS(this._uploadedImages),
 
-      spreadsheetData: toJS(this._spreadsheetData),
-      spreadsheetUploadProgress: this._spreadsheetUploadProgress,
-      spreadsheetFileName: this._spreadsheetFileName,
+      spreadsheetUploadProgress: committed ? 100 : 0,
+      spreadsheetFileName: committed ? this._spreadsheetFileName : "",
 
-      worksheetInfo: toJS(this._worksheetInfo),
+      worksheetInfo: committed
+        ? toJS(this._worksheetInfo)
+        : {
+            sheetCount: 0,
+            sheetNames: [],
+            columnCount: 0,
+            rowCount: 0,
+            uploadProgress: 0,
+            fileName: "",
+          },
       lastSavedAt: this._lastSavedAt,
-      validationErrors: toJS(this._validationErrors),
+      validationErrors: committed ? toJS(this._validationErrors) : {},
+      photoSlotsKept: committed && this._photoSlotsKept,
+      rawLiteral: committed ? toJS(this._rawLiteral) : {},
+      displayOverrides: committed ? toJS(this._displayOverrides) : {},
+      draftFormat: DRAFT_FORMAT,
     };
   }
 
@@ -342,8 +445,16 @@ export class BulkImportStore {
     return this._flow;
   }
 
+  // the grid: the one formatter (displayRow) over each effective row, with the row's
+  // display overrides on top; never written
   get spreadsheetData() {
-    return this._spreadsheetData;
+    const ctx = this.displayContext;
+    return this._rawData.map((_, rowIndex) =>
+      Object.assign(
+        displayRow(this.effectiveRow(rowIndex) || {}, this._columnsDef, ctx),
+        this._displayOverrides[rowIndex],
+      ),
+    );
   }
 
   get rawData() {
@@ -406,16 +517,54 @@ export class BulkImportStore {
     return hit ? hit[0] : null;
   }
 
-  // the columns sent on submit: the uploaded headers, then any part of a mapped date
-  // prefix that a row now has a value for (an edited date), each once; never
+  // the columns sent on submit: the uploaded headers, then (first seen first) every other
+  // column a submitted row holds a value for: a part an edit wrote (specificEpithet, a
+  // longitude, a date part of a mapped prefix) or a photo slot the row's photo list posts.
+  // A date part of a prefix no display column shows is not added; never
   // Encounter/Sighting.seconds. rawColumns itself is never changed by an edit.
   get submittableColumns() {
-    const populated = Object.values(this.dateDisplayMap)
-      .flatMap((prefix) => DATE_PARTS.map((part) => `${prefix}.${part}`))
-      .filter((col) => this._rawData.some((row) => isNonEmpty(row?.[col])));
-    return [...new Set([...this._rawColumns, ...populated])].filter(
-      (col) => !UNSENT_COLUMNS.includes(col),
+    const shownPrefixes = Object.values(this.dateDisplayMap);
+    const columns = new Set(this._rawColumns);
+    this.submittableRows.forEach((row) =>
+      Object.keys(row).forEach((col) => {
+        if (columns.has(col) || !isNonEmpty(row[col])) return;
+        const prefix = datePrefixOf(col);
+        if (prefix && !shownPrefixes.includes(prefix)) return;
+        columns.add(col);
+      }),
     );
+    return [...columns].filter((col) => !UNSENT_COLUMNS.includes(col));
+  }
+
+  // a row's cells as validated, shown and sent (bulkImportGroups' effectiveRow)
+  effectiveRow(rowIndex) {
+    return effectiveRow(this._rawData[rowIndex], this._rawLiteral[rowIndex]);
+  }
+
+  get effectiveRows() {
+    return this._rawData.map((_, rowIndex) => this.effectiveRow(rowIndex));
+  }
+
+  // the rows sent on submit: the effective rows, with each row's bare photo slots
+  // replaced by its photo list (photoListOf) and millis cells trimmed as validated
+  get submittableRows() {
+    return this._rawData.map((_, rowIndex) => {
+      const row = toJS(this.effectiveRow(rowIndex)) || {};
+      Object.keys(row)
+        .filter(isPhotoSlotColumn)
+        .forEach((col) => delete row[col]);
+      this.photoListOf(rowIndex).forEach(({ name, postedField }) => {
+        row[postedField] = name;
+      });
+      // the server reads an ungrouped row's millis cell with Long.valueOf, which rejects
+      // spaces; a grouped row is sent as it is
+      if (groupKeyOf(row) === null) {
+        MILLIS_COLUMNS.forEach((col) => {
+          if (typeof row[col] === "string") row[col] = row[col].trim();
+        });
+      }
+      return row;
+    });
   }
 
   // the server needs a year or a millis value on every row: with no calendar year
@@ -424,12 +573,16 @@ export class BulkImportStore {
     const blank = (val) => !isNonEmpty(val);
     return {
       required: false,
-      validate: (val) => {
+      validate: (val, rowIndex) => {
         if (blank(val)) {
           return this._rawColumns.some((c) => YEAR_COLUMNS.includes(c));
         }
-        // write-back trims the posted millis cell, so the trimmed text is what is sent
-        return isValidMillisText(String(val).trim());
+        // an ungrouped row's millis cell is trimmed at submit; a grouped row's is sent as
+        // it is, and Long.valueOf does not trim
+        const grouped =
+          rowIndex !== undefined &&
+          groupKeyOf(this._rawData[rowIndex]) !== null;
+        return isValidMillisText(grouped ? String(val) : String(val).trim());
       },
       message: (val) =>
         blank(val)
@@ -444,6 +597,15 @@ export class BulkImportStore {
     return (
       col === "Encounter.year" &&
       this._columnsDef.some((c) => MILLIS_COLUMNS.includes(c))
+    );
+  }
+
+  // a cell the grid lets the user edit: not a read-only date, and not a photo or per-photo
+  // cell of a sheet that keeps photo slots (those are fixed in the spreadsheet)
+  isCellEditable(col) {
+    return (
+      !this.isReadOnlyColumn(col) &&
+      !(this.keepsPhotoSlots && isSlotColumn(col))
     );
   }
 
@@ -490,8 +652,51 @@ export class BulkImportStore {
     return this._applyToAllRowModalShow;
   }
 
+  // the local errors, plus a server issue's cell entry wherever no local error is shown
   get validationErrors() {
-    return this._validationErrors;
+    const server = this.serverCellErrors;
+    const serverRows = Object.keys(server);
+    if (serverRows.length === 0) return this._validationErrors;
+    const merged = {};
+    Object.entries(this._validationErrors).forEach(([row, cols]) => {
+      merged[row] = { ...cols };
+    });
+    serverRows.forEach((row) => {
+      Object.entries(server[row]).forEach(([col, entry]) => {
+        if (!merged[row]) merged[row] = {};
+        if (!merged[row][col]) merged[row][col] = entry;
+      });
+    });
+    return merged;
+  }
+
+  // the server issues placed on grid cells, and those no cell shows
+  get serverIssueMapping() {
+    if (this._submissionErrors.length === 0) return NO_ISSUES;
+    return mapServerIssues(this._submissionErrors, this.serverIssueContext);
+  }
+
+  get serverCellErrors() {
+    return this.serverIssueMapping.cells;
+  }
+
+  get unplacedServerIssues() {
+    return this.serverIssueMapping.unplaced;
+  }
+
+  // cells with an error, and those of them that say a required value is missing
+  get errorCellCount() {
+    return Object.values(this.validationErrors).reduce(
+      (n, cols) => n + Object.keys(cols || {}).length,
+      0,
+    );
+  }
+
+  get requiredCellCount() {
+    return Object.values(this.validationErrors).reduce(
+      (n, cols) => n + Object.values(cols || {}).filter(isRequiredError).length,
+      0,
+    );
   }
 
   get validationWarnings() {
@@ -529,14 +734,11 @@ export class BulkImportStore {
   get missingPhotos() {
     const missing = new Set();
 
-    this._spreadsheetData.forEach((row) => {
+    this.spreadsheetData.forEach((row, rowIndex) => {
       this.photoColumns.forEach((col) => {
         const mediaAssets = row[col];
         if (!mediaAssets) return;
-        const names = this.isBoxedSheet
-          ? this.photoNames(mediaAssets)
-          : mediaAssets.split(",");
-        names.forEach((name) => {
+        this.photoNames(mediaAssets, rowIndex).forEach((name) => {
           if (!this._uploadedImages.includes(name)) {
             missing.add(name);
           }
@@ -546,25 +748,129 @@ export class BulkImportStore {
     return Array.from(missing);
   }
 
-  // a boxed sheet's photo cell is one exact filename; the merged slot-0 cell lists several
-  photoNames(val) {
-    const text = String(val ?? "");
-    if (this.isBoxedSheet) return text.trim() ? [text] : []; // verbatim, as the server matches it
-    return text.split(",").map((img) => img.trim());
+  // a photo cell holds one exact filename on a grouped row and on a boxed sheet; an
+  // ungrouped row of an unboxed sheet keeps the legacy comma list (photoListOf's rule).
+  // Without a row, the sheet's photo mode decides.
+  photoCellVerbatim(rowIndex) {
+    if (rowIndex === undefined) return this.keepsPhotoSlots;
+    return this.isBoxedSheet || groupKeyOf(this._rawData[rowIndex]) !== null;
   }
 
-  photoCellValid(val) {
+  photoNames(val, rowIndex) {
+    const text = String(val ?? "");
+    if (this.photoCellVerbatim(rowIndex)) return javaTrim(text) ? [text] : []; // as the server matches it
+    return text
+      .split(/\s*,\s*/)
+      .map((img) => img.trim())
+      .filter((img) => img !== "");
+  }
+
+  photoCellValid(val, rowIndex) {
     if (!val) return true;
-    return this.photoNames(val).every((img) =>
+    return this.photoNames(val, rowIndex).every((img) =>
       this._uploadedImages.includes(img),
     );
   }
 
-  photoCellMessage(val) {
-    const missing = this.photoNames(val).filter(
+  photoCellMessage(val, rowIndex) {
+    const missing = this.photoNames(val, rowIndex).filter(
       (img) => !this._uploadedImages.includes(img),
     );
     return `MISSING${missing.join(", ")}`;
+  }
+
+  // The one row-aware photo conversion (validation, the POST and server-error placement).
+  // A grouped row, and every row of a boxed sheet: each non-blank bare slot verbatim, in
+  // index order. An ungrouped row of an unboxed sheet: its slots in header (raw key) order,
+  // as the parser and displayFromRaw join them, each split on commas, posted as
+  // Encounter.mediaAsset0..n.
+  photoListOf(rowIndex) {
+    const raw = this.effectiveRow(rowIndex) || {};
+    const slots = Object.keys(raw).filter(isPhotoSlotColumn);
+    if (this.photoCellVerbatim(rowIndex)) {
+      return [...slots]
+        .sort(byIndex)
+        .filter((col) => javaTrim(raw[col]) !== "")
+        .map((col) => ({
+          name: String(raw[col]),
+          displayCol: col,
+          postedField: col,
+        }));
+    }
+    const list = [];
+    slots.forEach((col) => {
+      this.photoNames(raw[col], rowIndex).forEach((name) => {
+        list.push({
+          name,
+          displayCol: this.keepsPhotoSlots ? col : PHOTO0,
+          postedField: `Encounter.mediaAsset${list.length}`,
+        });
+      });
+    });
+    return list;
+  }
+
+  // which of these filenames some row's committed photo list (photoListOf) names
+  photoFilesNamed(filenames) {
+    const found = new Set();
+    if (filenames.size === 0) return found;
+    this._rawData.forEach((_, r) =>
+      this.photoListOf(r).forEach(({ name }) => {
+        if (filenames.has(name)) found.add(name);
+      }),
+    );
+    return found;
+  }
+
+  // the grid cell that shows a posted photo field (or a per-photo field, which follows its
+  // photo), else null: the reverse of photoListOf
+  photoDisplayColumnFor(rowIndex, field) {
+    const shown = (col) => this._columnsDef.includes(col);
+    const fallback = shown(PHOTO0) ? PHOTO0 : null;
+    if (isPhotoSlotColumn(field)) {
+      const hit = this.photoListOf(rowIndex).find(
+        (p) => p.postedField === field,
+      );
+      if (hit) return hit.displayCol;
+      return shown(field) ? field : fallback;
+    }
+    if (shown(field)) return field;
+    const slot = SLOT_META_RE.exec(field);
+    if (slot) {
+      return this.photoDisplayColumnFor(
+        rowIndex,
+        `Encounter.mediaAsset${slot[1]}`,
+      );
+    }
+    const ordinal = ORDINAL_META_RE.exec(field);
+    if (ordinal) {
+      const n = Number(ordinal[2]);
+      if (this.isBoxedSheet) {
+        return this.photoDisplayColumnFor(rowIndex, `Encounter.mediaAsset${n}`);
+      }
+      return this.photoListOf(rowIndex)[n]?.displayCol ?? fallback;
+    }
+    return fallback;
+  }
+
+  // what mapServerIssues needs to place a server issue on a grid cell
+  get serverIssueContext() {
+    return {
+      columnsDef: this._columnsDef,
+      keepsPhotoSlots: this.keepsPhotoSlots,
+      dateDisplayColumnFor: (field) => this.dateDisplayColumnFor(field),
+      photoDisplayColumnFor: (row, field) =>
+        this.photoDisplayColumnFor(row, field),
+      coordinatePairs: this.longitudeOf,
+      rows: this.spreadsheetData,
+      photoColumns: this.photoColumns,
+      photoNames: (val, row) => this.photoNames(val, row),
+    };
+  }
+
+  // each latitude display column and the longitude column the sheet pairs with it
+  get longitudeOf() {
+    return coordinatePairsFor(this._rawColumns);
   }
 
   // bulk-import boxes (spec 4.6): a sheet with box columns keeps every numbered photo slot
@@ -572,22 +878,33 @@ export class BulkImportStore {
     return hasBoxColumns(this._columnsDef, this._indexableFields);
   }
 
+  // photo slots stay separate cells on a boxed sheet and on a grouped one
+  get keepsPhotoSlots() {
+    return this.isBoxedSheet || this._photoSlotsKept;
+  }
+
+  // which rows share an encounter (live: follows every key edit)
+  get groups() {
+    return buildGroups(this._rawData);
+  }
+
   get photoColumns() {
-    return this.isBoxedSheet
+    return this.keepsPhotoSlots
       ? this._columnsDef.filter(isPhotoSlotColumn)
-      : ["Encounter.mediaAsset0"];
+      : [PHOTO0];
   }
 
   // photos that get no annotation: only counted when at least one box is filled in
   get unboxedPhotoCount() {
     if (!this.isBoxedSheet) return 0;
     const filled = (row, col) => javaTrim(row[col]) !== "";
-    const anyBox = this._spreadsheetData.some((row) =>
+    const grid = this.spreadsheetData;
+    const anyBox = grid.some((row) =>
       this.photoColumns.some((col) => filled(row, `${col}.bbox`)),
     );
     if (!anyBox) return 0;
     let count = 0;
-    this._spreadsheetData.forEach((row) => {
+    grid.forEach((row) => {
       this.photoColumns.forEach((col) => {
         if (filled(row, col) && !filled(row, `${col}.bbox`)) count++;
       });
@@ -597,7 +914,7 @@ export class BulkImportStore {
 
   get emptyFieldCount() {
     let count = 0;
-    this._spreadsheetData.forEach((row) => {
+    this.spreadsheetData.forEach((row) => {
       Object.values(row).forEach((cell) => {
         if (String(cell ?? "").trim() === "") {
           count++;
@@ -620,17 +937,18 @@ export class BulkImportStore {
         .map((p) => p.fileName),
     );
 
-    this._spreadsheetData.forEach((row, rowIdx) => {
+    this.spreadsheetData.forEach((row, rowIdx) => {
       let rowHasPendingUpload = false;
       this._columnsDef.forEach((col) => {
         const rules = this._validationRules[col] ?? {};
         const value = String(row[col] ?? "").trim();
         const errMsg =
-          this._submissionErrors[rowIdx]?.[col] ?? errors[rowIdx]?.[col];
+          this.serverCellErrors[rowIdx]?.[col] ?? errors[rowIdx]?.[col];
 
         if (errMsg) {
           error += 1;
-          if (/required/i.test(errMsg)) missingField += 1;
+          if (isRequiredError(errMsg) || /required/i.test(errMsg))
+            missingField += 1;
           return;
         }
 
@@ -640,9 +958,7 @@ export class BulkImportStore {
         }
 
         if (isPhotoSlotColumn(col) && value) {
-          const imgs = this.isBoxedSheet
-            ? this.photoNames(value)
-            : value.split(/\s*,\s*/);
+          const imgs = this.photoNames(row[col], rowIdx);
           if (imgs.some((img) => uploadingSet.has(img)))
             rowHasPendingUpload = true;
         }
@@ -706,23 +1022,45 @@ export class BulkImportStore {
   resetSpreadsheet() {
     this.setSpreadsheetUploadProgress(0);
     this.setSpreadsheetFileName("");
-    this.setSpreadsheetData([]);
+    this._displayOverrides = {};
     this.setRawData([]);
     this.setRawColumns([]);
     this.setColumnsDef([]);
     this.setWorksheetInfo(0, [], 0, 0, "");
     this.setValidationErrors({});
     this.setValidationWarnings({});
+    this.setPhotoSlotsKept(false);
+    this.setRawLiteral({});
     this.clearSubmissionErrors();
-  }
-
-  setSpreadsheetData(data) {
-    this._spreadsheetData = data;
     this.invalidateValidation();
   }
 
   setRawData(data) {
     this._rawData = data;
+  }
+
+  setRawLiteral(literal) {
+    this._rawLiteral = literal || {};
+  }
+
+  // the parsed sheet, published in one action when the parse finishes, together with
+  // progress 100, so an autosave never sees a complete parse without its rows
+  setParsedSheet({
+    rawData,
+    rawLiteral,
+    rawColumns,
+    columnsDef,
+    photoSlotsKept,
+  }) {
+    this._rawData = rawData;
+    this._rawLiteral = rawLiteral || {};
+    this._rawColumns = rawColumns;
+    this._columnsDef = columnsDef;
+    this._photoSlotsKept = photoSlotsKept;
+    this._displayOverrides = {};
+    this._spreadsheetUploadProgress = 100;
+    this.invalidateValidation();
+    this.applyDynamicValidationRules();
   }
 
   setActiveStep(step) {
@@ -792,6 +1130,39 @@ export class BulkImportStore {
     this._synonymFields = synonymFields;
   }
 
+  // the server's group tables, from site settings (never copied into code)
+  setGroupTables({ aliases, sameTarget, millis, calendar, measurementNames }) {
+    this._groupTables = {
+      aliases: aliases || [],
+      sameTarget: sameTarget || [],
+      millis: millis || [],
+      calendar: calendar || [],
+      measurementNames: measurementNames || [],
+    };
+    this.invalidateValidation();
+  }
+
+  setPhotoSlotsKept(kept) {
+    this._photoSlotsKept = kept;
+  }
+
+  // field types for comparing grouped values by their stored form: the minimal fields
+  // (which carry every measurement spelling as double), millis columns (long) and calendar
+  // parts (int)
+  get groupTypes() {
+    const types = { ...this._minimalFields };
+    this._groupTables.millis.forEach((col) => (types[col] = "long"));
+    this._groupTables.calendar.forEach((col) => (types[col] = "int"));
+    return types;
+  }
+
+  // the columns every encounter needs (per row, or once per group)
+  get requiredColumns() {
+    return Object.entries(this._validationRules)
+      .filter(([, rule]) => rule?.required)
+      .map(([col]) => col);
+  }
+
   setWorksheetInfo(sheetCount, sheetNames, columnCount, rowCount, fileName) {
     this._worksheetInfo.sheetCount = sheetCount;
     this._worksheetInfo.sheetNames = sheetNames;
@@ -805,8 +1176,19 @@ export class BulkImportStore {
     this._locationID = locationID;
   }
 
-  setSubmissionErrors(errors) {
-    this._submissionErrors = errors;
+  // replaces the issue array (a later 400 never adds to an earlier one)
+  setSubmissionErrors(issues) {
+    this._submissionErrors = Array.isArray(issues) ? issues : [];
+  }
+
+  // a file uploaded again: the server's rejection of the earlier file no longer holds
+  dropImageIssues(filename) {
+    const kept = this._submissionErrors.filter(
+      (i) => !(i.type === "INVALID_IMAGE" && i.filename === filename),
+    );
+    if (kept.length !== this._submissionErrors.length) {
+      this._submissionErrors = kept;
+    }
   }
 
   setSubmissionTransportError(message) {
@@ -882,70 +1264,6 @@ export class BulkImportStore {
     this._spreadsheetFileName = fileName;
   }
 
-  mergeValidationError(rowIndex, columnId, errorMessage) {
-    runInAction(() => {
-      if (!this._validationErrors[rowIndex]) {
-        this._validationErrors[rowIndex] = {};
-      }
-
-      if (errorMessage && errorMessage !== "") {
-        this._validationErrors[rowIndex][columnId] = errorMessage;
-      } else {
-        delete this._validationErrors[rowIndex][columnId];
-        if (Object.keys(this._validationErrors[rowIndex]).length === 0) {
-          delete this._validationErrors[rowIndex];
-        }
-      }
-    });
-  }
-
-  mergeValidationWarning(rowIndex, columnId, warningMessage) {
-    if (!this._validationWarnings[rowIndex]) {
-      this._validationWarnings[rowIndex] = {};
-    }
-
-    if (warningMessage) {
-      this._validationWarnings[rowIndex][columnId] = warningMessage;
-    } else {
-      delete this._validationWarnings[rowIndex][columnId];
-      if (Object.keys(this._validationWarnings[rowIndex]).length === 0) {
-        delete this._validationWarnings[rowIndex];
-      }
-    }
-  }
-
-  validateMediaAssetColumnsOnly() {
-    const errors = {};
-    const warnings = {};
-
-    this.photoColumns.forEach((col) => {
-      const rule =
-        this._validationRules[col] ??
-        this._validationRules["Encounter.mediaAsset0"];
-      if (!rule) return;
-
-      this._spreadsheetData.forEach((row, rowIndex) => {
-        const cell = String(row[col] ?? "");
-        const value = this.isBoxedSheet && cell.trim() ? cell : cell.trim();
-        let error = "";
-
-        if (rule.required && !value) {
-          error = "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD";
-        } else if (rule.validate && !rule.validate.call(this, value)) {
-          error =
-            typeof rule.message === "function"
-              ? rule.message.call(this, value)
-              : rule.message || "Invalid format";
-        }
-
-        if (error) {
-          errors[rowIndex] = { ...errors[rowIndex], [col]: error };
-        }
-      });
-    });
-    return { errors, warnings };
-  }
-
   // returns true when the saved spreadsheet could not be restored and was cleared
   // (images are kept): the user uploads the spreadsheet again
   hydrate(state) {
@@ -961,17 +1279,118 @@ export class BulkImportStore {
       if (Array.isArray(state.rawColumns)) {
         this._rawColumns = [...new Set(this._rawColumns)];
       }
-      // ...and dropped whitespace-only rows from the grid but not from rawData, so its
-      // edits could land on the wrong record: such a draft's spreadsheet is cleared
-      const mismatch =
-        (this._rawData?.length ?? 0) !== (this._spreadsheetData?.length ?? 0);
-      if (mismatch) this.resetSpreadsheet();
-      return mismatch;
+      // ...and dropped whitespace-only rows from its saved grid but not from rawData, so
+      // its edits could land on the wrong record: such a draft's spreadsheet is cleared
+      if ((state.draftFormat ?? 1) < DRAFT_FORMAT) {
+        const grid = state.spreadsheetData || [];
+        if (
+          (this._rawData?.length ?? 0) !== grid.length ||
+          this.legacyDraftHidesCoordinate(grid)
+        ) {
+          this.resetSpreadsheet();
+          return true;
+        }
+        this.migrateLegacyDisplayEdits(grid);
+      }
+      return false;
     });
   }
 
+  // A draft saved before raw cells were written at edit, of a sheet that pairs a latitude
+  // with another prefix's longitude: a saved coordinate cell that is blank while that
+  // longitude still holds a value cannot be read (the old editor never showed that
+  // longitude), so the spreadsheet is uploaded again rather than sending the longitude
+  legacyDraftHidesCoordinate(savedGrid) {
+    return this._rawData.some((raw, rowIndex) => {
+      const grid = savedGrid[rowIndex] || {};
+      return Object.keys(LONGITUDE_OF).some((col) => {
+        const lon = this.longitudeOf[col];
+        return (
+          col in grid &&
+          !isNonEmpty(grid[col]) &&
+          lon != null &&
+          lon !== LONGITUDE_OF[col] &&
+          isNonEmpty(raw?.[lon])
+        );
+      });
+    });
+  }
+
+  // Once, on resuming a draft saved before raw cells were written at edit. The old editor
+  // wrote the grid's combined text into the raw row and the old submit split it again;
+  // this repairs what that submit repaired. Combined text is recognized in the raw cells
+  // (not by comparing with displayFromRaw, which shows the same text for "Genus species"
+  // written into the raw genus); a date shown in the saved grid but held in no raw cell
+  // (old drafts whose raw row kept another prefix's parts) is copied from the grid, or kept
+  // as a display override when it does not parse; a date or coordinate cell saved blank is
+  // cleared, and coordinate text that is not a pair is kept as a display override.
+  migrateLegacyDisplayEdits(savedGrid) {
+    const dateCols = Object.keys(this.dateDisplayMap);
+    const parses = (text) => FLEXIBLE_DATE_RE.test(String(text ?? "").trim());
+    this._rawData.forEach((raw, rowIndex) => {
+      if (!raw) return;
+      const grid = savedGrid[rowIndex] || {};
+      if (typeof raw[GENUS] === "string" && raw[GENUS].trim().includes(" ")) {
+        this.writeRawComponents(rowIndex, GENUS, raw[GENUS]);
+      }
+      Object.keys(LONGITUDE_OF).forEach((col) => {
+        // saved coordinate text that is not a pair ("," or a lone "12") stays as shown,
+        // with its error, and the raw parts are left as they are
+        if (col in grid && this.cannotHold(rowIndex, col, String(grid[col]))) {
+          this.setDisplayOverride(rowIndex, col, String(grid[col]));
+          return;
+        }
+        if (typeof raw[col] === "string" && raw[col].includes(",")) {
+          this.writeRawComponents(rowIndex, col, raw[col]);
+          return;
+        }
+        // a coordinate cell the old editor cleared: it blanked the raw latitude and kept
+        // the raw longitude, which its submit then sent; both are cleared
+        const ownLon = LONGITUDE_OF[col];
+        if (
+          col in grid &&
+          !isNonEmpty(grid[col]) &&
+          this.longitudeOf[col] === ownLon &&
+          getLatLong(raw[col], raw[ownLon]) !== ""
+        ) {
+          this.writeRawComponents(rowIndex, col, "");
+        }
+      });
+      dateCols.forEach((col) => {
+        const own = raw[col];
+        if (
+          typeof own === "string" &&
+          isNonEmpty(own) &&
+          !/^\s*[+-]?\d+(\.\d+)?\s*$/.test(own) &&
+          parses(own)
+        ) {
+          this.writeRawComponents(rowIndex, col, own);
+        }
+      });
+      dateCols.forEach((col) => {
+        const shown = String(grid[col] ?? "");
+        const derived = this.displayFromRaw(rowIndex, col);
+        if (shown === derived) return;
+        // a date the user cleared, though its source prefix still holds parts
+        if (!isNonEmpty(shown)) {
+          if (col in grid && isNonEmpty(derived)) {
+            this.writeRawComponents(rowIndex, col, "");
+          }
+          return;
+        }
+        if (parses(shown)) this.writeRawComponents(rowIndex, col, shown);
+        else this.setDisplayOverride(rowIndex, col, shown);
+      });
+      // an unboxed sheet: the bare slots are rebuilt from the grid's photo cell
+      if (!this.keepsPhotoSlots) {
+        this.writeRawComponents(rowIndex, PHOTO0, String(grid[PHOTO0] ?? ""));
+      }
+    });
+    this.invalidateValidation();
+  }
+
   clearSubmissionErrors() {
-    this._submissionErrors = {};
+    this._submissionErrors = [];
     this._submissionTransportError = null;
   }
 
@@ -986,9 +1405,11 @@ export class BulkImportStore {
       this._activeStep = 0;
       this._uploadedImages = [];
       this._rawData = [];
-      this._spreadsheetData = [];
+      this._displayOverrides = {};
       this._columnsDef = [];
       this._rawColumns = [];
+      this._photoSlotsKept = false;
+      this._rawLiteral = {};
       this._worksheetInfo = {
         sheetCount: 0,
         sheetNames: "",
@@ -1106,17 +1527,6 @@ export class BulkImportStore {
       }));
     }
     return [];
-  }
-
-  convertToTreeData(locationData) {
-    return locationData.map((location) => ({
-      title: location.id,
-      value: location.id,
-      children:
-        location.locationID?.length > 0
-          ? this.convertToTreeData(location.locationID)
-          : [],
-    }));
   }
 
   setImagePreview(preview, action = "add") {
@@ -1237,6 +1647,7 @@ export class BulkImportStore {
           f.fileName === file.name ? { ...f, progress: 100 } : f,
         );
         this._uploadedImages.push(file.name);
+        this.dropImageIssues(file.name);
       });
     });
 
@@ -1402,78 +1813,6 @@ export class BulkImportStore {
     });
   }
 
-  updateRawFromNormalizedRow() {
-    const dateEntries = Object.entries(this.dateDisplayMap);
-
-    this._spreadsheetData.forEach((_, rowIndex) => {
-      const raw = this._rawData[rowIndex];
-      const norm = this._spreadsheetData[rowIndex];
-      if (!raw) return; // a misaligned old draft: no raw record to write into
-
-      runInAction(() => {
-        dateEntries.forEach(([displayCol, prefix]) => {
-          if (norm[displayCol]) {
-            parseEncounterDateString(prefix, norm[displayCol], raw);
-          }
-        });
-
-        // post the millis text that was validated (trimmed)
-        MILLIS_COLUMNS.forEach((col) => {
-          if (typeof raw[col] === "string") raw[col] = raw[col].trim();
-        });
-
-        if (norm["Encounter.genus"] != null) {
-          const val = norm["Encounter.genus"].trim();
-          let g = val;
-          let s = "";
-          const i = val.indexOf(" ");
-          if (i !== -1) {
-            g = val.substring(0, i).trim();
-            s = val.substring(i + 1).trim();
-          }
-          raw["Encounter.genus"] = g;
-          raw["Encounter.specificEpithet"] = s;
-        }
-
-        if (!this.isBoxedSheet && norm["Encounter.mediaAsset0"] != null) {
-          Object.keys(raw).forEach((key) => {
-            if (isPhotoSlotColumn(key)) {
-              delete raw[key];
-            }
-          });
-          const assets = norm["Encounter.mediaAsset0"]
-            .split(/\s*,\s*/)
-            .filter((v) => v !== "");
-          assets.forEach((val, idx) => {
-            raw[`Encounter.mediaAsset${idx}`] = val;
-          });
-        }
-
-        if (norm["Encounter.decimalLatitude"] != null) {
-          const m = /^\s*([^,]+)\s*,\s*([^,]+)\s*$/.exec(
-            norm["Encounter.decimalLatitude"],
-          );
-          raw["Encounter.decimalLatitude"] = m ? m[1] : "";
-          raw["Encounter.decimalLongitude"] = m ? m[2] : "";
-        }
-        if (norm["Encounter.latitude"] != null) {
-          const m = /^\s*([^,]+)\s*,\s*([^,]+)\s*$/.exec(
-            norm["Encounter.latitude"],
-          );
-          raw["Encounter.latitude"] = m ? m[1] : "";
-          raw["Encounter.longitude"] = m ? m[2] : "";
-        }
-        if (norm["Sighting.decimalLatitude"] != null) {
-          const m = /^\s*([^,]+)\s*,\s*([^,]+)\s*$/.exec(
-            norm["Sighting.decimalLatitude"],
-          );
-          raw["Sighting.decimalLatitude"] = m ? m[1] : "";
-          raw["Sighting.decimalLongitude"] = m ? m[2] : "";
-        }
-      });
-    });
-  }
-
   traverseFileTree(entry) {
     this._incrementPending();
 
@@ -1533,24 +1872,21 @@ export class BulkImportStore {
     }
   }
 
+  // apply-to-all: commits the value in every row, then drops the stale server issues and
+  // validates once. The issue mapping and its context are read once, before the edits:
+  // each edit invalidates the grid they are built from
   applyToAllRows(col, value) {
-    this._applyToAllRowModalShow = true;
-    this._spreadsheetData.forEach((row, rowIndex) => {
-      if (col in row) {
-        row[col] = value;
-      } else {
-        console.warn(`Column ${col} does not exist in row ${rowIndex}`);
-      }
-    });
-    this._rawData.forEach((row, rowIndex) => {
-      if (col in row) {
-        row[col] = value;
-      } else {
-        console.warn(`Column ${col} does not exist in row ${rowIndex}`);
-      }
-    });
-
-    this.invalidateValidation();
+    const mapping = this.serverIssueMapping ?? null;
+    const bulk = {
+      mapping,
+      context: this.serverIssueContext,
+      drop: new Set(),
+    };
+    this._rawData.forEach((_, rowIndex) =>
+      this.updateCellValue(rowIndex, col, value, bulk),
+    );
+    this.dropSubmissionIssues(bulk.drop);
+    this.revalidate();
   }
 
   _onAllFilesParsed() {
@@ -1581,36 +1917,59 @@ export class BulkImportStore {
     });
   }
 
-  isDynamicKnownColumn(col) {
+  // a fixed or minimal field, or the group key: known to both recognizers
+  isFixedColumn(col) {
+    return (
+      col in this._minimalFields ||
+      extraStringCols.includes(col) ||
+      allColumns.includes(col) ||
+      col === GROUP_KEY
+    );
+  }
+
+  // the page's recognition of a numbered column on an ungrouped row (as before group keys):
+  // the numbered person, project, keyword and photo fields
+  isLegacyNumberedColumn(col) {
     if (this.isBoxedSheet && (isPhotoSlotColumn(col) || boxSuffixOf(col))) {
       return true;
     }
     const mediaAssetMatch = col.match(/^Encounter\.mediaAsset(\d+)\.(\w+)$/);
     if (mediaAssetMatch) {
       const suffix = mediaAssetMatch[2];
-      if (suffix === "keywords") {
-        return true;
-      } else {
-        return this._labeledKeywordAllowedKeys.includes(suffix);
-      }
+      return (
+        suffix === "keywords" ||
+        this._labeledKeywordAllowedKeys.includes(suffix)
+      );
     }
-
     return (
       /^Encounter\.keyword\d+$/.test(col) ||
-      /^Encounter\.mediaAsset\d+\.keywords$/.test(col) ||
-      /^Encounter\.photographer\d+\.emailAddress$/.test(col) ||
-      /^Encounter\.photographer\d+\.fullName$/.test(col) ||
-      /^Encounter\.photographer\d+\.affiliation$/.test(col) ||
-      /^Encounter\.submitter\d+\.emailAddress$/.test(col) ||
-      /^Encounter\.submitter\d+\.fullName$/.test(col) ||
-      /^Encounter\.submitter\d+\.affiliation$/.test(col) ||
-      /^Encounter\.informOther\d+\.emailAddress$/.test(col) ||
-      /^Encounter\.informOther\d+\.fullName$/.test(col) ||
-      /^Encounter\.informOther\d+\.affiliation$/.test(col) ||
-      /^Encounter\.project\d+\.projectIdPrefix$/.test(col) ||
-      /^Encounter\.project\d+\.researchProjectName$/.test(col) ||
-      /^Encounter\.project\d+\.ownerUsername$/.test(col)
+      PERSON_FIELD_RE.test(col) ||
+      /^Encounter\.project\d+\.(projectIdPrefix|researchProjectName|ownerUsername)$/.test(
+        col,
+      )
     );
+  }
+
+  // a column the server accepts on a grouped row: a fixed or minimal field (measurements
+  // included), a numbered field of the site's indexable list (index at most MAX_INDEX) or a
+  // labeled photo keyword (the whole suffix one of the site's labels). Box columns count
+  // only on a boxed sheet.
+  isKnownColumn(col) {
+    return this.isFixedColumn(col) || this.isIndexedColumn(col);
+  }
+
+  isIndexedColumn(col) {
+    const box = boxSuffixOf(col);
+    if (box) return this.isBoxedSheet;
+    const indexed = (this._indexableFields || []).some((template) => {
+      const pattern = escapeRegex(template).replace("#", "(\\d+)");
+      const m = new RegExp(`^${pattern}$`).exec(col);
+      return !!m && Number(m[1]) <= MAX_INDEX;
+    });
+    if (indexed) return true;
+    // (measurement spellings and their protocols are minimal fields)
+    const labeled = labeledKeywordOf(col, this._labeledKeywordAllowedKeys);
+    return !!labeled && labeled.index <= MAX_INDEX;
   }
 
   applyDynamicValidationRules() {
@@ -1647,7 +2006,7 @@ export class BulkImportStore {
     };
 
     this._columnsDef.forEach((col) => {
-      if (boxed && isPhotoSlotColumn(col)) {
+      if (this.keepsPhotoSlots && isPhotoSlotColumn(col)) {
         this._validationRules[col] =
           this._validationRules["Encounter.mediaAsset0"];
       }
@@ -1691,9 +2050,7 @@ export class BulkImportStore {
         }
       }
 
-      const personFieldMatch = col.match(
-        /^Encounter\.(photographer|submitter|informOther)\d+\.(emailAddress|fullName|affiliation)$/,
-      );
+      const personFieldMatch = PERSON_FIELD_RE.exec(col);
       if (personFieldMatch) {
         const fieldType = personFieldMatch[2];
         if (fieldType === "emailAddress") {
@@ -1713,42 +2070,423 @@ export class BulkImportStore {
     });
   }
 
-  updateCellValue(rowIndex, columnId, value) {
-    runInAction(() => {
-      if (this._spreadsheetData[rowIndex]) {
-        this._spreadsheetData[rowIndex][columnId] = value;
-      }
-      if (this._rawData[rowIndex]) {
-        this._rawData[rowIndex][columnId] = value;
-      }
-    });
+  // the raw cells a grid column writes: its own cell, or the parts a combined cell shows
+  componentsOf(rowIndex, col) {
+    const prefix = this.dateDisplayMap[col];
+    if (prefix) return DATE_PARTS.map((part) => `${prefix}.${part}`);
+    if (col === GENUS) return [GENUS, EPITHET];
+    const lon = this.longitudeOf[col];
+    if (lon) return [col, lon];
+    if (col === PHOTO0 && !this.keepsPhotoSlots) {
+      return Object.keys(this._rawData[rowIndex] || {}).filter(
+        isPhotoSlotColumn,
+      );
+    }
+    return [col];
   }
 
-  validateRow(rowIndex) {
-    const row = this._spreadsheetData[rowIndex];
-    const errors = {};
-    const warnings = {};
+  // what the grid's formatter (displayCell) needs from the sheet
+  get displayContext() {
+    return {
+      dateDisplayMap: this.dateDisplayMap,
+      longitudeOf: this.longitudeOf,
+      commaPhotos: !this.keepsPhotoSlots,
+    };
+  }
 
-    this._columnsDef.forEach((col) => {
-      const value = String(row[col] ?? "");
-      const rules = this._validationRules[col];
+  // what the grid shows for a column: the one formatter over the effective row
+  displayFromRaw(rowIndex, col) {
+    return displayCell(
+      this.effectiveRow(rowIndex) || {},
+      col,
+      this.displayContext,
+    );
+  }
 
-      if (!rules) return;
+  // nonblank text a cell's raw parts cannot hold: date text that does not parse, or
+  // coordinate text that is not a pair of numbers. On a grouped row a coordinate side may
+  // be empty (another member can supply it) and each side is read as Java reads it; the
+  // group checks then judge the merged pair. Only a cell blank as Java trims clears a
+  // grouped coordinate; any other text needs exactly two sides
+  cannotHold(rowIndex, col, text) {
+    const groupedCoordinate =
+      this.longitudeOf[col] && groupKeyOf(this._rawData[rowIndex]) !== null;
+    if (groupedCoordinate ? isBlank(text) : !isNonEmpty(text)) return false;
+    if (this.dateDisplayMap[col]) return !FLEXIBLE_DATE_RE.test(text.trim());
+    if (!this.longitudeOf[col]) return false;
+    if (!groupedCoordinate) return !LATLONG_PAIR_RE.test(text);
+    // exactly two sides, before any side is left to the server
+    const parts = coordinateParts(text);
+    if (parts.length !== 2) return true;
+    const sides = parts.map(javaTrim).filter((side) => side !== "");
+    return (
+      sides.length === 0 ||
+      sides.some((side) => javaDoubleToken(side) === "invalid")
+    );
+  }
 
-      let error = "";
-      if (rules.required && !value.trim()) {
-        error = "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD";
-      } else if (rules.validate && !rules.validate(value)) {
-        error =
-          typeof rules.message === "function"
-            ? rules.message(value)
-            : rules.message || "Invalid format";
-      }
+  // the text a cell shows in place of its derived value; null removes it
+  setDisplayOverride(rowIndex, col, text) {
+    const row = this._displayOverrides[rowIndex] || {};
+    if (text === null) delete row[col];
+    else row[col] = text;
+    if (Object.keys(row).length > 0) this._displayOverrides[rowIndex] = row;
+    else delete this._displayOverrides[rowIndex];
+    this.invalidateValidation();
+  }
 
-      if (error) errors[col] = error;
+  // The commit of a cell edit (a changed blur or Enter, apply-to-all, a select): writes the
+  // raw components, which the grid shows. Returns false, and writes no raw cell, for a
+  // read-only cell, an unchanged value, or text the raw parts cannot hold (cannotHold): that
+  // text is shown as typed (a display override) and validateSpreadsheet reports it.
+  // Apply to All passes `bulk`: the issue mapping (with its placed cell entries), the
+  // placement context it read once, and the set the stale issues are collected into (it drops them after the last row).
+  updateCellValue(rowIndex, col, value, bulk = null) {
+    if (!this.isCellEditable(col) || !this._rawData[rowIndex]) {
+      return false;
+    }
+    const text = String(value ?? "");
+    const unchanged = text === String(this.displayFromRaw(rowIndex, col));
+    if (unchanged || this.cannotHold(rowIndex, col, text)) {
+      this.setDisplayOverride(rowIndex, col, unchanged ? null : text);
+      return false;
+    }
+    this.setDisplayOverride(rowIndex, col, null);
+    const raw = this._rawData[rowIndex];
+    // the rejected files (filename-only issues) the edited row's photo list names, for an
+    // edit that can change it: a photo slot, or the key (which decides how the row's photo
+    // cells are read)
+    const rejected = new Set(
+      this._submissionErrors
+        .filter((i) => typeof i.rowNumber !== "number" && i.filename)
+        .map((i) => i.filename),
+    );
+    const namedFiles =
+      col === GROUP_KEY ||
+      this.componentsOf(rowIndex, col).some(isPhotoSlotColumn)
+        ? new Set(
+            this.photoListOf(rowIndex)
+              .map(({ name }) => name)
+              .filter((name) => rejected.has(name)),
+          )
+        : null;
+    const before = {
+      oldKey: groupKeyOf(raw),
+      oldId: ID_COLUMNS.includes(col) ? raw[col] : null,
+      mapping: bulk ? bulk.mapping : (this.serverIssueMapping ?? null),
+      context: bulk?.context ?? null,
+      namedFiles,
+    };
+    // the parser's blank rule (Java trim): a non-breaking space is a key
+    if (
+      col === GROUP_KEY &&
+      groupKeyOf({ [GROUP_KEY]: value }) !== null &&
+      !this.keepsPhotoSlots
+    ) {
+      this.rebuildPhotoSlotsFromRaw();
+    }
+    this.writeRawComponents(rowIndex, col, value);
+    const stale = this.staleServerIssuesForCell(rowIndex, col, before);
+    if (bulk) stale.forEach((issue) => bulk.drop.add(issue));
+    else this.dropSubmissionIssues(stale);
+    // a row entering a group reads coordinate text as a grouped row does: its pending
+    // coordinate edits are committed again
+    if (
+      col === GROUP_KEY &&
+      before.oldKey === null &&
+      groupKeyOf(raw) !== null
+    ) {
+      Object.entries(this._displayOverrides[rowIndex] || {})
+        .filter(([c]) => this.longitudeOf[c])
+        .forEach(([c, pending]) =>
+          this.updateCellValue(rowIndex, c, pending, bulk),
+        );
+    }
+    this.invalidateValidation();
+    return true;
+  }
+
+  // The fields a display column stands for, with their alias-row and same-target partners
+  // (e.g. Encounter.behavior and Sighting.groupBehavior), as display columns of a row.
+  familyColumnsOf(rowIndex, col, ctx) {
+    const { aliases, sameTarget } = this._groupTables;
+    const fields = new Set(this.componentsOf(rowIndex, col));
+    let grew = true;
+    while (grew) {
+      grew = false;
+      [...aliases, ...sameTarget].forEach((tableRow) => {
+        if (tableRow.some((f) => fields.has(f))) {
+          tableRow.forEach((f) => {
+            if (!fields.has(f)) {
+              fields.add(f);
+              grew = true;
+            }
+          });
+        }
+      });
+    }
+    return (row) => {
+      const shown = new Set([col]);
+      fields.forEach((f) => {
+        const display = displayColumnFor(f, ctx, row);
+        if (display) shown.add(display);
+      });
+      return shown;
+    };
+  }
+
+  // The server issues an edit of (rowIndex, col) makes stale. Works only from what
+  // updateCellValue captured before the write (the mapping and its context, the row's key,
+  // an edited ID's old value, the named files). The cell rules (a, b, c, d) read the captured mapping;
+  // the group, slot, date, species and filename rules go through the issue list itself. A
+  // filename-only issue (INVALID_IMAGE) is dropped only by rule (h).
+  staleServerIssuesForCell(rowIndex, col, before) {
+    const mapping = before?.mapping;
+    const drop = new Set();
+    if (!mapping || this._submissionErrors.length === 0) return drop;
+    const issues = this._submissionErrors;
+    // [row, col, issue] for every placed issue
+    const { cellEntries } = mapping;
+    const hasRow = (issue) => typeof issue.rowNumber === "number";
+    const oldKey = before.oldKey == null ? null : foldGroupKey(before.oldKey);
+    const inGroup = (issue) =>
+      oldKey !== null &&
+      issue.groupKey != null &&
+      foldGroupKey(javaTrim(String(issue.groupKey))) === oldKey;
+    // the group's issues, or on an ungrouped row that row's own
+    const ofThisEncounter = (issue) =>
+      oldKey !== null ? inGroup(issue) : issue.rowNumber === rowIndex;
+    const fieldOf = (issue) => normalizeHeader(String(issue.fieldName ?? ""));
+
+    // (a) every row-addressed issue shown on the edited cell
+    cellEntries.forEach(([row, c, issue]) => {
+      if (row === rowIndex && c === col && hasRow(issue)) drop.add(issue);
     });
 
-    return { errors, warnings };
+    // (f) a key edit. The same folded key (G1 -> g1) changes no membership: nothing else
+    // goes. Otherwise, in the old and the new group: conflicts, required-once issues and
+    // issues on photo or per-photo fields (read-only cells), plus every issue of the
+    // edited row; the rest (e.g. another row's ID_UNAVAILABLE) stays
+    if (col === GROUP_KEY) {
+      const newKey = groupKeyOf(this._rawData[rowIndex]);
+      const folded = newKey == null ? null : foldGroupKey(newKey);
+      if (folded === oldKey) return drop;
+      const keys = new Set([oldKey, folded].filter((k) => k !== null));
+      issues.forEach((issue) => {
+        if (issue.rowNumber === rowIndex) {
+          drop.add(issue);
+          return;
+        }
+        if (
+          issue.groupKey == null ||
+          !keys.has(foldGroupKey(javaTrim(String(issue.groupKey))))
+        ) {
+          return;
+        }
+        if (
+          ["GROUP_CONFLICT", "REQUIRED_VALUE"].includes(issue.type) ||
+          isPerPhotoColumn(fieldOf(issue))
+        ) {
+          drop.add(issue);
+        }
+      });
+    }
+
+    // (i) a compound family (submitter#.*, photographer#.*, informOther#.*, project#.*,
+    // name#.*): an edit of any of its columns drops the encounter's issues on every column
+    // of that family, at any index and on any member (the server may report the cause on
+    // another slot or member, e.g. a shared email on another submitter's name)
+    const editedFamily = compoundFamilyOf(col);
+    if (editedFamily) {
+      issues.forEach((issue) => {
+        if (
+          compoundFamilyOf(fieldOf(issue)) === editedFamily &&
+          ofThisEncounter(issue)
+        ) {
+          drop.add(issue);
+        }
+      });
+    }
+
+    // (b, c) the group's conflicts and required-once issues on the field's family
+    if (oldKey !== null) {
+      const family = this.familyColumnsOf(
+        rowIndex,
+        col,
+        before.context ?? this.serverIssueContext,
+      );
+      const familyByRow = new Map();
+      cellEntries.forEach(([row, c, issue]) => {
+        if (!["GROUP_CONFLICT", "REQUIRED_VALUE"].includes(issue.type)) return;
+        if (!inGroup(issue)) return;
+        if (!familyByRow.has(row)) familyByRow.set(row, family(row));
+        if (familyByRow.get(row).has(c)) drop.add(issue);
+      });
+    }
+
+    // (d) an ID cell: its own ID_UNAVAILABLE went with (a); a cross-group collision is
+    // fixed from either side, so conflicts on ID cells that still hold the old ID go too
+    if (ID_COLUMNS.includes(col)) {
+      const oldId = javaTrim(String(before.oldId ?? "")).toLowerCase();
+      if (oldId !== "") {
+        cellEntries.forEach(([row, c, issue]) => {
+          if (issue.type !== "GROUP_CONFLICT" || !ID_COLUMNS.includes(c))
+            return;
+          const held = javaTrim(String(this._rawData[row]?.[c] ?? ""));
+          if (held.toLowerCase() === oldId) drop.add(issue);
+        });
+      }
+    }
+
+    // (e) a date cell: the server may report a dependent date failure on another row's
+    // year, so the encounter's invalid/required date issues of either prefix go
+    if (this.dateDisplayMap[col]) {
+      const dateFields = new Set([
+        ...["Encounter", "Sighting"].flatMap((prefix) =>
+          DATE_PARTS.map((part) => `${prefix}.${part}`),
+        ),
+        ...MILLIS_COLUMNS,
+        ...this._groupTables.millis,
+      ]);
+      issues.forEach((issue) => {
+        if (
+          ["INVALID_VALUE", "REQUIRED_VALUE"].includes(issue.type) &&
+          dateFields.has(fieldOf(issue)) &&
+          ofThisEncounter(issue)
+        ) {
+          drop.add(issue);
+        }
+      });
+    }
+
+    // (g) the species cell writes genus and epithet: an invalid pair is reported on both
+    if (col === GENUS) {
+      issues.forEach((issue) => {
+        if (
+          issue.type === "INVALID_VALUE" &&
+          [GENUS, EPITHET].includes(fieldOf(issue)) &&
+          ofThisEncounter(issue)
+        ) {
+          drop.add(issue);
+        }
+      });
+    }
+
+    // (h) a rejected file (filename-only issue) the edited row named before the edit: gone
+    // once no row's photo list names it any more, rather than moving to the unplaced list
+    if (before.namedFiles) {
+      const namedBefore = before.namedFiles;
+      const namedAfter = this.photoFilesNamed(namedBefore);
+      issues.forEach((issue) => {
+        if (hasRow(issue) || !namedBefore.has(issue.filename)) return;
+        if (!namedAfter.has(issue.filename)) drop.add(issue);
+      });
+    }
+
+    return drop;
+  }
+
+  // removes these issue objects from the server's list (a new array; identity kept)
+  dropSubmissionIssues(drop) {
+    if (drop.size === 0) return;
+    this._submissionErrors = this._submissionErrors.filter((i) => !drop.has(i));
+  }
+
+  // Writes a committed grid value into the raw row: the parts of a combined cell, else the
+  // cell itself. A blank value is written only over a cell the row or the headers already
+  // have, so an edit never adds an empty column; rawColumns never changes.
+  writeRawComponents(rowIndex, col, value) {
+    const raw = this._rawData[rowIndex];
+    if (!raw) return;
+    // every raw cell the edit replaces loses its typed text: the edit is the value
+    const dropLiteral = (key) => {
+      const literal = this._rawLiteral[rowIndex];
+      if (!literal || !(key in literal)) return;
+      delete literal[key];
+      if (Object.keys(literal).length === 0) delete this._rawLiteral[rowIndex];
+    };
+    const put = (key, v) => {
+      dropLiteral(key);
+      if (isNonEmpty(v) || key in raw || this._rawColumns.includes(key)) {
+        raw[key] = v;
+      }
+    };
+    const text = String(value ?? "");
+    const prefix = this.dateDisplayMap[col];
+    if (prefix) {
+      const parts = DATE_PARTS.map((part) => `${prefix}.${part}`);
+      parts.forEach((key) => put(key, "")); // an explicit clear first
+      if (isNonEmpty(text)) {
+        const parsed = {};
+        parseEncounterDateString(prefix, text, parsed);
+        parts.forEach((key) => put(key, parsed[key] ?? ""));
+      }
+      return;
+    }
+    if (col === GENUS) {
+      const val = text.trim();
+      const i = val.indexOf(" ");
+      put(GENUS, i === -1 ? val : val.substring(0, i).trim());
+      put(EPITHET, i === -1 ? "" : val.substring(i + 1).trim());
+      return;
+    }
+    const lon = this.longitudeOf[col];
+    if (lon) {
+      // the split cannotHold checked; a grouped row's sides are trimmed as Java trims
+      const [lat, ...rest] = coordinateParts(text);
+      const trim = groupKeyOf(raw) === null ? (side) => side.trim() : javaTrim;
+      put(col, trim(lat));
+      put(lon, trim(rest.join(",")));
+      return;
+    }
+    if (col === PHOTO0 && !this.keepsPhotoSlots) {
+      Object.keys(raw)
+        .filter(isPhotoSlotColumn)
+        .forEach((key) => {
+          delete raw[key];
+          dropLiteral(key);
+        });
+      this.photoNames(text, rowIndex).forEach((name, i) =>
+        put(`Encounter.mediaAsset${i}`, name),
+      );
+      return;
+    }
+    put(col, value);
+  }
+
+  // A comma-joined sheet whose row gets its first group key: the photo cell becomes the
+  // raw slot columns (uploaded or written by an edit), each row showing its raw cells.
+  // Raw data is not touched, and the sheet never goes back.
+  rebuildPhotoSlotsFromRaw() {
+    const columns = new Set(this._rawColumns);
+    this._rawData.forEach((row) =>
+      Object.keys(row || {}).forEach((col) => {
+        if (isNonEmpty(row[col])) columns.add(col);
+      }),
+    );
+    const slots = [...columns].filter(isPhotoSlotColumn).sort(byIndex);
+    const perPhoto = [...columns].filter(
+      (col) =>
+        !isPhotoSlotColumn(col) &&
+        isPerPhotoColumn(col) &&
+        !this._columnsDef.includes(col),
+    );
+    const at = this._columnsDef.indexOf(PHOTO0);
+    const rest = this._columnsDef.filter((col) => !isPhotoSlotColumn(col));
+    const insertAt =
+      at === -1
+        ? 0
+        : this._columnsDef.slice(0, at).filter((c) => !isPhotoSlotColumn(c))
+            .length;
+    this._photoSlotsKept = true;
+    this._columnsDef = [
+      ...rest.slice(0, insertAt),
+      ...slots,
+      ...rest.slice(insertAt),
+      ...perPhoto,
+    ];
+    this.applyDynamicValidationRules();
+    this.revalidate();
   }
 
   validateSpreadsheet() {
@@ -1758,51 +2496,87 @@ export class BulkImportStore {
     this.applyDynamicValidationRules();
     const errors = {};
     const warnings = {};
-    const knownColumnCache = {};
-    this._spreadsheetData.forEach((row, rowIndex) => {
+    // a column's recognition: the fixed fields, once, then on a grouped row the server's
+    // lookup, on an ungrouped row the page's (as before group keys) plus the bare photo
+    // slots of a sheet that keeps them
+    const fixedCache = {};
+    const knownCache = { grouped: {}, ungrouped: {} };
+    const isKnownOn = (col, grouped) => {
+      const cache = grouped ? knownCache.grouped : knownCache.ungrouped;
+      if (!(col in cache)) {
+        if (!(col in fixedCache)) fixedCache[col] = this.isFixedColumn(col);
+        cache[col] =
+          fixedCache[col] ||
+          (grouped
+            ? this.isIndexedColumn(col)
+            : this.isLegacyNumberedColumn(col) ||
+              (this.keepsPhotoSlots && isPhotoSlotColumn(col)));
+      }
+      return cache[col];
+    };
+    const groups = this.groups;
+    const { keyOfRow } = groups;
+    const anyGrouped = keyOfRow.some((key) => key !== null);
+    const dateColumns = Object.keys(this.dateDisplayMap);
+    // on a grouped row these cells are checked on the group's merged values instead
+    const groupChecked = new Set([
+      GENUS,
+      ...Object.keys(this.longitudeOf),
+      ...dateColumns,
+    ]);
+    const grid = this.spreadsheetData;
+    grid.forEach((row, rowIndex) => {
+      const grouped = keyOfRow[rowIndex] != null;
       this._columnsDef.forEach((col) => {
-        if (!(col in knownColumnCache)) {
-          knownColumnCache[col] =
-            col in this._minimalFields ||
-            extraStringCols.includes(col) ||
-            allColumns.includes(col) ||
-            this.isDynamicKnownColumn(col);
+        const text = String(row[col] ?? "");
+
+        // text the raw parts do not hold (a display override): an error on every pass,
+        // grouped or not, so Next stays disabled while it is shown
+        if (this._displayOverrides[rowIndex]?.[col] !== undefined) {
+          if (!errors[rowIndex]) errors[rowIndex] = {};
+          errors[rowIndex][col] = this.dateDisplayMap[col]
+            ? "BULKIMPORT_ERROR_INVALID_DATEFORMAT"
+            : latlongRule.message;
+          return;
         }
+        // a blank cell on a grouped row abstains, as on the server (header checks still run)
+        const abstains = grouped && javaTrim(text) === "";
 
         const boxSuffix = this.isBoxedSheet ? boxSuffixOf(col) : null;
-        if (
-          !boxSuffix &&
-          col.startsWith("Encounter.mediaAsset") &&
-          this._labeledKeywordAllowedKeys.includes(col.split(".")[2])
-        ) {
-          const columnName = col.split(".")[2];
-          const value = row[col];
-          if (
-            value &&
-            !this._labeledKeywordAllowedPairs[columnName].includes(value)
-          ) {
+        const labeled =
+          !abstains && !boxSuffix
+            ? labeledKeywordOf(col, this._labeledKeywordAllowedKeys)
+            : null;
+        if (labeled) {
+          const allowed =
+            this._labeledKeywordAllowedPairs?.[labeled.label] || [];
+          // the server compares the value's text (value.toString()); 0 is a value
+          if (text !== "" && !allowed.includes(text)) {
             if (!errors[rowIndex]) errors[rowIndex] = {};
             errors[rowIndex][col] = {
               id: "BULKIMPORT_ERROR_INVALID_LABELEDKEYWORDINVALIDVALUE",
               values: {
                 col: col,
-                allowedValues:
-                  this._labeledKeywordAllowedPairs[columnName].join(", "),
+                allowedValues: allowed.join(", "),
               },
             };
           }
           return;
         }
 
-        const isKnown = knownColumnCache[col];
-        const value = String(row[col] ?? "");
+        const isKnown = isKnownOn(col, grouped);
+        const value = text;
         const rules = this._validationRules[col];
 
         if (!isKnown) {
-          if (!warnings[rowIndex]) warnings[rowIndex] = {};
-          warnings[rowIndex][col] = "BULKIMPORT_ERROR_INVALID_UNKNOWNCOLUMN";
+          // a filled unknown cell on a grouped row is an error (the group checks report it)
+          if (!grouped || javaTrim(this.effectiveRow(rowIndex)?.[col]) === "") {
+            if (!warnings[rowIndex]) warnings[rowIndex] = {};
+            warnings[rowIndex][col] = "BULKIMPORT_ERROR_INVALID_UNKNOWNCOLUMN";
+          }
           return;
         }
+        if (abstains) return;
 
         if (boxSuffix === "iaClass") {
           const allowed =
@@ -1825,14 +2599,27 @@ export class BulkImportStore {
         }
 
         if (!rules) return;
+        if (grouped && groupChecked.has(col)) return;
 
+        // a grouped row's numbers are read as Java reads them: Java-only forms (1e3, 1d,
+        // NaN, +5) and non-ASCII digits are left to the server
+        // (rules are observable copies: matched by their message, not identity)
+        const isInt = rules.message === intRule.message;
+        const groupedNumber =
+          grouped && (isInt || rules.message === doubleRule.message);
         let error = "";
-        if (rules.required && !value.trim()) {
+        if (!grouped && rules.required && !value.trim()) {
           error = "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD";
-        } else if (rules.validate && !rules.validate(value)) {
+        } else if (groupedNumber) {
+          // Integer.valueOf takes the cell as sent; Double.valueOf trims it
+          const token = isInt
+            ? javaIntToken(value, { exact: true })
+            : javaDoubleToken(value);
+          if (token === "invalid") error = rules.message;
+        } else if (rules.validate && !rules.validate(value, rowIndex)) {
           error =
             typeof rules.message === "function"
-              ? rules.message(value)
+              ? rules.message(value, rowIndex)
               : rules.message || "Invalid format";
         }
 
@@ -1842,6 +2629,37 @@ export class BulkImportStore {
         }
       });
     });
+
+    // grouped rows: the server's group checks on the raw cells; a group error replaces the
+    // cell's own error, except on a display override, which the raw cells lack
+    if (anyGrouped) {
+      const groupErrors = checkGroups(this.effectiveRows, {
+        groups,
+        tables: this._groupTables,
+        types: this.groupTypes,
+        measurementNames: this._groupTables.measurementNames,
+        knownColumn: (col) => isKnownOn(col, true),
+        columnsDef: this._columnsDef,
+        keepsPhotoSlots: this.keepsPhotoSlots,
+        exactSlotMode: this.isBoxedSheet,
+        dateDisplayColumnFor: (field) => this.dateDisplayColumnFor(field),
+        photoDisplayColumnFor: (r, field) =>
+          this.photoDisplayColumnFor(r, field),
+        coordinatePairs: this.longitudeOf,
+        labeledKeywordLabels: this._labeledKeywordAllowedKeys,
+        photoColumns: this.photoColumns,
+        validSpecies: this._validspecies,
+        requiredColumns: this.requiredColumns,
+        now: new Date(),
+      });
+      Object.entries(groupErrors).forEach(([rowIndex, byCol]) => {
+        Object.entries(byCol).forEach(([col, error]) => {
+          if (this._displayOverrides[rowIndex]?.[col] !== undefined) return;
+          if (!errors[rowIndex]) errors[rowIndex] = {};
+          errors[rowIndex][col] = error;
+        });
+      });
+    }
 
     // synonym columns: checked once against the uploaded headers (rawColumns), so a
     // display-only Encounter.year built from Sighting.* is not a second date column;
@@ -1853,7 +2671,7 @@ export class BulkImportStore {
       const cells = [
         ...new Set(present.map((col) => this.dateDisplayColumnFor(col) ?? col)),
       ];
-      this._spreadsheetData.forEach((_, rowIndex) => {
+      this._rawData.forEach((_, rowIndex) => {
         if (!errors[rowIndex]) errors[rowIndex] = {};
         cells.forEach((cell) => {
           errors[rowIndex][cell] = {
@@ -1864,6 +2682,9 @@ export class BulkImportStore {
       });
     });
 
+    // project prefix/name pairs on ungrouped rows (a grouped row's pairs are the group
+    // checks', which pair indices as numbers, as the server does)
+    const firstUngrouped = keyOfRow.findIndex((key) => key === null);
     const prefixRe = /^Encounter\.project(\d+)\.projectIdPrefix$/;
     const nameRe = /^Encounter\.project(\d+)\.researchProjectName$/;
 
@@ -1889,12 +2710,12 @@ export class BulkImportStore {
       const hasPrefixCol = prefixIdx.has(idx);
       const hasNameCol = nameIdx.has(idx);
 
-      if (hasPrefixCol === hasNameCol) return;
+      if (hasPrefixCol === hasNameCol || firstUngrouped === -1) return;
 
       const prefixKey = `Encounter.project${idx}.projectIdPrefix`;
       const nameKey = `Encounter.project${idx}.researchProjectName`;
 
-      const row0 = ensureRowErrorMap(0);
+      const row0 = ensureRowErrorMap(firstUngrouped);
 
       if (!hasPrefixCol && hasNameCol) {
         row0[nameKey] = "BULKIMPORT_ERROR_REQUIRE_PREFIX";
@@ -1905,7 +2726,8 @@ export class BulkImportStore {
       }
     });
 
-    this._spreadsheetData.forEach((row, rowIndex) => {
+    grid.forEach((row, rowIndex) => {
+      if (keyOfRow[rowIndex] != null) return;
       allIdx.forEach((idx) => {
         if (!prefixIdx.has(idx) || !nameIdx.has(idx)) return;
 

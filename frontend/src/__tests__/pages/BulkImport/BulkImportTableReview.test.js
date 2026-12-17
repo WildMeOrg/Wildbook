@@ -62,7 +62,7 @@ jest.mock("../../../components/MainButton", () => {
 });
 
 const createMockStore = (overrides = {}) => ({
-  submissionErrors: [],
+  unplacedServerIssues: [],
   missingRequiredColumns: [],
   validationErrors: {},
   spreadsheetUploadProgress: 100,
@@ -137,7 +137,7 @@ describe("BulkImportTableReview", () => {
 
   it("displays submission errors with correct message ids", () => {
     const store = createMockStore({
-      submissionErrors: [
+      unplacedServerIssues: [
         {
           type: "INVALID_VALUE",
           fieldNames: ["Species"],
@@ -163,7 +163,7 @@ describe("BulkImportTableReview", () => {
 
   it("shows the server's reason for box errors only", () => {
     const store = createMockStore({
-      submissionErrors: [
+      unplacedServerIssues: [
         {
           type: "INVALID_VALUE",
           rowNumber: 1,

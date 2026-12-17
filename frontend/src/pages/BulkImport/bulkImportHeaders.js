@@ -48,3 +48,65 @@ export const dateDisplayMapFor = (rawColumns) => {
   if (hasSig) return { "Encounter.year": "Sighting" };
   return {};
 };
+
+// The grid's combined cells, built the same way by the parser and the store
+// (store.displayFromRaw), so an unchanged cell compares equal to what the grid shows.
+
+// a prefix's date parts as one YYYY[-MM[-DD]][THH[:mm]] cell
+export const formatDate = (year, month, day, hour, minute) => {
+  const pad2 = (s) => (s != null && s !== "" ? String(s).padStart(2, "0") : "");
+
+  const y = String(year);
+  const m = pad2(month);
+  const d = pad2(day);
+  const hh = pad2(hour);
+  const mm = pad2(minute);
+
+  let result = y;
+
+  if ((month != null && month !== "") || (day != null && day !== "")) {
+    result += "-" + m;
+    if (day != null && day !== "") {
+      result += "-" + d;
+    }
+  }
+
+  if ((hour != null && hour !== "") || (minute != null && minute !== "")) {
+    result += "T" + hh;
+    if (minute != null && minute !== "") {
+      result += ":" + mm;
+    }
+  }
+
+  return result;
+};
+
+// a coordinate pair as one "lat, lon" cell ("" when both are blank)
+export const getLatLong = (lat, lon) => {
+  const hasLat = lat !== undefined && lat !== null && lat !== "";
+  const hasLon = lon !== undefined && lon !== null && lon !== "";
+
+  if (hasLat && hasLon) {
+    return `${lat}, ${lon}`;
+  } else if (hasLat) {
+    return `${lat}, `;
+  } else if (hasLon) {
+    return `, ${lon}`;
+  } else {
+    return "";
+  }
+};
+
+// genus and epithet as one species cell ("" when both are blank)
+export const speciesDisplay = (genus, epithet) =>
+  [String(genus ?? "").trim(), String(epithet ?? "").trim()]
+    .filter(Boolean)
+    .join(" ");
+
+// the row's photo slots (in the given order) as one comma-joined cell
+export const photoListDisplay = (row, cols) =>
+  cols
+    .filter((col) => row[col] != null && row[col] !== "")
+    .map((col) => String(row[col]).trim())
+    .filter((v) => v !== "")
+    .join(", ");

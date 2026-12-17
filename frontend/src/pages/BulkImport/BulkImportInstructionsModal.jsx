@@ -57,6 +57,9 @@ const BulkImportInstructionsModal = observer(({ store }) => {
             }}
           />
         </p>
+        <p id="bulk-import-instructions-groupkey">
+          <FormattedMessage id="BULK_IMPORT_INSTRUCTIONS_GROUPKEY" />
+        </p>
 
         <h5>
           <FormattedMessage id="BULK_IMPORT_INSTRUCTIONS_STEP1_TITLE" />

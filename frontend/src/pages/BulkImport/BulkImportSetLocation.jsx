@@ -13,30 +13,9 @@ import dayjs from "dayjs";
 import FailureModal from "./BulkImportFailureModal";
 import { Suspense, lazy } from "react";
 import { isReadyToImport } from "./bulkImportReady";
+import { expandIds } from "../../utils/treeSelectionFunction";
 
 const TreeSelect = lazy(() => import("antd/es/tree-select"));
-
-function findNodeByValue(treeData, value) {
-  for (const node of treeData) {
-    if (node.value === value) return node;
-    if (node.children) {
-      const found = findNodeByValue(node.children, value);
-      if (found) return found;
-    }
-  }
-  return null;
-}
-
-function getAllDescendantValues(node) {
-  let res = [];
-  if (node.children) {
-    for (const child of node.children) {
-      res.push(child.value);
-      res = res.concat(getAllDescendantValues(child));
-    }
-  }
-  return res;
-}
 
 export const BulkImportSetLocation = observer(({ store }) => {
   const theme = useContext(ThemeContext);
@@ -49,81 +28,78 @@ export const BulkImportSetLocation = observer(({ store }) => {
     dayjs().format("YYYY-MM-DD"),
   );
 
+  // the sheet's locations with their descendants are selected; an edit that leaves that
+  // set as it was (e.g. a locality, or a location the sheet already uses elsewhere) keeps
+  // the user's own additions. The sets are compared by membership; the order is the
+  // sheet's, for submission
   useEffect(() => {
     const disposer = reaction(
-      () => store.spreadsheetData.map((row) => row["Encounter.locationID"]),
-      (locationIDs) => {
-        const uniqueIDs = Array.from(
-          new Set(locationIDs.filter((id) => id && id.length > 0)),
-        );
-
-        const allIDs = new Set();
-        uniqueIDs.forEach((id) => {
-          allIDs.add(id);
-          const node = findNodeByValue(store.locationIDOptions, id);
-          if (node) {
-            getAllDescendantValues(node).forEach((childId) =>
-              allIDs.add(childId),
-            );
-          }
-        });
-
-        store.setLocationID(Array.from(allIDs));
+      // each cell's ID as text, once, whether the sheet gave a number or a string ("0"
+      // is kept, empty cells are skipped), with its descendants
+      () =>
+        expandIds(store.locationIDOptions, [
+          ...new Set(
+            store.spreadsheetData.map((row) =>
+              String(row["Encounter.locationID"] ?? ""),
+            ),
+          ),
+        ]),
+      (locationIDs) => store.setLocationID(locationIDs),
+      {
+        fireImmediately: true,
+        equals: (a, b) => {
+          const had = new Set(a);
+          return a.length === b.length && b.every((id) => had.has(id));
+        },
       },
-      { fireImmediately: true },
     );
     return () => disposer();
-  }, [store.locationIDOptions]);
+  }, [store]);
 
-  const handleChange = (checkedValues, _labelList, extra) => {
+  const handleChange = (
+    _checkedValues,
+    _labelList,
+    { triggerValue, checked },
+  ) => {
     const newSet = new Set(store.locationID);
-    const { triggerValue, checked } = extra;
-
-    const node = findNodeByValue(store.locationIDOptions, triggerValue);
-
-    if (checked) {
-      newSet.add(triggerValue);
-      if (node?.children) {
-        getAllDescendantValues(node).forEach((v) => newSet.add(v));
-      }
-    } else {
-      newSet.delete(triggerValue);
-      if (node?.children) {
-        getAllDescendantValues(node).forEach((v) => newSet.delete(v));
-      }
-    }
+    expandIds(store.locationIDOptions, [triggerValue]).forEach((v) =>
+      checked ? newSet.add(v) : newSet.delete(v),
+    );
     store.setLocationID(Array.from(newSet));
   };
 
   const handleStartImport = useCallback(async () => {
-    // A list of errors goes to the review table; anything else (a message, or a body such as
-    // {error: ...}) is shown as one message, so submissionErrors never holds a string.
-    const showFailure = (data, fallback) => {
-      const errors = data?.errors;
-      if (Array.isArray(errors)) {
-        store.setSubmissionTransportError(null);
-        store.setSubmissionErrors(errors);
-      } else {
-        store.setSubmissionTransportError(
-          typeof errors === "string" && errors ? errors : fallback,
-        );
-      }
+    // a message the response body carries ({errors: "..."} or {message}), else null
+    const messageOf = (data) =>
+      [data?.errors, data?.message].find(
+        (m) => typeof m === "string" && m !== "",
+      ) ?? null;
+    // A 400 is the server's verdict on this submit: its issue list replaces the shown one
+    // (empty when it sends none) and any message it carries is shown on its own. Any other
+    // failure (another status, no response) says nothing about the sheet: the issues stay
+    // and the message is shown. submissionErrors never holds a string.
+    const showRejection = (data) => {
+      store.setSubmissionErrors(Array.isArray(data?.errors) ? data.errors : []);
+      store.setSubmissionTransportError(messageOf(data));
       setShowFailureModal(true);
     };
-    store.updateRawFromNormalizedRow();
-    store.clearSubmissionErrors();
+    const showFailure = (data, fallback) => {
+      store.setSubmissionTransportError(messageOf(data) ?? fallback);
+      setShowFailureModal(true);
+    };
+    // nothing is cleared before the request: a transport failure keeps the issues shown
     try {
       const result = await submit(
         submissionId,
         store.submittableColumns,
-        store.rawData,
+        store.submittableRows,
         store.spreadsheetFileName,
         store.locationID,
         store.skipDetection,
         store.skipIdentification,
       );
       if (result?.status === 200) {
-        store.setSubmissionTransportError(null);
+        store.clearSubmissionErrors();
         localStorage.removeItem("BulkImportStore");
         localStorage.setItem(
           "lastBulkImportTask",
@@ -147,7 +123,15 @@ export const BulkImportSetLocation = observer(({ store }) => {
         setShowFailureModal(true);
         return;
       }
-      showFailure(data, "An unexpected error occurred during import");
+      // Axios rejects every non-2xx response, so a 400's issue list arrives here
+      if (err.response?.status === 400) {
+        showRejection(data);
+        return;
+      }
+      showFailure(
+        data,
+        err?.message || "An unexpected error occurred during import",
+      );
     }
   });
 
