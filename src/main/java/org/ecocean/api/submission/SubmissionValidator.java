@@ -332,7 +332,8 @@ public class SubmissionValidator {
             Object thetaValue = thetaV instanceof BulkValidator ? ((BulkValidator)thetaV).getValue() : null;
             double theta = thetaValue instanceof Double ? (Double)thetaValue : 0.0;
             if (theta == 0.0) theta = 0.0; // -0.0 and 0.0 are the same box
-            use.boxKey = canonical + "@" + theta;
+            // a rejected angle leaves the box's identity unknown: it neither is nor makes a duplicate
+            use.boxKey = thetaV instanceof Exception ? null : canonical + "@" + theta;
             try {
                 int[] b = BulkValidator.parseBbox(canonical, use.bboxField);
                 if (dims != null && ((long)b[0] + b[2] > dims[0] || (long)b[1] + b[3] > dims[1]))

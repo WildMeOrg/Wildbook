@@ -636,6 +636,21 @@ class SubmissionValidatorTest {
         });
     }
 
+    @Test void rejectedUngroupedThetaMakesNoDuplicateForAGroup() throws Exception {
+        withGroups((sh, storage, files, config) -> {
+            JSONObject bad = full("bad", null, "Encounter.mediaAsset0", "two.png", "Encounter.mediaAsset0.bbox", "1,1,5,5",
+                "Encounter.mediaAsset0.iaClass", "body", "Encounter.mediaAsset0.theta", "9");
+            JSONObject good = full("good", "G", "Encounter.mediaAsset0", "two.png", "Encounter.mediaAsset0.bbox", "1,1,5,5",
+                "Encounter.mediaAsset0.iaClass", "body");
+            for (JSONObject[] order : new JSONObject[][] { { bad, good }, { good, bad } }) {
+                JSONObject issue = only(validateRows(sh, storage, files, DETECT, order[0], order[1]));
+                assertEquals("bad", issue.getString("clientRowId"), issue.toString());
+                assertEquals("Encounter.mediaAsset0.theta", issue.getString("field"), issue.toString());
+                assertEquals("INVALID_THETA", issue.getString("reason"), issue.toString());
+            }
+        });
+    }
+
     @Test void groupedUnconfiguredLocationIsInvalidLocation() throws Exception {
         withGroups((sh, storage, files, config) -> {
             JSONObject ungrouped = only(validateRows(sh, storage, files, DETECT, full("u", null, "Encounter.mediaAsset0", "one.png", "Encounter.locationID", "nowhere")));
