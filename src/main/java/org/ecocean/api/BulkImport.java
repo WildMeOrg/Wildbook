@@ -502,16 +502,14 @@ public class BulkImport extends ApiBase {
                                     System.out.println(bulkImportId +
                                         " background createMediaAssets() failed: " + dataErrors);
                                     rtn.put("errors", dataErrors);
-                                    if (bgToleranceFailImportOnError) {
+                                    // a missing group photo blocks the import in every mode
+                                    if (bgToleranceFailImportOnError || blockedByMAErrors) {
                                         bgFailErrors = dataErrors; // blocks the import
                                     } else {
                                         importTaskSet(context, bulkImportId, null, dataErrors);
                                     }
                                 }
                                 rtn.put("numberMediaAssetsCreated", maMap.size());
-                                // a missing group photo blocks the import in every mode
-                                if (blockedByMAErrors && bgFailErrors == null)
-                                    bgFailErrors = dataErrors;
                                 BulkImporter importer = null;
                                 JSONObject results = null;
                                 if (bgFailErrors == null) {

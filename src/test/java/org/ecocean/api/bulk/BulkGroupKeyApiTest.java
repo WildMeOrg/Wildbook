@@ -227,7 +227,8 @@ class BulkGroupKeyApiTest {
                  when(mock.getOrCreateOccurrence(any(String.class))).thenReturn(occ);
                  when(mock.getOrCreateOccurrence(null)).thenReturn(occ);
                  // none before the reservation (the duplicate guard); the reserved task after it
-                 when(mock.findImportTask(any())).thenAnswer(inv -> reserved ? held : null);
+                 when(mock.findImportTask(any())).thenAnswer(inv ->
+                     (reserved && BULK_ID.equals(inv.getArgument(0))) ? held : null);
                  when(mock.getImportTask(any(String.class))).thenAnswer(inv -> held);
                  when(mock.isDBTransactionActive()).thenReturn(true);
                  when(mock.commitDBTransactionWithStatus()).thenReturn(true);
@@ -446,6 +447,19 @@ class BulkGroupKeyApiTest {
         assertEquals(1, bad.size(), res.toString());
         assertEquals("b.jpg", bad.get(0).getString("filename"));
         assertEquals("b.jpg could not be imported", bad.get(0).getString("details"));
+    }
+
+    @Test void tolerantBackgroundNullAssetFailsWithoutImporting() throws Exception {
+        // tolerance off: an ungrouped photo error would not block, a grouped one still does
+        nullAssets.add("b.jpg");
+        JSONObject res = post(tolerant(background(objects(
+            row(KEY, "G", "Encounter.mediaAsset0", "a.jpg"),
+            row(KEY, "G", "Encounter.mediaAsset0", "b.jpg")))));
+        assertEquals(200, res.getInt("statusCode"), res.toString());   // backgrounded
+        assertEquals("failed", held.getStatus());
+        assertEquals(0, importerArgs.size(), "BulkImporter must not be constructed");
+        assertTrue(held.getErrors().toString().contains("b.jpg could not be imported"), String.valueOf(held.getErrors()));
+        assertEquals(1, BulkImportDuplicateGuardTest.countLog(held, "errors: "), String.valueOf(held.getLog()));
     }
 
     @Test void sourceRowCountsReported() throws Exception {
