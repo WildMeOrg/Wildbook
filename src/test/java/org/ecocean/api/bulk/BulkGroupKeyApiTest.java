@@ -226,7 +226,8 @@ class BulkGroupKeyApiTest {
                  when(mock.isValidTaxonomyName(any(String.class))).thenReturn(true);
                  when(mock.getOrCreateOccurrence(any(String.class))).thenReturn(occ);
                  when(mock.getOrCreateOccurrence(null)).thenReturn(occ);
-                 when(mock.findImportTask(any())).thenReturn(null);
+                 // none before the reservation (the duplicate guard); the reserved task after it
+                 when(mock.findImportTask(any())).thenAnswer(inv -> reserved ? held : null);
                  when(mock.getImportTask(any(String.class))).thenAnswer(inv -> held);
                  when(mock.isDBTransactionActive()).thenReturn(true);
                  when(mock.commitDBTransactionWithStatus()).thenReturn(true);
