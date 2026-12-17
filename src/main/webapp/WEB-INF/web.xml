@@ -236,7 +236,6 @@
 				/EncounterSetCountry = authc, roles[researcher]
 				/EncounterSetTissueSample = authc, roles[researcher]
 				/EncounterSetSubmitterID = authc, roles[researcher]
-				/EncounterSetTapirLinkExposure = authc, roles[researcher]
 				/EncounterRemoveTissueSample = authc, roles[researcher]
 				/EncounterRemoveImage = authc, roles[researcher]
 				/EncounterSetGenusSpecies = authc, roles[researcher]
@@ -284,6 +283,15 @@
 				/EncounterAddSpotFile = authc, roles[identifier]
 				/EncounterRemoveSpots = authc, roles[researcher]
 				/GrothMatch = authc, roles[researcher]
+				# legacy grid scan endpoints (every mapped alias): scans now run in-server via GrothMatch
+				/ScanWorkItemResultsHandler2 = authc, roles[admin]
+				/scanWorkItemResultsHandler2 = authc, roles[admin]
+				/ScanResultsServlet = authc, roles[admin]
+				/WriteOutScanTask = authc, roles[admin]
+				/GridHeartbeatReceiver = authc, roles[admin]
+				/gridHeartbeatReceiver = authc, roles[admin]
+				/ScanAppletSupport = authc, roles[admin]
+				/scanAppletSupport = authc, roles[admin]
 
 				# ===== Occurrence Management =====
 				/OccurrenceCreate = authc, roles[researcher]
@@ -392,7 +400,6 @@
 
 				# ===== Mass Operations =====
 				#/MassSetInformOthers = authc, roles[admin]
-				/MassExposeGBIF = authc, roles[admin]
 				/MassSetLocationCodeFromLocationString = authc, roles[admin]
 				/MassSwapLocationCode = authc, roles[admin]
 
@@ -680,15 +687,6 @@
 	<servlet-mapping>
 		<servlet-name>ProjectIA</servlet-name>
 		<url-pattern>/ProjectIA</url-pattern>
-	</servlet-mapping>
-
-	<servlet>
-		<servlet-name>TranslationsGet</servlet-name>
-		<servlet-class>org.ecocean.servlet.TranslationsGet</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>TranslationsGet</servlet-name>
-		<url-pattern>/TranslationsGet</url-pattern>
 	</servlet-mapping>
 
 	<servlet>
@@ -1131,14 +1129,6 @@
 	<servlet-mapping>
 		<servlet-name>EncounterRemoveTissueSample</servlet-name>
 		<url-pattern>/EncounterRemoveTissueSample</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetTapirLinkExposure</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetTapirLinkExposure</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetTapirLinkExposure</servlet-name>
-		<url-pattern>/EncounterSetTapirLinkExposure</url-pattern>
 	</servlet-mapping>
 	<servlet>
 		<servlet-name>EncounterSetLocation</servlet-name>
@@ -1866,14 +1856,6 @@
 	<servlet-mapping>
 		<servlet-name>MassSwapLocationCode</servlet-name>
 		<url-pattern>/MassSwapLocationCode</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>MassExposeGBIF</servlet-name>
-		<servlet-class>org.ecocean.servlet.MassExposeGBIF</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>MassExposeGBIF</servlet-name>
-		<url-pattern>/MassExposeGBIF</url-pattern>
 	</servlet-mapping>
 
 	<servlet>

@@ -84,6 +84,19 @@ public class EncounterForm extends HttpServlet {
         return formValues.get(key).toString();
     }
 
+    // Accept mixed case from the form, but store the spelling used by v3 PATCH validation.
+    static String[] resolveTaxonomy(String submitted, Shepherd myShepherd) {
+        String[] gs = Util.parseGenusSpecies(submitted);
+
+        if (gs == null) return null;
+        for (String name : myShepherd.getAllTaxonomyNames()) {
+            String[] allowed = Util.parseGenusSpecies(name);
+            if (allowed != null && allowed[0].equalsIgnoreCase(gs[0]) &&
+                allowed[1].equalsIgnoreCase(gs[1])) return allowed;
+        }
+        return null;
+    }
+
     private SatelliteTag getSatelliteTag(Map formValues) {
         String argosPttNumber = getVal(formValues, "satelliteTagArgosPttNumber");
         String satelliteTagName = getVal(formValues, "satelliteTagName");
@@ -391,34 +404,20 @@ public class EncounterForm extends HttpServlet {
                 !formValues.get("guess").toString().equals("")) {
                 guess = formValues.get("guess").toString();
             }
-            // let's handle genus and species for taxonomy
-            String genus = null;
-            String specificEpithet = null;
-
-            try {
-                // now we have to break apart genus species
-                if (formValues.get("genusSpecies") != null) {
-                    // everything after the genus stays in the specific epithet, so a
-                    // trinomial keeps its subspecies (e.g. "Delphinus capensis tropicalis")
-                    String[] gs = Util.parseGenusSpecies(formValues.get(
-                        "genusSpecies").toString());
-                    if (gs != null) {
-                        genus = gs[0];
-                        specificEpithet = gs[1];
-                    }
-                    // handle malformed Genus Species formats
-                    else {
-                        throw new Exception(
-                                  "The format of the submitted genusSpecies parameter did not have two tokens delimited by a space (e.g., \"Rhincodon typus\"). The submitted value was: "
-                                  + formValues.get("genusSpecies"));
-                    }
+            String submittedTaxonomy = getVal(formValues, "genusSpecies");
+            String[] taxonomy = null;
+            if (!submittedTaxonomy.isEmpty()) {
+                try {
+                    taxonomy = resolveTaxonomy(submittedTaxonomy, myShepherd);
+                } catch (RuntimeException e) {
+                    LogManager.getLogger(EncounterForm.class).warn("Taxonomy lookup failed", e);
                 }
-            } catch (Exception le) {
-                le.printStackTrace();
+                // Keep the submission and warn on this request's confirmation page only.
+                if (taxonomy == null) request.setAttribute("taxonomyNotSaved", Boolean.TRUE);
             }
+            String genus = taxonomy == null ? null : taxonomy[0];
+            String specificEpithet = taxonomy == null ? null : taxonomy[1];
 
-            // i truly do not understand the point of the thrown exceptions above, as they are just caught and the encounter is allowed to be created!
-            // seems very wrong to me. so i am NOT going to do that for this check and let it crash the ui unceremoniously.
             if (Util.dateIsInFuture(year, month, day)) throw new IOException("date given is in the future");
 
             System.out.println("about to do enc()");

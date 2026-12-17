@@ -502,8 +502,32 @@ public class Shepherd {
      * @see MarkedIndividual
      */
     public void throwAwayMarkedIndividual(MarkedIndividual bye_bye_sharky) {
+        throwAwayScheduledIndividualMergesFor(bye_bye_sharky);
         bye_bye_sharky.opensearchUnindexQuiet();
         pm.deletePersistent(bye_bye_sharky);
+    }
+
+    // every scheduled merge (pending, completed or denied) keeps its foreign keys to both
+    // individuals, so they have to go before the individual does. a running merge lets go of its
+    // secondary individual before throwing it away, and is kept
+    private void throwAwayScheduledIndividualMergesFor(MarkedIndividual indiv) {
+        Query q = pm.newQuery(ScheduledIndividualMerge.class,
+            "primaryIndividual == indiv || secondaryIndividual == indiv");
+
+        q.declareParameters("org.ecocean.MarkedIndividual indiv");
+        try {
+            Collection<?> merges = (Collection<?>)q.execute(indiv);
+            if (merges == null) return;
+            for (Object obj : new ArrayList<Object>(merges)) {
+                if (JDOHelper.isDeleted(obj)) continue;
+                ScheduledIndividualMerge merge = (ScheduledIndividualMerge)obj;
+                if (merge.getPrimaryIndividual() != indiv &&
+                    merge.getSecondaryIndividual() != indiv) continue;
+                pm.deletePersistent(merge);
+            }
+        } finally {
+            q.closeAll();
+        }
     }
 
     public Encounter getEncounter(String num) {
@@ -518,16 +542,26 @@ public class Shepherd {
         return tempEnc;
     }
 
+    // null when there is no such task or the lookup fails; see findImportTask to tell them apart
     public ImportTask getImportTask(String num) {
-        ImportTask tempEnc = null;
-
         try {
-            tempEnc = ((ImportTask)(pm.getObjectById(pm.newObjectIdInstance(ImportTask.class,
-                num.trim()), true)));
+            return findImportTask(num.trim());
         } catch (Exception nsoe) {
             return null;
         }
-        return tempEnc;
+    }
+
+    /**
+     * The ImportTask with this id, or null when there is none. Unlike getImportTask, any
+     * failure other than "not found" propagates instead of reading as "no task".
+     */
+    public ImportTask findImportTask(String id)
+    throws Exception {
+        try {
+            return (ImportTask)pm.getObjectById(pm.newObjectIdInstance(ImportTask.class, id), true);
+        } catch (JDOObjectNotFoundException notFound) {
+            return null;
+        }
     }
 
     public void storeNewImportTask(ImportTask itask) {
@@ -4656,39 +4690,28 @@ public class Shepherd {
 
     public Map<String,
         Integer> getTopUsersSubmittingEncountersSinceTimeInDescendingOrder(long startTime) {
-        Map<String, Integer> matchingUsers = new HashMap<String, Integer>();
-        String filter = "submitterID != null && dwcDateAddedLong >= " + startTime;
-        // System.out.println("     My filter is: "+filter);
-        Extent encClass = pm.getExtent(Encounter.class, true);
-        Query q = pm.newQuery(encClass, filter);
-
-        q.setResult("distinct submitterID");
-        Collection c = (Collection)(q.execute());
-        ArrayList<String> allUsers = new ArrayList<String>(c);
-        q.closeAll();
-
-        int numAllUsers = allUsers.size();
-        // System.out.println("     All users: "+numAllUsers);
-        QueryCache qc = QueryCacheFactory.getQueryCache(getContext());
-        for (int i = 0; i < numAllUsers; i++) {
-            String thisUser = allUsers.get(i);
-            if ((!thisUser.trim().equals("")) && (getUser(thisUser) != null)) {
-                if (qc.getQueryByName(("numRecentEncounters_" + thisUser)) != null) {
-                    CachedQuery cq = qc.getQueryByName(("numRecentEncounters_" + thisUser));
-                    matchingUsers.put(thisUser, (cq.executeCountQuery(this)));
-                } else {
-                    String userFilter =
-                        "SELECT FROM org.ecocean.Encounter WHERE submitterID == \"" + thisUser +
-                        "\" && dwcDateAddedLong >= " + startTime;
-                    // update rankings hourly
-                    CachedQuery cq = new CachedQuery(("numRecentEncounters_" + thisUser),
-                        userFilter, 3600000);
-                    qc.addCachedQuery(cq);
-                    matchingUsers.put(thisUser, (cq.executeCountQuery(this)));
+        // One grouped count, ordered in the query. Do not count by loading Encounters: that
+        // also bulk-fetches their annotations (default fetch group), and the old per-user
+        // CachedQuery kept the startTime from when it was first created.
+        Map<String, Integer> matchingUsers = new LinkedHashMap<>();
+        Query q = pm.newQuery(Encounter.class);
+        try {
+            q.setFilter("submitterID != null && dwcDateAddedLong >= :start");
+            q.setResult("submitterID, count(this)");
+            q.setGrouping("submitterID");
+            q.setOrdering("count(this) descending, submitterID ascending");
+            Collection c = (Collection)q.execute(startTime);
+            for (Object o : c) {
+                Object[] row = (Object[])o;
+                String thisUser = (String)row[0];
+                if (!thisUser.trim().isEmpty() && (getUser(thisUser) != null)) {
+                    matchingUsers.put(thisUser, Math.toIntExact(((Number)row[1]).longValue()));
                 }
             }
+        } finally {
+            q.closeAll();
         }
-        return sortByValues(matchingUsers);
+        return matchingUsers;
     }
 
     public Map<String, Integer> getTopSubmittersSinceTimeInDescendingOrder(long startTime,

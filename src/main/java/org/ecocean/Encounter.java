@@ -14,6 +14,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 
 import javax.jdo.Query;
 
+import org.apache.commons.lang3.StringEscapeUtils;
 import org.apache.commons.lang3.builder.ToStringBuilder;
 
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -211,8 +212,10 @@ public class Encounter extends Base implements java.io.Serializable {
     private String gpsLongitude = "", gpsLatitude = "";
     private String gpsEndLongitude = "", gpsEndLatitude = "";
 
-    // Indicates whether this record can be exposed via TapirLink
-    private boolean okExposeViaTapirLink = false;
+    // Unused: the TapirLink/GBIF exposure feature was removed (#356, #401). The field stays only
+    // because legacy ENCOUNTER tables can have "OKEXPOSEVIATAPIRLINK" as NOT NULL with no database
+    // default; removing it would make new encounter inserts fail there until a migration drops it.
+    @SuppressWarnings("unused") private boolean okExposeViaTapirLink = false;
 
     public String spotImageFileName = "";
 
@@ -1867,14 +1870,6 @@ public class Encounter extends Base implements java.io.Serializable {
             return Double.toString(decimalLongitude);
         }
         return null;
-    }
-
-    public boolean getOKExposeViaTapirLink() {
-        return okExposeViaTapirLink;
-    }
-
-    public void setOKExposeViaTapirLink(boolean ok) {
-        okExposeViaTapirLink = ok;
     }
 
     public void setAlternateID(String newID) {
@@ -3803,6 +3798,61 @@ public class Encounter extends Base implements java.io.Serializable {
         return out;
     }
 
+    /**
+     * Mark every encounter that shows any of these assets as modified, so its search document
+     * (which carries the assets' keywords) is reindexed when the caller's transaction commits.
+     * Call inside the transaction that changed the assets; lookup failures propagate so the
+     * caller can roll that change back.
+     */
+    public static void touchEncountersOf(Collection<MediaAsset> mas, Shepherd myShepherd) {
+        if ((mas == null) || mas.isEmpty()) return;
+        Set<Integer> assetIds = new HashSet<Integer>();
+        Set<String> catalogNumbers = new LinkedHashSet<String>();
+        for (MediaAsset ma : mas) {
+            if (ma == null) continue;
+            assetIds.add(ma.getIdInt());
+            catalogNumbers.addAll(findCatalogNumbersByMediaAssetId(ma.getIdInt(), myShepherd));
+        }
+        for (String catalogNumber : catalogNumbers) {
+            Encounter enc = myShepherd.getPM().getObjectById(Encounter.class, catalogNumber);
+            boolean showsAsset = false;
+            for (MediaAsset ma : enc.getMedia()) {
+                if (assetIds.contains(ma.getIdInt())) {
+                    showsAsset = true;
+                    break;
+                }
+            }
+            if (!showsAsset) continue;
+            enc.setDWCDateLastModified();
+            // an unchanged value (two edits in the same second) would not dirty the field
+            javax.jdo.JDOHelper.makeDirty(enc, "modified");
+        }
+    }
+
+    // Candidates only: annotations reaching the asset through any feature, or through the
+    // deprecated direct column. Native SQL for the reason given on findCatalogNumbersByAnnotationId.
+    private static List<String> findCatalogNumbersByMediaAssetId(int assetId,
+        Shepherd myShepherd) {
+        List<String> catalogNumbers = new ArrayList<String>();
+        Query query = myShepherd.getPM().newQuery("javax.jdo.query.SQL",
+            "SELECT DISTINCT ea.\"CATALOGNUMBER_OID\" FROM \"ENCOUNTER_ANNOTATIONS\" ea" +
+            " WHERE ea.\"ID_EID\" IN (" +
+            " SELECT af.\"ID_OID\" FROM \"ANNOTATION_FEATURES\" af" +
+            " JOIN \"MEDIAASSET_FEATURES\" mf ON mf.\"ID_EID\" = af.\"ID_EID\"" +
+            " WHERE mf.\"ID_OID\" = ?" +
+            " UNION SELECT a.\"ID\" FROM \"ANNOTATION\" a WHERE a.\"MEDIAASSET_ID_OID\" = ?)");
+        try {
+            List results = (List)query.execute(assetId, assetId);
+            if (results != null)
+                for (Object o : results) {
+                    if (o != null) catalogNumbers.add((String)o);
+                }
+        } finally {
+            query.closeAll();
+        }
+        return catalogNumbers;
+    }
+
     public static Encounter findByAnnotationId(String annid, Shepherd myShepherd) {
         Annotation ann = ((Annotation)(myShepherd.getPM().getObjectById(
             myShepherd.getPM().newObjectIdInstance(Annotation.class, annid), true)));
@@ -5130,7 +5180,7 @@ public class Encounter extends Base implements java.io.Serializable {
         rtn.put("success", true);
         rtn.put("statusCode", 200);
         this.setDWCDateLastModified();
-        this._log(resArr);
+        this._log(resArr, user);
         this.setSkipAutoIndexing(false);
         // explicitly reindex since postStore fired while skipAutoIndexing was true;
         // enqueueAclReindex honors the global skipAutoIndexing guard
@@ -5717,9 +5767,12 @@ public class Encounter extends Base implements java.io.Serializable {
     that is yet to be written. this can serve as an idea of some things which might be
     desirable to support in general logging. take with a grain of salt.
  */
-    public void _log(org.json.JSONArray arr) {
+    public void _log(org.json.JSONArray arr, User user) {
         if ((arr == null) || (arr.length() == 0)) return;
         String actionId = Util.generateUUID();
+        String userName = (user == null) ? null : user.getDisplayName();
+        // display names are user-controlled, so escape before they go into the history html
+        String who = (userName == null) ? "" : StringEscapeUtils.escapeHtml4(userName) + " ";
         for (int i = 0; i < arr.length(); i++) {
             if (arr.optJSONObject(i) == null) continue;
             org.json.JSONObject p = arr.getJSONObject(i).optJSONObject("_patch");
@@ -5730,12 +5783,11 @@ public class Encounter extends Base implements java.io.Serializable {
             if (p.has("value") && !p.isNull("value")) value = p.get("value");
             String logMessage = "modified by PATCH op=" + op + ", path " + path + " with value: " +
                 ((value == null) ? "NULL" : value.toString());
-            _log2(null, null, null, "Encounter", this.getId(), actionId, logMessage);
+            _log2(null, userName, null, "Encounter", this.getId(), actionId, logMessage);
             // legacy "audit log" (aka some random comment)
-            // TODO really need to add the user/who part here
             this.addComments("<p class=\"patch\" data-action-id=\"" + actionId + "\" data-op=\"" +
-                op + "\" data-path=\"" + path + "\"><i>" + Util.prettyTimeStamp() +
-                "</i> modified <b>" + path + "</b> with operation <b>" + op + "</b>" + ((value ==
+                op + "\" data-path=\"" + path + "\"><i>" + Util.prettyTimeStamp() + "</i> " + who +
+                "modified <b>" + path + "</b> with operation <b>" + op + "</b>" + ((value ==
                 null) ? "" : " and value <b>" + value.toString() + "</b>") + "</p>");
         }
     }
