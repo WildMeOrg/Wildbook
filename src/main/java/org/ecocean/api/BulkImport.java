@@ -476,6 +476,7 @@ public class BulkImport extends ApiBase {
                             Shepherd bgShepherd = null;
                             JSONObject bgEncAssets = null;
                             JSONArray bgFailErrors = null; // set with "failed" when media errors block
+                            String bgFailure = null; // why the import itself failed
                             // true only once the import and the task's final update are committed
                             boolean success = false;
                             // GH-1514: hoisted so the finally block can queue
@@ -526,6 +527,7 @@ public class BulkImport extends ApiBase {
                                     } catch (ServletException ex) {
                                         // this will overwrite existing errors, but likely we dont have any here?
                                         rtn.put("errors", ex.toString());
+                                        bgFailure = ex.toString();
                                         System.out.println(
                                             "ERROR: background importer on ImportTask " +
                                             bulkImportId + "failed with: " + ex);
@@ -548,6 +550,7 @@ public class BulkImport extends ApiBase {
                                     // we must use our shepherd, as encounters are associated with it
                                     ImportTask itask = bgShepherd.getImportTask(bulkImportId);
                                     if (itask == null) {
+                                        bgFailure = "import could not be saved";
                                         System.out.println(
                                             "[ERROR] bg import could not load ImportTask for " +
                                             bulkImportId + "; the import is not saved");
@@ -566,13 +569,16 @@ public class BulkImport extends ApiBase {
                                         }
                                         bgShepherd.storeNewImportTask(itask);
                                         success = bgShepherd.commitDBTransactionWithStatus();
-                                        if (!success)
+                                        if (!success) {
+                                            bgFailure = "import could not be saved";
                                             System.out.println("[ERROR] bg import " + bulkImportId +
                                                 " could not be saved");
+                                        }
                                     }
                                 }
                                 rtn.put("success", success);
                             } catch (Exception ex) {
+                                bgFailure = ex.toString();
                                 System.out.println(
                                     "ERROR: background importing process on ImportTask " +
                                     bulkImportId + "failed with: " + ex);
@@ -589,7 +595,7 @@ public class BulkImport extends ApiBase {
                                     // task failed, not processing
                                     if (!success)
                                         markReservedFailed(context, bulkImportId,
-                                            "processing-background", bgFailErrors);
+                                            "processing-background", bgFailErrors, bgFailure);
                                 }
                                 // GH-1514: post-commit, queue deep reindex of touched
                                 // individuals so sibling encounters pick up refreshed
@@ -629,7 +635,7 @@ public class BulkImport extends ApiBase {
                                 launchFailure.addSuppressed(cleanupFailure);
                                 // the task stays; it must not stay processing
                                 markReservedFailed(context, bulkImportId, "processing-background",
-                                    null);
+                                    null, launchFailure.toString());
                             }
                         }
                         throw launchFailure;
@@ -717,6 +723,7 @@ public class BulkImport extends ApiBase {
         } catch (ServletException ex) { // should just be thrown, not caught (below)
             System.out.println("BulkImport.doPost() threw " + ex);
             ex.printStackTrace();
+            rtn.put("error", ex.toString()); // for the task, see finally
             if (payload != null) archiveBulkJson(payload, "payload");
             throw ex;
         } catch (DuplicateImport dup) {
@@ -759,7 +766,8 @@ public class BulkImport extends ApiBase {
             }
             // a foreground task this request reserved: anything but a saved import is a failure
             if (fgReserved && !committed)
-                markReservedFailed(context, dupId, "processing-foreground", fgErrors);
+                markReservedFailed(context, dupId, "processing-foreground", fgErrors,
+                    rtn.optString("error", null));
             // GH-1514: post-commit, queue deep reindex of individuals touched by
             // the foreground import so sibling encounters refresh individualNumberEncounters.
             if ((statusCode == 200) && !validateOnly && (fgImporter != null)) {
@@ -1243,12 +1251,13 @@ public class BulkImport extends ApiBase {
         Util.mark("undoReservation(" + id + ")");
     }
 
-    // Marks the task this request reserved "failed" (with errors, when given), on the request's
-    // context. Only a task still in the status it was reserved with changes: a finished task, one
-    // handed on (e.g. "processing-detection"), or one replaced under the same ID in another state
-    // is left alone. Best effort: a failure is logged, never thrown.
+    // Marks the task this request reserved "failed", on the request's context. The errors that
+    // blocked the import, when given, replace the task's; a failure is added to them, so the task
+    // always says why it failed. Only a task still in the status it was reserved with changes: a
+    // finished task, one handed on (e.g. "processing-detection"), or one replaced under the same ID
+    // in another state is left alone. Best effort: a failure is logged, never thrown.
     private void markReservedFailed(String context, String id, String reservedStatus,
-        JSONArray errors) {
+        JSONArray errors, String failure) {
         if (id == null) return;
         Shepherd sh = null;
         try {
@@ -1265,10 +1274,16 @@ public class BulkImport extends ApiBase {
             }
             task.setStatus("failed");
             task.addLog("status: failed");
-            if (errors != null) {
-                task.setErrors(errors);
-                task.addLog("errors: " + errors);
+            if ((errors == null) || (failure != null)) {
+                JSONArray all = (errors == null) ? task.getErrors() : errors;
+                if (all == null) all = new JSONArray();
+                JSONObject err = new JSONObject();
+                err.put("type", "IMPORT_FAILED");
+                err.put("details", (failure == null) ? "import failed unexpectedly" : failure);
+                errors = all.put(err);
             }
+            task.setErrors(errors);
+            task.addLog("errors: " + errors);
             if (!sh.commitDBTransactionWithStatus()) {
                 System.out.println("[ERROR] markReservedFailed(" + id +
                     "): commit failed; the task stays " + status);
