@@ -604,7 +604,7 @@ table.compareZone tr th {
     				window.location = confirmUrl;
           })
           .fail(function(response) {
-          	alert("FAILURE!!");
+          	alert(response.status === 409 ? response.responseText : "FAILURE!!");
           });
         	
     	  });
