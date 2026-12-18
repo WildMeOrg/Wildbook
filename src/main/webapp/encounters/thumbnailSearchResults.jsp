@@ -221,9 +221,6 @@
   <li><a
     href="mappedSearchResults.jsp?<%=StringEscapeUtils.escapeHtml4(rq.replaceAll("startNum","uselessNum").replaceAll("endNum","uselessNum")) %>"><%=encprops.getProperty("mappedResults")%>
   </a></li>
-  <li><a
-    href="../xcalendar/calendar.jsp?<%=StringEscapeUtils.escapeHtml4(rq.replaceAll("startNum","uselessNum").replaceAll("endNum","uselessNum")) %>"><%=encprops.getProperty("resultsCalendar")%>
-  </a></li>
         <li><a
      href="searchResultsAnalysis.jsp?<%=StringEscapeUtils.escapeHtml4(request.getQueryString()) %>"><%=encprops.getProperty("analysis")%>
    </a></li>
