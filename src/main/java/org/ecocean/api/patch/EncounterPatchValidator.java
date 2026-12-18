@@ -239,9 +239,10 @@ public class EncounterPatchValidator {
                             ApiException.ERROR_RETURN_CODE_INVALID);
                 MediaAsset ma = ann.getMediaAsset();
                 ann.prepareForDeletion(myShepherd, enc);
-                // "most likely" this encounter is now detached from the asset, but we want them still connected
-                // TODO parts might be connecting these, but how do we determine if we still need to add the trivial?
-                if (ma != null) {
+                // the encounter must stay connected to the asset. it still is when another of its
+                // annotations sits on the same asset; only when this was the last one do we need the
+                // trivial (whole-image) annotation to hold the connection
+                if ((ma != null) && Util.collectionIsEmptyOrNull(enc.getAnnotations(ma))) {
                     // note this kind of replicates ann.revertToTrivial() but that searches out the enc, which we already have
                     System.out.println(
                         "[INFO] applyPatch() removed annotation, reconnecting with trivial annotation to "
