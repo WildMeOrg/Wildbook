@@ -149,6 +149,28 @@ class RelationshipCreateEditServletDbTest {
             "the edit reaches the persisted row, not a detached throwaway object");
     }
 
+    // the seeded row only has stored ids, so this fails if an edit leaves the objects behind
+    @Test void editKeepsTheIndividualsInStepWithTheStoredIds() throws Exception {
+        Response r = postEdit(oidString, "matriline");
+
+        assertEquals(HttpServletResponse.SC_OK, r.status, "body: " + r.body);
+        Shepherd sh = new Shepherd("context0");
+        sh.setAction("RelationshipCreateEditServletDbTest");
+        sh.beginDBTransaction();
+        try {
+            Relationship rel = sh.getRelationship(oidString);
+            assertEquals(ind1Id, rel.getMarkedIndividualName1());
+            assertEquals(ind2Id, rel.getMarkedIndividualName2());
+            assertNotNull(rel.getMarkedIndividual1());
+            assertNotNull(rel.getMarkedIndividual2());
+            assertEquals(ind1Id, rel.getMarkedIndividual1().getId());
+            assertEquals(ind2Id, rel.getMarkedIndividual2().getId());
+        } finally {
+            sh.rollbackDBTransaction();
+            sh.closeDBTransaction();
+        }
+    }
+
     @Test void editWithStalePersistenceIdReports404AndChangesNothing() throws Exception {
         String before = persistedType();
         Response r = postEdit("999999999[OID]org.ecocean.social.Relationship", "poisoned");
