@@ -3,12 +3,17 @@ package org.ecocean.api;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
@@ -24,14 +29,27 @@ import org.ecocean.media.MediaAsset;
 import org.ecocean.servlet.importer.ImportTask;
 import org.ecocean.servlet.IAGateway;
 import org.ecocean.servlet.ServletUtilities;
+import org.ecocean.shepherd.core.AdvisoryLock;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.User;
 import org.ecocean.Util;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 public class BulkImport extends ApiBase {
+    // starts the background import; tests replace it to capture or run the worker
+    Consumer<Runnable> launcher = r -> new Thread(r).start();
+
+    /** A bulkImportId that has already been submitted (or is being submitted right now). */
+    private static class DuplicateImport extends Exception {
+        DuplicateImport(String id) {
+            super("bulkImportId " + id + " has already been submitted. Each bulkImportId is imported" +
+                " once; to try again, use a new bulkImportId and upload the images again.");
+        }
+    }
+
     protected void doGet(HttpServletRequest request, HttpServletResponse response)
     throws ServletException, IOException {
         String context = ServletUtilities.getContext(request);
@@ -137,15 +155,23 @@ public class BulkImport extends ApiBase {
         JSONObject rtn = new JSONObject();
 
         rtn.put("success", false);
+        rtn.put("annotationsImported", false); // bulk-import boxes: on every response, even early 400s
         boolean validateOnly = false;
         boolean skipDetection = false;
         boolean skipIdentification = false;
+        boolean boxedImport = false; // bulk-import boxes: any validated .bbox value (spec 4.5)
         JSONObject matchingSetFilter = new JSONObject();
         JSONObject encAssets = null;
         String dupId = null; // gets set as bulkImporId to be used in finally block
+        JSONObject payload = null; // archived at the response tail, unless refused
+        boolean refused = false; // a duplicate bulkImportId: nothing archived
         // GH-1514: hoisted so the finally block can queue a post-commit deep
         // reindex of individuals the foreground importer touched.
         BulkImporter fgImporter = null;
+        // set once this request has reserved a foreground task: the finally marks it failed
+        // unless the import commits (a background task is the worker's, or the launch undo's)
+        boolean fgReserved = false;
+        JSONArray fgErrors = null; // set on that task with "failed"
         long startProcess = System.currentTimeMillis();
         Shepherd myShepherd = null;
 
@@ -158,26 +184,48 @@ public class BulkImport extends ApiBase {
             if (currentUser == null) {
                 response.setStatus(401);
                 response.setHeader("Content-Type", "application/json");
-                response.getWriter().write("{\"success\": false}");
+                response.getWriter().write(rtn.toString()); // success:false, annotationsImported:false
                 return;
             }
-            JSONObject payload = ServletUtilities.jsonFromHttpServletRequest(request);
+            try {
+                payload = ServletUtilities.jsonFromHttpServletRequest(request);
+            } catch (JSONException ex) { // not JSON, or a key given twice in one object
+                throw new ApiException("malformed request", malformedRow(null, ex.getMessage()));
+            }
             if (payload == null) throw new ServletException("empty payload");
             JSONArray rows = payload.optJSONArray("rows");
             if (rows == null) throw new ServletException("no rows in payload");
             String bulkImportId = payload.optString("bulkImportId", null);
             if (bulkImportId == null) throw new ServletException("bulkImportId is required");
             rtn.put("bulkImportId", bulkImportId);
-            archiveBulkJson(payload, "payload");
+            // one identical string for the lock key, task lookup, new ImportTask and upload dir
+            if (bulkImportId.isEmpty() || !bulkImportId.equals(bulkImportId.trim())) {
+                JSONObject idErr = new JSONObject();
+                idErr.put("code", ApiException.ERROR_RETURN_CODE_INVALID);
+                idErr.put("fieldName", "bulkImportId");
+                idErr.put("details", "bulkImportId must be non-empty, without surrounding spaces");
+                throw new ApiException("invalid bulkImportId", idErr);
+            }
+            // an upload is imported once: refuse an ID another request holds or that has a task
+            if (!payload.optBoolean("validateOnly", false)) {
+                // the lock lasts as long as the request transaction, so it needs one
+                if (!myShepherd.isDBTransactionActive())
+                    throw new IllegalStateException("database transaction unavailable");
+                if (!AdvisoryLock.tryXact(myShepherd, AdvisoryLock.key("bulk-import:" + bulkImportId)))
+                    throw new DuplicateImport(bulkImportId);
+                if (myShepherd.findImportTask(bulkImportId) != null)
+                    throw new DuplicateImport(bulkImportId);
+            }
             dupId = bulkImportId;
 
             JSONObject tolerance = payload.optJSONObject("tolerance");
             if (tolerance == null) tolerance = new JSONObject();
             // default failImportOnError behavior is true, means any single error bails on whole import
             boolean toleranceFailImportOnError = tolerance.optBoolean("failImportOnError", true);
-            // if above false, any error in a row causes it to be skipped, unless this false
-            // in that case, rather than skip the row, the bad field will be ignored
-            // note: REQUIRED fields cannot be skipped and if missing will cause row to be skipped
+            // skipRowOnError is accepted but NOT applied: it has never been wired in. What a
+            // tolerant import (failImportOnError false) actually does is leave out each field
+            // that failed validation and import the rest of the row. Making this setting skip
+            // whole rows would change results for existing API clients, so it is left as is.
             boolean toleranceSkipRowOnError = tolerance.optBoolean("skipRowOnError", true);
             // defaulting to true for this, so basically bad fieldnames (and their values) are skipped
             boolean toleranceBadFieldnamesAreWarnings = tolerance.optBoolean(
@@ -213,20 +261,19 @@ public class BulkImport extends ApiBase {
                     }
                     fieldNames.add(fn);
                 }
-                List<List<String> > syn = BulkValidator.findSynonyms(fieldNames);
-                if (syn != null) {
-                    JSONArray synErrs = new JSONArray();
-                    for (List<String> syns : syn) {
-                        JSONObject err = new JSONObject();
-                        err.put("code", ApiException.ERROR_RETURN_CODE_INVALID);
-                        err.put("type", BulkValidatorException.TYPE_INVALID_SYNONYM);
-                        err.put("details", "synonym columns: " + String.join(", ", syns));
-                        err.put("fieldNames", syns);
-                        synErrs.put(err);
-                    }
-                    throw new ApiException("duplicate columns due to synonyms in field names",
-                            synErrs);
+                String[] aliases = BulkImportUtil.findIndexAliases(fieldNames);
+                if (aliases != null) {
+                    JSONObject dupErr = new JSONObject();
+                    dupErr.put("code", ApiException.ERROR_RETURN_CODE_INVALID);
+                    dupErr.put("type", BulkValidatorException.TYPE_INVALID_DUPLICATE);
+                    dupErr.put("details", aliases[0] + " and " + aliases[1] +
+                        " are the same numbered column");
+                    dupErr.put("fieldName", aliases[1]);
+                    throw new ApiException("duplicate columns: " + aliases[0] + ", " + aliases[1],
+                            dupErr);
                 }
+                List<List<String> > syn = BulkValidator.findSynonyms(fieldNames);
+                if (syn != null) throw synonymColumns(syn);
             }
             // we might grow matchingSetFilter stuff later, but for now we only have locationIds from ui
             JSONArray mloc = payload.optJSONArray("matchingLocations");
@@ -245,32 +292,21 @@ public class BulkImport extends ApiBase {
             skipDetection = payload.optBoolean("skipDetection", false);
             // if you skipDetection, you cant do identification, so:
             skipIdentification = skipDetection || payload.optBoolean("skipIdentification", false);
-            Set<String> filenamesNeeded = new HashSet<String>();
-            final List<Map<String, Object> > validatedRows = new ArrayList<Map<String, Object> >();
+            // every row as an object row, in sheet order; a row of the wrong shape is refused
+            List<JSONObject> sourceRows = sourceRows(rows, fieldNames);
+            if (fieldNames == null) checkGroupedDateColumns(sourceRows);
             BulkImporter.logProgress(bulkImportId,
                 "doPost: pre-validated [" + rows.length() + " rows]", startTime);
-            for (int i = 0; i < rows.length(); i++) {
-                if (i % 200 == 1)
-                    BulkImporter.logProgress(bulkImportId, "doPost: validating=" + i, startTime);
-                Map<String, Object> vrow = null;
-                if (fieldNames == null) {
-                    JSONObject rowData = rows.optJSONObject(i);
-                    if (rowData == null) {
-                        System.out.println("null rowData on row " + i + " of bulk import");
-                        continue;
-                    }
-                    vrow = BulkImportUtil.validateRow(rowData, myShepherd);
-                } else {
-                    JSONArray rowArr = rows.optJSONArray(i);
-                    if (rowArr == null) {
-                        System.out.println("null rowArr on row " + i + " of bulk import");
-                        continue;
-                    }
-                    vrow = BulkImportUtil.validateRow(fieldNames, rowArr, myShepherd);
-                }
-                validatedRows.add(vrow);
-                // now we check if we actually have all the mediaAssets we need
-                for (String fieldName : vrow.keySet()) {
+            // rows sharing an Encounter.groupKey become one row; every other row is validated as is
+            final GroupedRows grouped = GroupCollapse.collapse(sourceRows, myShepherd,
+                skipIdentification, BulkValidator.MAX_INDEX + 1);
+            final List<Map<String, Object> > validatedRows = grouped.mergedRows();
+            Map<String, File> fileByName = new HashMap<String, File>();
+            for (File f : files) fileByName.put(f.getName(), f);
+            Set<String> filenamesNeeded = new HashSet<String>();
+            // now we check if we actually have all the mediaAssets we need
+            for (Map<String, Object> vrow : validatedRows) {
+                for (String fieldName : new ArrayList<String>(vrow.keySet())) {
                     if (!BulkValidator.isValidFieldName(fieldName)) continue;
                     String prefix = BulkValidator.indexPrefixValue(fieldName);
                     if (!"Encounter.mediaAsset".equals(prefix)) continue;
@@ -278,7 +314,7 @@ public class BulkImport extends ApiBase {
                     BulkValidator bv = (BulkValidator)vrow.get(fieldName);
                     if (bv.getValue() == null) continue;
                     String filename = bv.getValue().toString();
-                    if (Util.containsFilename(files, filename)) {
+                    if (fileByName.containsKey(filename)) {
                         filenamesNeeded.add(filename);
                     } else {
                         System.out.println(bv.getValue() + " not found in uploaded files");
@@ -302,15 +338,26 @@ public class BulkImport extends ApiBase {
                 defaultSubmitterIDBV = new BulkValidator(submitterIDFieldName,
                     currentUser.getUsername(), myShepherd);
             }
-            int numRowsValid = 0;
-            List<BulkValidator> validFields = new ArrayList<BulkValidator>();
+            int numberFieldsValid = 0; // merged fields of ungrouped rows
             JSONArray dataErrors = new JSONArray();
             JSONArray dataWarnings = new JSONArray();
-            Set<String> warningDuplicate = new HashSet<String>();
+            // bulk-import boxes (spec 4.2 import layer): the checks that need the uploaded files or
+            // other rows, in both modes, written into the row maps so the aggregation below reports
+            // them like any other field error; validity and dimensions are read once per file
+            Map<String, Boolean> fileValid = new HashMap<String, Boolean>();
+            Map<String, int[]> fileDims = new HashMap<String, int[]>();
+            boxedImport = checkBoxedFiles(grouped, fileByName, dataWarnings, fileValid, fileDims);
+            // every field error on its source cell, in source-row order. Collected before the
+            // default submitter is put into the rows: that put can resize a row's map and change
+            // the order its errors are reported in
+            GroupedErrors fieldErrors = GroupedErrors.collect(grouped,
+                toleranceBadFieldnamesAreWarnings);
+            for (JSONObject warn : fieldErrors.warnings()) dataWarnings.put(warn);
+            for (JSONObject err : fieldErrors.errors()) dataErrors.put(err);
             for (int rowNum = 0; rowNum < validatedRows.size(); rowNum++) {
-                boolean rowValid = true;
-                boolean hasSubmitter = false;
                 Map<String, Object> rowResult = validatedRows.get(rowNum);
+                // a rejected submitter keeps its error; only a missing column gets the default
+                boolean hasSubmitterColumn = rowResult.containsKey(submitterIDFieldName);
                 for (String rowFieldName : rowResult.keySet()) {
                     Object fieldObj = rowResult.get(rowFieldName);
                     if (fieldObj instanceof BulkValidator) {
@@ -318,33 +365,14 @@ public class BulkImport extends ApiBase {
                         // either we have passed a (valid) owner, or we have the field, but no value
                         // in latter case we set to the default
                         if (rowFieldName.equals(submitterIDFieldName)) {
-                            if (bv.getValue() == null) {
+                            if (bv.getValue() == null)
                                 rowResult.put(submitterIDFieldName, defaultSubmitterIDBV);
-                                bv = defaultSubmitterIDBV;
-                            }
-                            hasSubmitter = true;
                         }
-                        validFields.add(bv);
+                        // a grouped row's valid cells are counted on its source rows below
+                        if (!grouped.isGrouped(rowNum)) numberFieldsValid++;
                     } else if (fieldObj instanceof BulkValidatorException) {
-                        JSONObject err = new JSONObject();
-                        err.put("rowNumber", rowNum);
-                        err.put("fieldName", rowFieldName);
-                        BulkValidatorException bve = (BulkValidatorException)fieldObj;
-                        err.put("type", bve.getType());
-                        err.put("errors", bve.getErrors());
-                        err.put("details", bve.toString());
-                        if (bve.treatAsWarning(toleranceBadFieldnamesAreWarnings)) {
-                            // hackily prevents multiple identical warnings (like bad fieldname x N rows)
-                            if (!warningDuplicate.contains(bve.toString())) {
-                                dataWarnings.put(err);
-                                warningDuplicate.add(bve.toString());
-                            }
-                        } else {
-                            dataErrors.put(err);
-                            rowValid = false;
-                        }
                         System.out.println("[INFO] rowResult[" + rowNum + ", " + rowFieldName +
-                            "]: " + bve);
+                            "]: " + fieldObj);
                     } else {
                         System.out.println(
                             "[ERROR] Non-bulk exception (or something weird) for rowNum=" + rowNum +
@@ -355,56 +383,72 @@ public class BulkImport extends ApiBase {
                                 rowFieldName + "]: " + fieldObj);
                     }
                 }
-                if (rowValid) {
-                    numRowsValid++;
-                    // case where we simply didnt have the column for submitter, we add it now
-                    if (!hasSubmitter) rowResult.put(submitterIDFieldName, defaultSubmitterIDBV);
-                }
+                // case where we simply didnt have the column for submitter, we add it now; for an
+                // invalid row too (bulk-import boxes): such rows reach the importer only under
+                // tolerance, where processRow threw "no value for Encounter.submitterID" without it
+                if (!hasSubmitterColumn) rowResult.put(submitterIDFieldName, defaultSubmitterIDBV);
             }
-            rtn.put("numberRows", validatedRows.size());
-            rtn.put("numberRowsValid", numRowsValid);
-            rtn.put("numberFieldsWarning", dataWarnings.length());
-            rtn.put("numberFieldsError", dataErrors.length());
-            rtn.put("numberFieldsValid", validFields.size());
-            if (dataErrors.length() > 0) rtn.put("errors", dataErrors);
+            int numFieldErrors = dataErrors.length();
             List<File> validFiles = new ArrayList<File>();
             // now we only do "lightweight" (fast) file validation, as the MediaAsset creation
             // takes too long, and therefore we do that later in the background (if applicable)
-            if (!validateOnly && (dataErrors.length() == 0)) {
-                for (File file : files) {
-                    String filename = file.getName();
-                    if (!filenamesNeeded.contains(filename)) continue; // uploaded, but not referenced :(
-                    // this takes about 30 sec for 1000 images :(
-                    // if (!AssetStore.isValidImage(file))
-                    // ... but this new method is less than 1 sec :)
-                    if (!Util.fastFileValidation(file)) {
-                        // we mimic the ApiException type errors here, but special type for frontend
-                        JSONObject err = new JSONObject();
-                        err.put("type", "INVALID_IMAGE");
-                        err.put("details", filename + " is not a valid file");
-                        JSONArray errArr = new JSONArray();
-                        // this internal one is nearly a duplicate of the outside json
-                        JSONObject singleErr = new JSONObject(err.toString());
-                        singleErr.put("code", "INVALID");
-                        errArr.put(singleErr);
-                        err.put("errors", errArr);
-                        err.put("filename", filename);
-                        dataErrors.put(err);
-                        System.out.println("[ERROR] image validation failed on " + filename);
-                        continue;
-                    }
-                    validFiles.add(file);
+            // bulk-import boxes: a tolerant import (failImportOnError false) now validates and creates
+            // its files despite row errors (the boxed-file pass above adds row errors before this
+            // loop; previously a tolerant import with any row error created no media at all); a file
+            // that pass already rejected is skipped here without a second error. A group's photo is
+            // checked in every mode, validate-only included: a bad one fails the whole request.
+            boolean checkUngroupedFiles = !validateOnly &&
+                ((numFieldErrors == 0) || !toleranceFailImportOnError);
+            for (File file : files) {
+                String filename = file.getName();
+                if (!filenamesNeeded.contains(filename)) continue; // uploaded, but not referenced :(
+                if (!checkUngroupedFiles && !fieldErrors.isGroupedFile(filename)) continue;
+                Boolean cachedValid = fileValid.get(filename);
+                if (Boolean.FALSE.equals(cachedValid)) continue;
+                // this takes about 30 sec for 1000 images :(
+                // if (!AssetStore.isValidImage(file))
+                // ... but this new method is less than 1 sec :)
+                if ((cachedValid == null) && !Util.fastFileValidation(file)) {
+                    // we mimic the ApiException type errors here, but special type for frontend
+                    JSONObject err = new JSONObject();
+                    err.put("type", "INVALID_IMAGE");
+                    err.put("details", filename + " is not a valid file");
+                    JSONArray errArr = new JSONArray();
+                    // this internal one is nearly a duplicate of the outside json
+                    JSONObject singleErr = new JSONObject(err.toString());
+                    singleErr.put("code", "INVALID");
+                    errArr.put(singleErr);
+                    err.put("errors", errArr);
+                    err.put("filename", filename);
+                    dataErrors.put(err);
+                    fieldErrors.fileFailed(filename);
+                    System.out.println("[ERROR] image validation failed on " + filename);
+                    continue;
                 }
+                validFiles.add(file);
             }
+            // counted after the file pass: a group's bad photo invalidates the rows naming it
+            final boolean fatal = fieldErrors.fatal();
+            rtn.put("numberRows", grouped.sourceRowCount());
+            rtn.put("annotationsImported", boxedImport);
+            rtn.put("numberRowsValid", fieldErrors.numberRowsValid());
+            rtn.put("numberFieldsWarning", dataWarnings.length());
+            rtn.put("numberFieldsError", numFieldErrors);
+            // in the unit of numberFieldsError: merged fields of ungrouped rows (one per source
+            // cell, as before grouping existed) plus the valid source cells of grouped rows
+            rtn.put("numberFieldsValid", numberFieldsValid + fieldErrors.numberGroupedCellsValid());
+            if ((numFieldErrors > 0) || (fatal && (dataErrors.length() > 0)))
+                rtn.put("errors", dataErrors);
             rtn.put("numberFilenamesReferenced", filenamesNeeded.size());
             rtn.put("numberFilesUploaded", files.size());
             rtn.put("numberFilesValid", validFiles.size());
             if (dataWarnings.length() > 0) rtn.put("warnings", dataWarnings);
             if (validateOnly) {
                 rtn.put("validateOnly", true);
-                rtn.put("success", (dataErrors.length() == 0));
+                rtn.put("success", (dataErrors.length() == 0) && !fatal);
                 statusCode = 200;
-            } else if ((dataErrors.length() > 0) && toleranceFailImportOnError) {
+            } else if (fatal || ((dataErrors.length() > 0) && toleranceFailImportOnError)) {
+                // an error on a grouped row is never tolerated: the group would lose data
                 statusCode = 400;
                 rtn.put("errors", dataErrors);
             } else {
@@ -415,28 +459,34 @@ public class BulkImport extends ApiBase {
                 BulkImporter.logProgress(bulkImportId, "doPost: fg/bg split", startTime);
                 rtn.put("processInBackground", processInBackground);
                 if (processInBackground) {
-                    // these need to be final
+                    // the worker is built before the reservation, so nothing between the reservation
+                    // and the guarded launch can fail; these need to be final
                     final boolean bgToleranceFailImportOnError = toleranceFailImportOnError;
                     final boolean bgSkipDetection = skipDetection;
                     final boolean bgSkipIdentification = skipIdentification;
+                    final boolean bgBoxedImport = boxedImport;
                     final String currentUsername = currentUser.getUsername();
                     final String bgContext = myShepherd.getContext();
+                    // the worker and a launch-failure undo each claim the reservation; only one wins
+                    final AtomicBoolean claimed = new AtomicBoolean(false);
                     Runnable r = new Runnable() {
                         public void run() {
+                            if (!claimed.compareAndSet(false, true)) return; // the reservation was undone
                             // make our background thread safely use our own Shepherd
-                            Shepherd bgShepherd = new Shepherd(bgContext);
-                            bgShepherd.setAction("api.Bulk.processBackground");
-                            bgShepherd.beginDBTransaction();
-
+                            Shepherd bgShepherd = null;
                             JSONObject bgEncAssets = null;
+                            JSONArray bgFailErrors = null; // set with "failed" when media errors block
+                            // true only once the import and the task's final update are committed
                             boolean success = false;
                             // GH-1514: hoisted so the finally block can queue
                             // post-commit deep reindex of touched individuals.
                             BulkImporter bgImporter = null;
                             try {
+                                // inside the try: a failure here still marks the task failed
+                                bgShepherd = new Shepherd(bgContext);
+                                bgShepherd.setAction("api.Bulk.processBackground");
+                                bgShepherd.beginDBTransaction();
                                 User bgUser = bgShepherd.getUser(currentUsername);
-                                initializeImportTask(bulkImportId, bgUser, payload,
-                                    "processing-background");
                                 int numNewErrors = dataErrors.length();
                                 BulkImporter.logProgress(bulkImportId,
                                     "doPost: bg pre-createMediaAssets()", startTime);
@@ -444,28 +494,35 @@ public class BulkImport extends ApiBase {
                                     validFiles, dataErrors, bgShepherd, startTime);
                                 BulkImporter.logProgress(bulkImportId,
                                     "doPost: bg post-createMediaAssets()", startTime);
+                                // a group never loses a photo, whatever the tolerance
+                                boolean blockedByMAErrors = missingGroupedAssets(grouped, maMap,
+                                    dataErrors, numNewErrors);
                                 numNewErrors = dataErrors.length() - numNewErrors;
-                                boolean blockedByMAErrors = false;
                                 if (numNewErrors > 0) {
                                     System.out.println(bulkImportId +
                                         " background createMediaAssets() failed: " + dataErrors);
                                     rtn.put("errors", dataErrors);
-                                    importTaskSet(bulkImportId, null, null, dataErrors);
-                                    if (bgToleranceFailImportOnError) blockedByMAErrors = true;
+                                    // a missing group photo blocks the import in every mode
+                                    if (bgToleranceFailImportOnError || blockedByMAErrors) {
+                                        bgFailErrors = dataErrors; // blocks the import
+                                    } else {
+                                        importTaskSet(context, bulkImportId, null, dataErrors);
+                                    }
                                 }
                                 rtn.put("numberMediaAssetsCreated", maMap.size());
-                                BulkImporter importer = new BulkImporter(bulkImportId,
-                                    validatedRows, maMap, bgUser, bgShepherd);
-                                bgImporter = importer;
+                                BulkImporter importer = null;
                                 JSONObject results = null;
-                                if (!blockedByMAErrors) {
+                                if (bgFailErrors == null) {
+                                    importer = new BulkImporter(bulkImportId, validatedRows, maMap,
+                                        bgUser, bgShepherd, grouped.exactSlotMode(),
+                                        grouped.groupedMergedIndexes());
+                                    bgImporter = importer;
                                     try {
                                         BulkImporter.logProgress(bulkImportId,
                                             "doPost: bg pre-createImport()", startTime);
                                         results = importer.createImport();
                                         BulkImporter.logProgress(bulkImportId,
                                             "doPost: bg post-createImport()", startTime);
-                                        success = true;
                                     } catch (ServletException ex) {
                                         // this will overwrite existing errors, but likely we dont have any here?
                                         rtn.put("errors", ex.toString());
@@ -487,20 +544,19 @@ public class BulkImport extends ApiBase {
                                     rtn.remove("sightings");
                                     rtn.remove("individuals");
                                 }
-                                rtn.put("success", success);
-                                if (success) {
+                                if (results != null) {
                                     // we must use our shepherd, as encounters are associated with it
                                     ImportTask itask = bgShepherd.getImportTask(bulkImportId);
                                     if (itask == null) {
                                         System.out.println(
-                                            "[ERROR] successful bg import could not load ImportTask for "
-                                            + bulkImportId);
+                                            "[ERROR] bg import could not load ImportTask for " +
+                                            bulkImportId + "; the import is not saved");
                                     } else {
                                         Util.mark("success; writing final ImportTask update");
                                         itask.setProcessingProgress(1.0D);
                                         itask.setEncounters(importer.getEncounters());
                                         itask.addLog("import complete");
-                                        if (bgSkipDetection) {
+                                        if (bgSkipDetection && !bgBoxedImport) {
                                             itask.addLog("detection skipped; task complete");
                                             itask.setStatus("complete");
                                         } else {
@@ -509,24 +565,32 @@ public class BulkImport extends ApiBase {
                                                 importer.getEncounters());
                                         }
                                         bgShepherd.storeNewImportTask(itask);
+                                        success = bgShepherd.commitDBTransactionWithStatus();
+                                        if (!success)
+                                            System.out.println("[ERROR] bg import " + bulkImportId +
+                                                " could not be saved");
                                     }
-                                } else {
-                                    // i think errors will be set on task at this point
-                                    importTaskSet(bulkImportId, "failed", null, null);
                                 }
-                                // taskShepherd.storeNewImportTask(bgTask);
+                                rtn.put("success", success);
                             } catch (Exception ex) {
                                 System.out.println(
                                     "ERROR: background importing process on ImportTask " +
                                     bulkImportId + "failed with: " + ex);
                                 ex.printStackTrace();
                             } finally {
-                                if (success) {
-                                    bgShepherd.commitDBTransaction();
-                                } else {
-                                    bgShepherd.rollbackDBTransaction();
+                                try {
+                                    if (bgShepherd != null) {
+                                        if (success) bgShepherd.closeDBTransaction();
+                                        else bgShepherd.rollbackAndClose();
+                                    }
+                                } finally {
+                                    // any ending without a saved import (an exception, an Error,
+                                    // blocked by media errors, a failed commit) leaves the reserved
+                                    // task failed, not processing
+                                    if (!success)
+                                        markReservedFailed(context, bulkImportId,
+                                            "processing-background", bgFailErrors);
                                 }
-                                bgShepherd.closeDBTransaction();
                                 // GH-1514: post-commit, queue deep reindex of touched
                                 // individuals so sibling encounters pick up refreshed
                                 // individualNumberEncounters. The bulkOpensearchIndex
@@ -536,7 +600,7 @@ public class BulkImport extends ApiBase {
                                         .queueIndividualsByIdForDeepReindex(bgShepherd,
                                             bgImporter.getTouchedIndividualIds());
                                 }
-                                if (success && !bgSkipDetection)
+                                if (success && (!bgSkipDetection || bgBoxedImport))
                                     initiateIA(bulkImportId, bgSkipIdentification, bgEncAssets,
                                         matchingSetFilter);
                             }
@@ -548,15 +612,37 @@ public class BulkImport extends ApiBase {
                             BulkImporter.logProgress(bulkImportId, "doPost: bg DONE", startTime);
                         }
                     };
-                    new Thread(r).start();
+                    // a failed reservation (a duplicate included) throws here, before the launch
+                    // guard: there is nothing to undo
+                    reserveImportTask(context, bulkImportId, currentUser, payload,
+                        "processing-background", boxedImport);
+                    try {
+                        launcher.accept(r);
+                    } catch (RuntimeException | Error launchFailure) {
+                        // the worker has not claimed the task, and this request still holds the
+                        // lock: free the ID so the same upload can be submitted again. The launch
+                        // failure is what the request reports, whatever the cleanup does.
+                        if (claimed.compareAndSet(false, true)) {
+                            try {
+                                undoReservation(context, bulkImportId);
+                            } catch (Throwable cleanupFailure) {
+                                launchFailure.addSuppressed(cleanupFailure);
+                                // the task stays; it must not stay processing
+                                markReservedFailed(context, bulkImportId, "processing-background",
+                                    null);
+                            }
+                        }
+                        throw launchFailure;
+                    }
                     rtn.put("processingTime", System.currentTimeMillis() - startProcess);
                     rtn.put("backgrounded", true);
                     rtn.put("success", true);
                     statusCode = 200;
                 } else {
                     // foreground processing
-                    initializeImportTask(bulkImportId, currentUser, payload,
-                        "processing-foreground");
+                    reserveImportTask(context, bulkImportId, currentUser, payload,
+                        "processing-foreground", boxedImport);
+                    fgReserved = true;
                     int numNewErrors = dataErrors.length();
                     BulkImporter.logProgress(bulkImportId, "doPost: fg pre-createMediaAssets()",
                         startTime);
@@ -564,8 +650,10 @@ public class BulkImport extends ApiBase {
                         dataErrors, myShepherd, startTime);
                     BulkImporter.logProgress(bulkImportId, "doPost: fg post-createMediaAssets()",
                         startTime);
+                    // a group never loses a photo, whatever the tolerance
+                    boolean blockedByMAErrors = missingGroupedAssets(grouped, maMap, dataErrors,
+                        numNewErrors);
                     numNewErrors = dataErrors.length() - numNewErrors;
-                    boolean blockedByMAErrors = false;
                     if (numNewErrors > 0) {
                         System.out.println(bulkImportId +
                             " foreground createMediaAssets() failed: " + dataErrors);
@@ -574,12 +662,13 @@ public class BulkImport extends ApiBase {
                     }
                     rtn.put("numberMediaAssetsCreated", maMap.size());
                     if (blockedByMAErrors) {
-                        importTaskSet(bulkImportId, "failed", null, dataErrors);
+                        fgErrors = dataErrors; // the finally marks the task failed with these
                         rtn.put("success", false);
                         statusCode = 400;
                     } else {
                         BulkImporter importer = new BulkImporter(bulkImportId, validatedRows, maMap,
-                            currentUser, myShepherd);
+                            currentUser, myShepherd, grouped.exactSlotMode(),
+                            grouped.groupedMergedIndexes());
                         fgImporter = importer;
                         BulkImporter.logProgress(bulkImportId, "doPost: fg pre-createImport()",
                             startTime);
@@ -598,15 +687,17 @@ public class BulkImport extends ApiBase {
                         // we must use our shepherd, as encounters are associated with it
                         ImportTask itask = myShepherd.getImportTask(bulkImportId);
                         if (itask == null) {
-                            System.out.println(
-                                "[ERROR] successful fg import could not load ImportTask for " +
-                                bulkImportId);
+                            System.out.println("[ERROR] fg import could not load ImportTask for " +
+                                bulkImportId + "; the import is not saved");
+                            rtn.put("success", false);
+                            rtn.put("error", "import could not be saved");
+                            statusCode = 500;
                         } else {
                             Util.mark("success; writing final ImportTask update");
                             itask.setProcessingProgress(1.0D);
                             itask.setEncounters(importer.getEncounters());
                             itask.addLog("import complete");
-                            if (skipDetection) {
+                            if (skipDetection && !boxedImport) {
                                 itask.addLog("detection skipped; task complete");
                                 itask.setStatus("complete");
                             } else {
@@ -614,9 +705,9 @@ public class BulkImport extends ApiBase {
                                 encAssets = generateEncAssets(importer.getEncounters());
                             }
                             myShepherd.storeNewImportTask(itask);
+                            rtn.put("success", true);
+                            statusCode = 200;
                         }
-                        rtn.put("success", true);
-                        statusCode = 200;
                     }
                     rtn.put("processingTime", System.currentTimeMillis() - startProcess);
                     Util.mark("END [foreground] createImport() for " + bulkImportId, startProcess);
@@ -626,7 +717,18 @@ public class BulkImport extends ApiBase {
         } catch (ServletException ex) { // should just be thrown, not caught (below)
             System.out.println("BulkImport.doPost() threw " + ex);
             ex.printStackTrace();
+            if (payload != null) archiveBulkJson(payload, "payload");
             throw ex;
+        } catch (DuplicateImport dup) {
+            statusCode = 409;
+            refused = true;
+            rtn.put("annotationsImported", false); // validation may have set it; nothing was imported
+            System.out.println("BulkImport.doPost() returning 409: " + dup.getMessage());
+            JSONObject err = new JSONObject();
+            err.put("type", "DUPLICATE_IMPORT");
+            err.put("code", ApiException.ERROR_RETURN_CODE_INVALID);
+            err.put("details", dup.getMessage());
+            rtn.put("errors", new JSONArray().put(err));
         } catch (ApiException apiEx) {
             statusCode = 400;
             System.out.println("BulkImport.doPost() returning 400 due to " + apiEx + " errors=" +
@@ -637,21 +739,34 @@ public class BulkImport extends ApiBase {
             statusCode = 500;
             ex.printStackTrace();
         } finally {
+            boolean committed = false;
             if (myShepherd != null) {
-                if ((statusCode == 200) && !validateOnly) {
-                    myShepherd.commitDBTransaction();
+                boolean commitWanted = (statusCode == 200) && !validateOnly;
+                if (commitWanted) committed = myShepherd.commitDBTransactionWithStatus();
+                if (committed) {
+                    myShepherd.closeDBTransaction();
                 } else {
-                    myShepherd.rollbackDBTransaction();
+                    myShepherd.rollbackAndClose();
+                    // a foreground import (and its task's final status) was not saved; a
+                    // background request's transaction holds only the lock, and the worker
+                    // owns the task, so that request keeps its 200
+                    if (commitWanted && fgReserved) {
+                        statusCode = 500;
+                        rtn.put("success", false);
+                        rtn.put("error", "import could not be saved");
+                    }
                 }
-                myShepherd.closeDBTransaction();
             }
+            // a foreground task this request reserved: anything but a saved import is a failure
+            if (fgReserved && !committed)
+                markReservedFailed(context, dupId, "processing-foreground", fgErrors);
             // GH-1514: post-commit, queue deep reindex of individuals touched by
             // the foreground import so sibling encounters refresh individualNumberEncounters.
             if ((statusCode == 200) && !validateOnly && (fgImporter != null)) {
                 org.ecocean.IndexingManager.queueIndividualsByIdForDeepReindex(myShepherd,
                     fgImporter.getTouchedIndividualIds());
             }
-            if ((statusCode == 200) && !skipDetection)
+            if ((statusCode == 200) && (!skipDetection || boxedImport))
                 initiateIA(dupId, skipIdentification, encAssets, matchingSetFilter);
         }
         rtn.put("statusCode", statusCode);
@@ -659,7 +774,10 @@ public class BulkImport extends ApiBase {
         response.setCharacterEncoding("UTF-8");
         response.setHeader("Content-Type", "application/json");
         response.getWriter().write(rtn.toString());
-        archiveBulkJson(rtn, "return" + statusCode);
+        if (!refused) {
+            if (payload != null) archiveBulkJson(payload, "payload");
+            archiveBulkJson(rtn, "return" + statusCode);
+        }
         BulkImporter.logProgress(rtn.optString("bulkImportId", "(unknown)"), "doPost: fg EXIT",
             startTime);
     }
@@ -718,7 +836,304 @@ public class BulkImport extends ApiBase {
         response.getWriter().write(rtn.toString());
     }
 
-    // files should already be validated and "needed"
+    // a MALFORMED_ROW error; rowNumber may be null (the request itself could not be read)
+    static JSONObject malformedRow(Integer rowNumber, String details) {
+        JSONObject err = new JSONObject();
+        err.put("code", ApiException.ERROR_RETURN_CODE_INVALID);
+        err.put("type", BulkValidatorException.TYPE_MALFORMED_ROW);
+        if (rowNumber != null) err.put("rowNumber", rowNumber);
+        err.put("details", details);
+        return err;
+    }
+
+    // the request-level error for synonym columns (one entry per synonym set)
+    static ApiException synonymColumns(List<List<String> > syn) {
+        JSONArray synErrs = new JSONArray();
+        for (List<String> syns : syn) {
+            JSONObject err = new JSONObject();
+            err.put("code", ApiException.ERROR_RETURN_CODE_INVALID);
+            err.put("type", BulkValidatorException.TYPE_INVALID_SYNONYM);
+            err.put("details", "synonym columns: " + String.join(", ", syns));
+            err.put("fieldNames", syns);
+            synErrs.put(err);
+        }
+        return new ApiException("duplicate columns due to synonyms in field names", synErrs);
+    }
+
+    /**
+     * The request's rows as object rows, in sheet order: a positional request's rows must be
+     * arrays, an object request's rows objects; anything else (null included) is a MALFORMED_ROW.
+     * An object row holding one numbered column under two spellings ("Encounter.mediaAsset01" and
+     * "Encounter.mediaAsset1") is refused whatever the tolerance, as the positional header check
+     * refuses it.
+     */
+    static List<JSONObject> sourceRows(JSONArray rows, Set<String> fieldNames)
+    throws ApiException {
+        List<JSONObject> rtn = new ArrayList<JSONObject>(rows.length());
+        for (int i = 0; i < rows.length(); i++) {
+            Object raw = rows.opt(i);
+            if (fieldNames != null) {
+                if (!(raw instanceof JSONArray))
+                    throw new ApiException("malformed row " + i, malformedRow(i,
+                            "row " + i + " is not a list of values"));
+                rtn.add(BulkImportUtil.rowFromPositional(fieldNames, (JSONArray)raw));
+                continue;
+            }
+            if (!(raw instanceof JSONObject))
+                throw new ApiException("malformed row " + i, malformedRow(i,
+                        "row " + i + " is not an object"));
+            JSONObject row = (JSONObject)raw;
+            String[] aliases = BulkImportUtil.findIndexAliases(new HashSet<String>(row.keySet()));
+            if (aliases != null) {
+                JSONObject dupErr = new JSONObject();
+                dupErr.put("code", ApiException.ERROR_RETURN_CODE_INVALID);
+                dupErr.put("type", BulkValidatorException.TYPE_INVALID_DUPLICATE);
+                dupErr.put("rowNumber", i);
+                dupErr.put("details", aliases[0] + " and " + aliases[1] +
+                    " are the same numbered column");
+                dupErr.put("fieldName", aliases[1]);
+                String key = GroupCollapse.echoKey(row.opt(GroupCollapse.GROUP_KEY));
+                if (key != null) dupErr.put("groupKey", key);
+                throw new ApiException("duplicate columns: " + aliases[0] + ", " + aliases[1],
+                        dupErr);
+            }
+            rtn.add(row);
+        }
+        return rtn;
+    }
+
+    /**
+     * An object request with any grouped row: a year column and a millis column anywhere on the
+     * sheet (blank cells and ungrouped rows included) are refused once, as the positional header
+     * check refuses them. Object requests without a grouped row keep their per-row check.
+     */
+    static void checkGroupedDateColumns(List<JSONObject> rows)
+    throws ApiException {
+        boolean anyGrouped = false;
+        Set<String> names = new HashSet<String>();
+        for (JSONObject row : rows) {
+            names.addAll(row.keySet());
+            Object key = row.opt(GroupCollapse.GROUP_KEY);
+            if ((key != null) && (key != JSONObject.NULL) &&
+                (!(key instanceof String) || !((String)key).trim().isEmpty()))
+                anyGrouped = true;
+        }
+        if (!anyGrouped) return;
+        boolean year = names.contains("Encounter.year") || names.contains("Sighting.year");
+        if (!year || Collections.disjoint(names, BulkValidator.DATE_MILLIS_FIELDS)) return;
+        List<String> syns = new ArrayList<String>();
+        for (String f : BulkValidator.DATE_EXCLUSIVE) {
+            if (names.contains(f)) syns.add(f);
+        }
+        throw synonymColumns(List.of(syns));
+    }
+
+    /**
+     * After createMediaAssets: every photo of a group must have its MediaAsset. A grouped photo
+     * without one (and without the creation error createMediaAssets already reported since
+     * errorsBefore) gets an INVALID_IMAGE error. True when any is missing: the import is blocked
+     * whatever the tolerance.
+     */
+    static boolean missingGroupedAssets(GroupedRows g, Map<String, MediaAsset> maMap,
+        JSONArray dataErrors, int errorsBefore) {
+        boolean missing = false;
+        Set<String> reported = new HashSet<String>();
+        for (int i = errorsBefore; i < dataErrors.length(); i++) {
+            JSONObject err = dataErrors.optJSONObject(i);
+            if ((err != null) && err.has("filename")) reported.add(err.optString("filename"));
+        }
+        for (String filename : g.groupedFilenames()) {
+            if (maMap.get(filename) != null) continue;
+            missing = true;
+            if (reported.contains(filename)) continue;
+            JSONObject err = new JSONObject();
+            err.put("type", "INVALID_IMAGE");
+            err.put("details", filename + " could not be imported");
+            JSONObject singleErr = new JSONObject(err.toString());
+            singleErr.put("code", "INVALID");
+            err.put("errors", new JSONArray().put(singleErr));
+            err.put("filename", filename);
+            dataErrors.put(err);
+            System.out.println("[ERROR] grouped photo " + filename + " has no MediaAsset");
+        }
+        return missing;
+    }
+
+    // one reference to an uploaded file from a photo slot of a validated (merged) row
+    private static class SlotRef {
+        int row;          // merged row
+        int sourceRow;    // the source row and slot the photo came from, for ordering and messages
+        int sourceSlot;
+        String bareField;
+        String bboxField;
+        int[] box;     // null when the slot is not boxed
+        double theta;
+        boolean thetaRejected;   // its angle failed validation: the box will not be imported
+    }
+
+    private static final Comparator<SlotRef> SOURCE_ORDER = Comparator.comparingInt(
+        (SlotRef r) -> r.sourceRow).thenComparingInt(r -> r.sourceSlot);
+
+    /**
+     * Bulk-import boxes (spec 4.2 import layer), both modes. The boxed-import predicate is read
+     * first, over every validated .bbox value, independent of whether the photo was uploaded.
+     * Then, for every file referenced by a boxed slot: rows naming that file without a box get
+     * their error (independent of the file's readability); fastFileValidation and a header-only
+     * dimension read run once per file (cached in the two maps; a file failing either is marked
+     * invalid for the later file loop so it is never created); every box must lie within the
+     * image (long arithmetic, the edge equal to the image size allowed) and no identical box
+     * (x,y,width,height,theta; -0.0 counts as 0.0) may appear twice on one file. Filenames are
+     * matched exactly as uploaded (only a blank cell counts as empty). References are taken in
+     * source order (source row, then source slot), so the later one in the sheet is the one
+     * blamed, and messages name source rows. Findings are written into the merged row maps under
+     * the slot's field; the aggregation maps them back to source cells. Un-boxed photos of a
+     * boxed import get one UNBOXED_PHOTOS warning. Returns the predicate.
+     */
+    private boolean checkBoxedFiles(GroupedRows g, Map<String, File> fileByName,
+        JSONArray dataWarnings, Map<String, Boolean> fileValid, Map<String, int[]> fileDims) {
+        List<Map<String, Object> > validatedRows = g.mergedRows();
+        boolean anyBox = false;
+        for (Map<String, Object> row : validatedRows) {
+            for (String name : BulkImportUtil.findIndexedFieldNames(row.keySet(),
+                "Encounter.mediaAsset.bbox")) {
+                if (name == null) continue;
+                Object bv = row.get(name);
+                if ((bv instanceof BulkValidator) && !((BulkValidator)bv).valueIsNull()) anyBox = true;
+            }
+        }
+        if (!anyBox) return false;
+        Map<String, List<SlotRef> > boxedRefs = new LinkedHashMap<String, List<SlotRef> >();
+        Map<String, List<SlotRef> > plainRefs = new LinkedHashMap<String, List<SlotRef> >();
+        for (int r = 0; r < validatedRows.size(); r++) {
+            Map<String, Object> row = validatedRows.get(r);
+            List<String> bare = BulkImportUtil.findIndexedFieldNames(row.keySet(),
+                "Encounter.mediaAsset");
+            Map<String, List<String> > boxFields = BulkImportUtil.boxFieldNames(row.keySet());
+            for (int n = 0; n < bare.size(); n++) {
+                String bareName = bare.get(n);
+                if (bareName == null) continue;
+                Object bareObj = row.get(bareName);
+                if (!(bareObj instanceof BulkValidator)) continue; // already an error (e.g. no such file)
+                String filename = ((BulkValidator)bareObj).getValueString();
+                if ((filename == null) || filename.trim().isEmpty()) continue;
+                SlotRef ref = new SlotRef();
+                ref.row = r;
+                ref.sourceRow = g.membersOf(r).get(0);
+                ref.sourceSlot = n;
+                if (g.isGrouped(r)) {
+                    List<GroupedRows.Cell> cells = g.contributorsOf(r, bareName);
+                    BulkImportUtil.Slot slot = cells.isEmpty() ? null :
+                        BulkImportUtil.slotOf(cells.get(0).field);
+                    if (slot != null) {
+                        ref.sourceRow = cells.get(0).row;
+                        ref.sourceSlot = slot.index;
+                    }
+                }
+                ref.bareField = bareName;
+                ref.bboxField = BulkImportUtil.boxFieldName(boxFields, "bbox", n);
+                Object bboxObj = row.get(ref.bboxField);
+                if ((bboxObj instanceof BulkValidator) && !((BulkValidator)bboxObj).valueIsNull()) {
+                    try {
+                        ref.box = BulkValidator.parseBbox(((BulkValidator)bboxObj).getValueString(),
+                            ref.bboxField);   // canonical already, cannot fail
+                    } catch (BulkValidatorException ex) {
+                        row.put(ref.bboxField, ex);
+                        continue;
+                    }
+                    Object thetaObj = row.get(BulkImportUtil.boxFieldName(boxFields, "theta", n));
+                    ref.thetaRejected = (thetaObj instanceof Exception);
+                    ref.theta = ((thetaObj instanceof BulkValidator) &&
+                        !((BulkValidator)thetaObj).valueIsNull()) ?
+                        ((BulkValidator)thetaObj).getValueDouble() : 0.0;
+                    if (ref.theta == 0.0) ref.theta = 0.0; // -0.0 and 0.0 are the same box
+                    if (!boxedRefs.containsKey(filename))
+                        boxedRefs.put(filename, new ArrayList<SlotRef>());
+                    boxedRefs.get(filename).add(ref);
+                } else {
+                    if (!plainRefs.containsKey(filename))
+                        plainRefs.put(filename, new ArrayList<SlotRef>());
+                    plainRefs.get(filename).add(ref);
+                }
+            }
+        }
+        // before any decision: which reference is first decides which later one is blamed
+        for (List<SlotRef> refs : boxedRefs.values()) refs.sort(SOURCE_ORDER);
+        for (List<SlotRef> refs : plainRefs.values()) refs.sort(SOURCE_ORDER);
+        for (Map.Entry<String, List<SlotRef> > e : boxedRefs.entrySet()) {
+            String filename = e.getKey();
+            List<SlotRef> refs = e.getValue();
+            List<SlotRef> plain = plainRefs.get(filename);
+            if (plain != null) {
+                for (SlotRef ref : plain) {
+                    BulkImportUtil.putIfClean(validatedRows.get(ref.row), ref.bareField,
+                        new BulkValidatorException("photo " + filename + " has a box on row " +
+                        refs.get(0).sourceRow + " but none here",
+                        ApiException.ERROR_RETURN_CODE_INVALID,
+                        BulkValidatorException.TYPE_INVALID_VALUE, ref.bareField));
+                }
+            }
+            File file = fileByName.get(filename);
+            if (file == null) continue; // reported by the rows loop already
+            if (!fileValid.containsKey(filename))
+                fileValid.put(filename, Util.fastFileValidation(file));
+            String problem = null;
+            int[] dims = null;
+            if (!fileValid.get(filename)) {
+                problem = filename + " is not a valid file";
+            } else {
+                if (!fileDims.containsKey(filename))
+                    fileDims.put(filename, Util.fastImageDimensions(file));
+                dims = fileDims.get(filename);
+                if (dims == null) {
+                    problem = filename + ": image size could not be read";
+                    fileValid.put(filename, Boolean.FALSE); // never created by the later file loop
+                }
+            }
+            if (problem != null) {
+                for (SlotRef ref : refs) {
+                    BulkImportUtil.putIfClean(validatedRows.get(ref.row), ref.bareField,
+                        new BulkValidatorException(problem, ApiException.ERROR_RETURN_CODE_INVALID,
+                        BulkValidatorException.TYPE_INVALID_VALUE, ref.bareField));
+                }
+                continue;
+            }
+            Set<String> seenBoxes = new HashSet<String>();
+            for (SlotRef ref : refs) {
+                String canonical = BulkValidator.canonicalBbox(ref.box);
+                long x = ref.box[0], y = ref.box[1], w = ref.box[2], h = ref.box[3];
+                if ((x + w > dims[0]) || (y + h > dims[1])) {
+                    BulkImportUtil.putIfClean(validatedRows.get(ref.row), ref.bboxField,
+                        new BulkValidatorException("box " + canonical + " exceeds image " + dims[0] +
+                        "x" + dims[1], ApiException.ERROR_RETURN_CODE_INVALID,
+                        BulkValidatorException.TYPE_INVALID_VALUE, ref.bboxField));
+                    continue;
+                }
+                // its real angle is unknown and it will not be imported: it neither is nor
+                // makes a duplicate
+                if (ref.thetaRejected) continue;
+                if (!seenBoxes.add(canonical + "@" + ref.theta)) {
+                    BulkImportUtil.putIfClean(validatedRows.get(ref.row), ref.bboxField,
+                        new BulkValidatorException("box " + canonical + " on " + filename +
+                        " duplicates an earlier row", ApiException.ERROR_RETURN_CODE_INVALID,
+                        BulkValidatorException.TYPE_INVALID_DUPLICATE, ref.bboxField));
+                }
+            }
+        }
+        List<String> unboxed = new ArrayList<String>();
+        for (String fn : plainRefs.keySet()) {
+            if (!boxedRefs.containsKey(fn)) unboxed.add(fn);
+        }
+        if (!unboxed.isEmpty()) {
+            JSONObject warn = new JSONObject();
+            warn.put("type", "UNBOXED_PHOTOS");
+            warn.put("details", unboxed.size() +
+                " photos have no box and will be imported without detection");
+            warn.put("filenames", new JSONArray(unboxed));
+            dataWarnings.put(warn);
+        }
+        return true;
+    }
+
     private Map<String, MediaAsset> createMediaAssets(String bulkImportId, List<File> files,
         JSONArray dataErrors, Shepherd myShepherd, long startTime) {
         Map<String, MediaAsset> maMap = new HashMap<String, MediaAsset>();
@@ -746,7 +1161,7 @@ public class BulkImport extends ApiBase {
             if (ct % 10 == 0) {
                 // this 20% has to be coordinated with BulkImporter values
                 Double progress = 0.2D * new Double(ct) / new Double(files.size());
-                importTaskSet(bulkImportId, null, progress, null);
+                importTaskSet(myShepherd.getContext(), bulkImportId, progress, null);
             }
         }
         System.out.println("[INFO] created " + maMap.size() + " MediaAssets from " + files.size() +
@@ -754,64 +1169,130 @@ public class BulkImport extends ApiBase {
         return maMap;
     }
 
-    private void initializeImportTask(String id, User passedUser, JSONObject payload,
-        String status) {
-        if ((passedUser == null) || (passedUser.getId() == null)) {
-            System.out.println("[WARNING] initializeImportTask(" + id + ") got null user: " +
-                passedUser);
-            return;
-        }
-        Shepherd taskShepherd = new Shepherd("context0");
-
-        taskShepherd.setAction("BulkImport.initializeImportTask");
-        taskShepherd.beginDBTransaction();
+    // Reserves the ImportTask for this upload, committed before it returns (so the row guards the
+    // ID while the request still holds its advisory lock). An existing task is a duplicate; any
+    // other failure propagates and nothing is imported. annotationsImported is the server's own
+    // predicate (bulk-import boxes, spec 4.5), so a client cannot supply it in the payload.
+    void reserveImportTask(String context, String id, User user, JSONObject payload,
+        String status, boolean annotationsImported)
+    throws Exception {
+        if ((user == null) || (user.getId() == null))
+            throw new IllegalStateException("reservation needs a user with an id");
+        Shepherd sh = new Shepherd(context);
         try {
-            User user = taskShepherd.getUserByUUID(passedUser.getId()); // needs to be on our shepherd
-            ImportTask itask = taskShepherd.getImportTask(id);
-            if (itask != null) {
-                itask.addLog(
-                    "WARNING! BulkImport api POST passed EXISTING bulkImportId, reusing this ImportTask");
-                System.out.println(
-                    "WARNING: BulkImport api POST passed EXISTING bulkImportId, reusing this ImportTask ***************** "
-                    + itask);
-            } else {
-                itask = new ImportTask(user, id);
-            }
-            itask.setIATask(null);
-            itask.setProcessingProgress(0.0D);
-            itask.setEncounters(null);
-            itask.setErrors(null);
-            itask.setStatus(status);
+            sh.setAction("BulkImport.reserveImportTask");
+            sh.beginDBTransaction();
+            if (!sh.isDBTransactionActive())
+                throw new IllegalStateException("database transaction unavailable");
+            if (sh.findImportTask(id) != null) throw new DuplicateImport(id);
+            // loaded on our shepherd; a user that cannot be loaded throws instead of reading as null
+            User creator = sh.getPM().getObjectById(User.class, user.getId());
+            if (creator == null)
+                throw new IllegalStateException("reservation could not load user " + user.getId());
+            ImportTask task = new ImportTask(creator, id);
+            task.setProcessingProgress(0.0D);
+            task.setStatus(status);
+            task.setEncounters(new ArrayList<Encounter>()); // readable and deletable before the import
             JSONObject passedParams = new JSONObject();
             for (String k : payload.keySet()) {
                 if (k.equals("rows") || k.equals("fieldNames")) continue; // skip the data, basically
                 passedParams.put(k, payload.get(k));
             }
-            itask.setPassedParameters(passedParams);
-            taskShepherd.storeNewImportTask(itask);
-            taskShepherd.commitDBTransaction();
+            passedParams.put(ImportTask.PARAM_ANNOTATIONS_IMPORTED, annotationsImported);
+            task.setPassedParameters(passedParams);
+            sh.getPM().makePersistent(task);
+            if (!sh.commitDBTransactionWithStatus())
+                throw new IOException("could not reserve ImportTask " + id);
         } catch (Exception ex) {
-            ex.printStackTrace();
-            taskShepherd.rollbackDBTransaction();
-        } finally {
-            taskShepherd.closeDBTransaction();
+            try {
+                sh.rollbackAndClose();
+            } catch (Exception rollbackEx) { // the original failure is the one to report
+                System.out.println("reserveImportTask(" + id + ") rollback failed: " + rollbackEx);
+                rollbackEx.printStackTrace();
+            }
+            throw ex;
         }
-        Util.mark("initializeImportTask(" + id + ", " + status + ")");
+        sh.closeDBTransaction();
+        Util.mark("reserveImportTask(" + id + ", " + status + ")");
+    }
+
+    // Removes the task reserveImportTask committed, when the worker could not be started. Called
+    // while the request still holds the lock, so the task is still this request's own. A failure
+    // propagates (after the Shepherd is closed); the caller attaches it to the launch failure.
+    void undoReservation(String context, String id)
+    throws Exception {
+        Shepherd sh = new Shepherd(context);
+        try {
+            sh.setAction("BulkImport.undoReservation");
+            sh.beginDBTransaction();
+            if (!sh.isDBTransactionActive())
+                throw new IllegalStateException("database transaction unavailable");
+            ImportTask task = sh.findImportTask(id);
+            if (task != null) sh.getPM().deletePersistent(task);
+            if (!sh.commitDBTransactionWithStatus())
+                throw new IOException("could not remove reserved ImportTask " + id);
+        } catch (Exception ex) {
+            try {
+                sh.rollbackAndClose();
+            } catch (Exception rollbackEx) {
+                ex.addSuppressed(rollbackEx);
+            }
+            throw ex;
+        }
+        sh.closeDBTransaction();
+        Util.mark("undoReservation(" + id + ")");
+    }
+
+    // Marks the task this request reserved "failed" (with errors, when given), on the request's
+    // context. Only a task still in the status it was reserved with changes: a finished task, one
+    // handed on (e.g. "processing-detection"), or one replaced under the same ID in another state
+    // is left alone. Best effort: a failure is logged, never thrown.
+    private void markReservedFailed(String context, String id, String reservedStatus,
+        JSONArray errors) {
+        if (id == null) return;
+        Shepherd sh = null;
+        try {
+            sh = new Shepherd(context);
+            sh.setAction("BulkImport.markReservedFailed");
+            sh.beginDBTransaction();
+            ImportTask task = sh.findImportTask(id);
+            String status = (task == null) ? null : task.getStatus();
+            if (!reservedStatus.equals(status)) {
+                System.out.println("markReservedFailed(" + id + "): status " + status +
+                    ", left as is");
+                sh.rollbackAndClose();
+                return;
+            }
+            task.setStatus("failed");
+            task.addLog("status: failed");
+            if (errors != null) {
+                task.setErrors(errors);
+                task.addLog("errors: " + errors);
+            }
+            if (!sh.commitDBTransactionWithStatus()) {
+                System.out.println("[ERROR] markReservedFailed(" + id +
+                    "): commit failed; the task stays " + status);
+                sh.rollbackAndClose();
+                return;
+            }
+            sh.closeDBTransaction();
+            Util.mark("markReservedFailed(" + id + ")");
+        } catch (Exception ex) {
+            System.out.println("[ERROR] markReservedFailed(" + id + ") failed: " + ex);
+            ex.printStackTrace();
+            if (sh != null) sh.rollbackAndClose();
+        }
     }
 
     // this assumes task was created! and: we always ignore nulls
-    private void importTaskSet(String id, String status, Double progress, JSONArray errors) {
+    private void importTaskSet(String context, String id, Double progress, JSONArray errors) {
         if (id == null) return;
-        Shepherd taskShepherd = new Shepherd("context0");
+        Shepherd taskShepherd = new Shepherd(context);
         taskShepherd.setAction("BulkImport.importTaskSet");
         taskShepherd.beginDBTransaction();
         try {
             ImportTask itask = taskShepherd.getImportTask(id);
             if (itask == null) return;
-            if (status != null) {
-                itask.setStatus(status);
-                itask.addLog("status: " + status);
-            }
             if (progress != null) itask.setProcessingProgress(progress);
             if (errors != null) {
                 itask.setErrors(errors);
@@ -825,7 +1306,7 @@ public class BulkImport extends ApiBase {
         } finally {
             taskShepherd.closeDBTransaction();
         }
-        Util.mark("importTaskSet(" + id + ": " + status + ", " + progress + "% [etc] )");
+        Util.mark("importTaskSet(" + id + ": " + progress + "% [etc] )");
     }
 
     // based on behavior in sendToIA() from import.jsp
@@ -857,6 +1338,8 @@ public class BulkImport extends ApiBase {
             JSONObject rtn = IAGateway.handleBulkImport(data, res, myShepherd, context,
                 IA.getBaseURL(context));
             Util.mark("[INFO] > > > > > > rtn => " + rtn);
+            if (!rtn.optBoolean("success", false))
+                itask.addLog("IA hand-off failed: " + rtn.optString("error", "unknown"));
             myShepherd.commitDBTransaction();
         } catch (Exception ex) {
             System.out.println("[ERROR] BulkImport.initiateIA(" + importId + ") failed with " + ex);
@@ -892,6 +1375,30 @@ public class BulkImport extends ApiBase {
         try {
             Util.writeToFile(payload.toString(4), path);
         } catch (java.io.FileNotFoundException ex) {}
+    }
+
+    /**
+     * Original (user-supplied) file names of the given assets, in order, for display
+     * on the bulk import task pages (issue #1795). An asset whose name cannot be
+     * resolved (e.g. a legacy asset with a missing or invalid path) is skipped, so one
+     * bad asset never breaks the whole task view.
+     */
+    public static List<String> imageFilenames(List<MediaAsset> assets) {
+        List<String> names = new ArrayList<String>();
+
+        if (assets == null) return names;
+        for (MediaAsset ma : assets) {
+            if (ma == null) continue;
+            try {
+                String fn = ma.getUserFilename();
+                if (Util.stringExists(fn)) names.add(fn);
+            } catch (RuntimeException ex) {
+                // log the id only: MediaAsset.toString() can throw on the same bad data
+                System.out.println("[WARNING] BulkImport.imageFilenames() skipping MediaAsset " +
+                    ma.getIdInt() + ": " + ex);
+            }
+        }
+        return names;
     }
 
     private static JSONObject taskJson(ImportTask task, boolean detailed, Shepherd myShepherd) {
@@ -951,8 +1458,10 @@ public class BulkImport extends ApiBase {
                     // annotation count. numAnnotations can inflate post-
                     // detection (multiple objects per image) and is zero
                     // pre-detection, neither of which match user expectation.
-                    encj.put("numberMediaAssets",
-                        enc.getMedia() == null ? 0 : enc.getMedia().size());
+                    List<MediaAsset> encMedia = enc.getMedia();
+                    encj.put("numberMediaAssets", encMedia.size());
+                    // Issue #1795: lets the task page show which image(s) each encounter came from
+                    encj.put("mediaAssetFilenames", new JSONArray(imageFilenames(encMedia)));
                     User sub = enc.getSubmitterUser(myShepherd);
                     if (sub != null)
                         encj.put("submitter", sub.infoJSONObject(myShepherd));

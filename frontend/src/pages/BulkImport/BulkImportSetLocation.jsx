@@ -1,6 +1,6 @@
 import React, { useEffect } from "react";
 import { observer } from "mobx-react-lite";
-import { FormattedMessage } from "react-intl";
+import { FormattedMessage, useIntl } from "react-intl";
 import { useContext, useCallback } from "react";
 import ThemeContext from "../../ThemeColorProvider";
 import MainButton from "../../components/MainButton";
@@ -12,33 +12,14 @@ import { useState } from "react";
 import dayjs from "dayjs";
 import FailureModal from "./BulkImportFailureModal";
 import { Suspense, lazy } from "react";
+import { isReadyToImport } from "./bulkImportReady";
+import { expandIds } from "../../utils/treeSelectionFunction";
 
 const TreeSelect = lazy(() => import("antd/es/tree-select"));
 
-function findNodeByValue(treeData, value) {
-  for (const node of treeData) {
-    if (node.value === value) return node;
-    if (node.children) {
-      const found = findNodeByValue(node.children, value);
-      if (found) return found;
-    }
-  }
-  return null;
-}
-
-function getAllDescendantValues(node) {
-  let res = [];
-  if (node.children) {
-    for (const child of node.children) {
-      res.push(child.value);
-      res = res.concat(getAllDescendantValues(child));
-    }
-  }
-  return res;
-}
-
 export const BulkImportSetLocation = observer(({ store }) => {
   const theme = useContext(ThemeContext);
+  const intl = useIntl();
   const { submit, isLoading } = usePostBulkImport();
   const submissionId = store.submissionId || uuidv4();
   const [showSuccessModal, setShowSuccessModal] = useState(false);
@@ -47,66 +28,78 @@ export const BulkImportSetLocation = observer(({ store }) => {
     dayjs().format("YYYY-MM-DD"),
   );
 
+  // the sheet's locations with their descendants are selected; an edit that leaves that
+  // set as it was (e.g. a locality, or a location the sheet already uses elsewhere) keeps
+  // the user's own additions. The sets are compared by membership; the order is the
+  // sheet's, for submission
   useEffect(() => {
     const disposer = reaction(
-      () => store.spreadsheetData.map((row) => row["Encounter.locationID"]),
-      (locationIDs) => {
-        const uniqueIDs = Array.from(
-          new Set(locationIDs.filter((id) => id && id.length > 0)),
-        );
-
-        const allIDs = new Set();
-        uniqueIDs.forEach((id) => {
-          allIDs.add(id);
-          const node = findNodeByValue(store.locationIDOptions, id);
-          if (node) {
-            getAllDescendantValues(node).forEach((childId) =>
-              allIDs.add(childId),
-            );
-          }
-        });
-
-        store.setLocationID(Array.from(allIDs));
+      // each cell's ID as text, once, whether the sheet gave a number or a string ("0"
+      // is kept, empty cells are skipped), with its descendants
+      () =>
+        expandIds(store.locationIDOptions, [
+          ...new Set(
+            store.spreadsheetData.map((row) =>
+              String(row["Encounter.locationID"] ?? ""),
+            ),
+          ),
+        ]),
+      (locationIDs) => store.setLocationID(locationIDs),
+      {
+        fireImmediately: true,
+        equals: (a, b) => {
+          const had = new Set(a);
+          return a.length === b.length && b.every((id) => had.has(id));
+        },
       },
-      { fireImmediately: true },
     );
     return () => disposer();
-  }, [store.locationIDOptions]);
+  }, [store]);
 
-  const handleChange = (checkedValues, _labelList, extra) => {
+  const handleChange = (
+    _checkedValues,
+    _labelList,
+    { triggerValue, checked },
+  ) => {
     const newSet = new Set(store.locationID);
-    const { triggerValue, checked } = extra;
-
-    const node = findNodeByValue(store.locationIDOptions, triggerValue);
-
-    if (checked) {
-      newSet.add(triggerValue);
-      if (node?.children) {
-        getAllDescendantValues(node).forEach((v) => newSet.add(v));
-      }
-    } else {
-      newSet.delete(triggerValue);
-      if (node?.children) {
-        getAllDescendantValues(node).forEach((v) => newSet.delete(v));
-      }
-    }
+    expandIds(store.locationIDOptions, [triggerValue]).forEach((v) =>
+      checked ? newSet.add(v) : newSet.delete(v),
+    );
     store.setLocationID(Array.from(newSet));
   };
 
   const handleStartImport = useCallback(async () => {
-    store.updateRawFromNormalizedRow();
-    store.clearSubmissionErrors();
+    // a message the response body carries ({errors: "..."} or {message}), else null
+    const messageOf = (data) =>
+      [data?.errors, data?.message].find(
+        (m) => typeof m === "string" && m !== "",
+      ) ?? null;
+    // A 400 is the server's verdict on this submit: its issue list replaces the shown one
+    // (empty when it sends none) and any message it carries is shown on its own. Any other
+    // failure (another status, no response) says nothing about the sheet: the issues stay
+    // and the message is shown. submissionErrors never holds a string.
+    const showRejection = (data) => {
+      store.setSubmissionErrors(Array.isArray(data?.errors) ? data.errors : []);
+      store.setSubmissionTransportError(messageOf(data));
+      setShowFailureModal(true);
+    };
+    const showFailure = (data, fallback) => {
+      store.setSubmissionTransportError(messageOf(data) ?? fallback);
+      setShowFailureModal(true);
+    };
+    // nothing is cleared before the request: a transport failure keeps the issues shown
     try {
       const result = await submit(
         submissionId,
-        store.rawColumns,
-        store.rawData,
+        store.submittableColumns,
+        store.submittableRows,
         store.spreadsheetFileName,
         store.locationID,
         store.skipDetection,
         store.skipIdentification,
       );
       if (result?.status === 200) {
+        store.clearSubmissionErrors();
         localStorage.removeItem("BulkImportStore");
         localStorage.setItem(
           "lastBulkImportTask",
@@ -114,27 +107,31 @@ export const BulkImportSetLocation = observer(({ store }) => {
         );
         setLastEditedDate(dayjs().format("YYYY-MM-DD"));
         setShowSuccessModal(true);
-      } else if (result?.status === 400) {
-        console.error(
-          "Bulk import failed with status 400:",
-          result.data.errors,
-        );
-        store.setSubmissionErrors(result.data.errors || "Unknown error");
-
-        setShowFailureModal(true);
       } else {
         console.error("Bulk import failed with unexpected status:", result);
-        store.setSubmissionErrors("Unexpected error during import");
-        setShowFailureModal(true);
+        showFailure(null, "Unexpected error during import");
       }
     } catch (err) {
-      const errors = err.response?.data?.errors;
-      if (errors) {
-        store.setSubmissionErrors(errors);
-      } else {
-        store.setSubmissionErrors("An unexpected error occurred during import");
+      const data = err.response?.data;
+      if (
+        err.response?.status === 409 &&
+        data?.errors?.[0]?.type === "DUPLICATE_IMPORT"
+      ) {
+        store.setSubmissionTransportError(
+          intl.formatMessage({ id: "BULK_IMPORT_ALREADY_SUBMITTED" }),
+        );
+        setShowFailureModal(true);
+        return;
       }
-      setShowFailureModal(true);
+      // Axios rejects every non-2xx response, so a 400's issue list arrives here
+      if (err.response?.status === 400) {
+        showRejection(data);
+        return;
+      }
+      showFailure(
+        data,
+        err?.message || "An unexpected error occurred during import",
+      );
     }
   });
 
@@ -198,6 +195,17 @@ export const BulkImportSetLocation = observer(({ store }) => {
           className="d-flex flex-column "
           style={{ width: "300px", marginLeft: "auto" }}
         >
+          {store.unboxedPhotoCount > 0 && (
+            <div
+              className="alert alert-warning mt-3 mb-0"
+              id="unboxed-photos-warning"
+            >
+              <FormattedMessage
+                id="BULKIMPORT_UNBOXED_PHOTOS_WARNING"
+                values={{ count: store.unboxedPhotoCount }}
+              />
+            </div>
+          )}
           <div className="form-check mt-3">
             <input
               className="form-check-input"
@@ -235,12 +243,7 @@ export const BulkImportSetLocation = observer(({ store }) => {
             onClick={() => {
               handleStartImport();
             }}
-            disabled={
-              isLoading ||
-              store.spreadsheetUploadProgress !== 100 ||
-              Object.keys(store.validationErrors).length > 0 ||
-              store.missingRequiredColumns.length > 0
-            }
+            disabled={isLoading || !isReadyToImport(store)}
             backgroundColor={theme.wildMeColors.cyan700}
             color={theme.defaultColors.white}
             noArrow={true}
@@ -272,7 +275,7 @@ export const BulkImportSetLocation = observer(({ store }) => {
           window.scrollTo(0, document.body.scrollHeight);
           setShowFailureModal(false);
         }}
-        errorMessage={store.submissionErrors}
+        errorMessage={store.submissionTransportError ?? store.submissionErrors}
       />
     </div>
   );

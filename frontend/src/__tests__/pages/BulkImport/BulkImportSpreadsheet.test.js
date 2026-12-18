@@ -2,6 +2,34 @@ import React from "react";
 import { BulkImportSpreadsheet } from "../../../pages/BulkImport/BulkImportSpreadsheet";
 import { renderWithProviders } from "../../../utils/utils";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import * as XLSX from "xlsx";
+import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
+import { checkGroups } from "../../../pages/BulkImport/bulkImportGroupChecks";
+import { startImport, uploadCsv } from "../../../__fixtures__/bulkImportUpload";
+import {
+  MINIMAL,
+  groupStore,
+} from "../../../__fixtures__/bulkImportGroupSettings";
+
+jest.mock("@flowjs/flow.js", () =>
+  jest.fn().mockImplementation(() => ({
+    opts: { query: {} },
+    assignBrowse: jest.fn(),
+    on: jest.fn(),
+    files: [],
+  })),
+);
+jest.mock("../../../models/bulkImport/usePostBulkImport");
+// the real parser, with XLSX.read counted (a CSV without key or ID columns is read once)
+jest.mock("xlsx", () => {
+  const actual = jest.requireActual("xlsx");
+  return { ...actual, read: jest.fn((...args) => actual.read(...args)) };
+});
+jest.mock("antd/es/tree-select", () => {
+  const TreeSelect = () => <div data-testid="tree-select" />;
+  TreeSelect.displayName = "TreeSelect";
+  return TreeSelect;
+});
 
 const mockStore = {
   spreadsheetUploadProgress: 0,
@@ -12,14 +40,16 @@ const mockStore = {
   setRawColumns: jest.fn(),
   setColumnsDef: jest.fn(),
   setWorksheetInfo: jest.fn(),
-  setSpreadsheetData: jest.fn(),
+  setParsedSheet: jest.fn(),
   validateSpreadsheet: jest.fn(() => ({ errors: {}, warnings: {} })),
   setValidationErrors: jest.fn(),
   setValidationWarnings: jest.fn(),
   applyDynamicValidationRules: jest.fn(),
   setActiveStep: jest.fn(),
+  revalidate: jest.fn(),
   clearSubmissionErrors: jest.fn(),
   setSpreadsheetError: jest.fn(),
+  resetSpreadsheet: jest.fn(),
 };
 
 describe("BulkImportSpreadsheet", () => {
@@ -104,9 +134,7 @@ describe("BulkImportSpreadsheet", () => {
 
     fireEvent.click(closeIcon);
 
-    expect(store.setSpreadsheetUploadProgress).toHaveBeenCalledWith(0);
-    expect(store.setSpreadsheetFileName).toHaveBeenCalledWith("");
-    expect(store.setSpreadsheetData).toHaveBeenCalledWith([]);
+    expect(store.resetSpreadsheet).toHaveBeenCalled();
   });
 
   test("displays upload complete text when progress is 100", () => {
@@ -210,9 +238,7 @@ describe("BulkImportSpreadsheet", () => {
 
     fireEvent.click(container.querySelector("#close-button"));
 
-    expect(store.setRawData).toHaveBeenCalledWith([]);
-    expect(store.setColumnsDef).toHaveBeenCalledWith([]);
-    expect(store.setValidationErrors).toHaveBeenCalledWith({});
+    expect(store.resetSpreadsheet).toHaveBeenCalledTimes(1);
   });
 
   test("upload button triggers file input click", () => {
@@ -277,7 +303,9 @@ describe("BulkImportSpreadsheet", () => {
     });
 
     await waitFor(() => {
-      expect(mockStore.setRawData).toHaveBeenCalledWith([]);
+      expect(mockStore.setParsedSheet).toHaveBeenCalledWith(
+        expect.objectContaining({ rawData: [] }),
+      );
     });
   });
   test("handles non-standard spreadsheet format", async () => {
@@ -402,7 +430,7 @@ describe("BulkImportSpreadsheet", () => {
       <BulkImportSpreadsheet store={store} />,
     );
     fireEvent.click(container.querySelector("#close-button"));
-    expect(store.setRawColumns).toHaveBeenCalledWith([]);
+    expect(store.resetSpreadsheet).toHaveBeenCalled();
   });
 
   test("clicking close also clears validation warnings", () => {
@@ -415,7 +443,7 @@ describe("BulkImportSpreadsheet", () => {
       <BulkImportSpreadsheet store={store} />,
     );
     fireEvent.click(container.querySelector("#close-button"));
-    expect(store.setValidationWarnings).toHaveBeenCalledWith({});
+    expect(store.resetSpreadsheet).toHaveBeenCalled();
   });
 
   test("clicking close resets worksheet info to its initial state", () => {
@@ -428,6 +456,542 @@ describe("BulkImportSpreadsheet", () => {
       <BulkImportSpreadsheet store={store} />,
     );
     fireEvent.click(container.querySelector("#close-button"));
-    expect(store.setWorksheetInfo).toHaveBeenCalledWith(0, [], 0, 0, "");
+    expect(store.resetSpreadsheet).toHaveBeenCalled();
+  });
+});
+
+const GK = "Encounter.groupKey";
+const A0 = "Encounter.mediaAsset0";
+const A1 = "Encounter.mediaAsset1";
+const A2 = "Encounter.mediaAsset2";
+const OTHER = "Encounter.otherCatalogNumbers";
+const LON = "Encounter.decimalLongitude";
+const LAT = "Encounter.decimalLatitude";
+// the columns every valid group needs once
+const BASE = `${GK},Encounter.year,Encounter.genus,Encounter.specificEpithet,Encounter.locationID`;
+
+// the real parser on an .xlsx workbook built from rows of cells (each may be a cell object)
+const uploadXlsx = async (aoa, rows, store, tweak = () => {}) => {
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  tweak(ws);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
+  const buf = XLSX.write(wb, { type: "array", bookType: "xlsx" });
+  const view = renderWithProviders(<BulkImportSpreadsheet store={store} />);
+  fireEvent.change(screen.getByTestId("spreadsheet-input"), {
+    target: { files: [new File([buf], "sheet.xlsx")] },
+  });
+  await waitFor(
+    () => {
+      expect(store.spreadsheetUploadProgress).toBe(100);
+      expect(store.spreadsheetData.length).toBe(rows);
+    },
+    { timeout: 5000 },
+  );
+  view.unmount();
+  return store;
+};
+
+const parseCsv = (csv, rows, store = groupStore()) =>
+  uploadCsv(csv, rows, store, { unmount: true });
+
+describe("group keys and photo display mode (real parser)", () => {
+  const submitMock = jest.fn();
+  beforeEach(() => {
+    submitMock.mockReset();
+    submitMock.mockResolvedValue({ status: 200, data: { bulkImportId: "b" } });
+    usePostBulkImport.mockReturnValue({ submit: submitMock, isLoading: false });
+    localStorage.clear();
+    // an earlier test replaces it on the document itself
+    delete document.getElementById;
+  });
+
+  test("xlsxNumericKeysStayDisplayedText", async () => {
+    const store = await uploadXlsx(
+      [
+        [GK, A0],
+        [1, "a.jpg"],
+        [1, "b.jpg"],
+      ],
+      2,
+      groupStore(),
+      (ws) => {
+        ws.A2.z = "0000";
+      },
+    );
+    expect(store.rawData.map((r) => r[GK])).toEqual(["0001", "1"]);
+    store.rawData.forEach((r) => expect(typeof r[GK]).toBe("string"));
+  });
+
+  test("csvKeysStayLiteral", async () => {
+    const store = await parseCsv(
+      `${GK},${A0}\n1/2/2020,a.jpg\n01/02/2020,b.jpg\n007,c.jpg`,
+      3,
+    );
+    expect(store.rawData.map((r) => r[GK])).toEqual([
+      "1/2/2020",
+      "01/02/2020",
+      "007",
+    ]);
+  });
+
+  test("csvGroupedTextColumnStaysLiteral", async () => {
+    const conflicting = await parseCsv(
+      `${BASE},${A0},${OTHER},${LAT},${LON}\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,a.jpg,001,45.10,-122\n" +
+        "G1,,,,,b.jpg,1,,\n",
+      2,
+    );
+    // a grouped row is read with the text as typed
+    expect(conflicting.effectiveRow(0)[OTHER]).toBe("001");
+    expect(conflicting.effectiveRow(1)[OTHER]).toBe("1");
+    // a numeric column keeps the parser's number
+    expect(conflicting.effectiveRow(0)[LAT]).toBe(45.1);
+    const errors = checkGroups(conflicting.effectiveRows, {
+      types: conflicting.groupTypes,
+    });
+    expect(errors[0][OTHER].id).toBe("BULKIMPORT_ERROR_GROUP_CONFLICT");
+    expect(errors[1][OTHER].id).toBe("BULKIMPORT_ERROR_GROUP_CONFLICT");
+
+    const store = groupStore();
+    store.setMinimalFields({ ...MINIMAL, [OTHER]: "string" });
+    store._uploadedImages = ["a.jpg", "b.jpg"];
+    await parseCsv(
+      `${BASE},${A0},${OTHER},${LAT},${LON}\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,a.jpg,001,45.10,-122\n" +
+        "G1,,,,,b.jpg,001,,\n",
+      2,
+      store,
+    );
+    store.revalidate();
+    expect(store.validationErrors).toEqual({});
+    const { fieldNames, rows } = await startImport(store, submitMock);
+    const positional = rows.map((row) => fieldNames.map((f) => row[f]));
+    const at = fieldNames.indexOf(OTHER);
+    expect(positional[0][at]).toBe("001");
+    expect(positional[1][at]).toBe("001");
+    expect(positional[0][fieldNames.indexOf(LAT)]).toBe(45.1);
+  });
+
+  test("ungrouped rows of a mixed CSV keep today's values", async () => {
+    const store = groupStore();
+    store.setMinimalFields({ ...MINIMAL, [OTHER]: "string" });
+    store._uploadedImages = ["a.jpg", "b.jpg", "c.jpg"];
+    await parseCsv(
+      `${BASE},${A0},${OTHER}\n` +
+        "G1,2020,Megaptera,novaeangliae,L1,a.jpg,001\n" +
+        ",2020,Megaptera,novaeangliae,L1,c.jpg,001\n",
+      2,
+      store,
+    );
+    // the grouped row takes the text as typed; the ungrouped row the parser's number
+    expect(store.effectiveRow(0)[OTHER]).toBe("001");
+    expect(store.spreadsheetData[0][OTHER]).toBe("001");
+    expect(store.effectiveRow(1)[OTHER]).toBe(1);
+    store.revalidate();
+    const { rows } = await startImport(store, submitMock);
+    expect(rows[0][OTHER]).toBe("001");
+    expect(rows[1][OTHER]).toBe(1);
+  });
+
+  test("a row an edit gives its first key posts its untouched text cells as typed", async () => {
+    const LOCALITY = "Encounter.verbatimLocality";
+    const store = groupStore();
+    store.setMinimalFields({ ...MINIMAL, [OTHER]: "string" });
+    store._uploadedImages = ["a.jpg", "c.jpg"];
+    await parseCsv(
+      `${BASE},${A0},${OTHER},${LOCALITY}\n` +
+        ",2020,Megaptera,novaeangliae,L1,a.jpg,001,007\n" +
+        ",2020,Megaptera,novaeangliae,L1,c.jpg,002,\n",
+      2,
+      store,
+    );
+    // ungrouped rows keep today's values; the typed text is kept aside, and saved
+    expect(store.rawData[0][OTHER]).toBe(1);
+    expect(store.rawData[0][LOCALITY]).toBe(7);
+    expect(store.stateSnapshot.rawLiteral).toEqual({
+      0: { [OTHER]: "001", [LOCALITY]: "007" },
+      1: { [OTHER]: "002" },
+    });
+    // an edited cell keeps the edit
+    expect(store.updateCellValue(0, LOCALITY, "8")).toBe(true);
+
+    const resumed = groupStore();
+    resumed.setMinimalFields({ ...MINIMAL, [OTHER]: "string" });
+    resumed._uploadedImages = ["a.jpg", "c.jpg"];
+    resumed.hydrate(JSON.parse(JSON.stringify(store.stateSnapshot)));
+    expect(resumed.updateCellValue(0, GK, "G1")).toBe(true);
+    expect(resumed.effectiveRow(0)[OTHER]).toBe("001");
+    expect(resumed.effectiveRow(0)[LOCALITY]).toBe("8");
+    // the row that stays ungrouped keeps today's value
+    expect(resumed.effectiveRow(1)[OTHER]).toBe(2);
+    resumed.revalidate();
+    expect(resumed.validationErrors).toEqual({});
+    const { rows } = await startImport(resumed, submitMock);
+    expect(rows[0][OTHER]).toBe("001");
+    expect(rows[0][LOCALITY]).toBe("8");
+    expect(rows[1][OTHER]).toBe(2);
+  });
+
+  test("a key set then cleared: the untouched cell posts what it posted before, also after resume", async () => {
+    const store = groupStore();
+    store.setMinimalFields({ ...MINIMAL, [OTHER]: "string" });
+    store._uploadedImages = ["a.jpg"];
+    await parseCsv(
+      `${BASE},${A0},${OTHER}\n,2020,Megaptera,novaeangliae,L1,a.jpg,001\n`,
+      1,
+      store,
+    );
+    store.revalidate();
+    const before = (await startImport(store, submitMock)).rows[0][OTHER];
+    expect(before).toBe(1);
+
+    expect(store.updateCellValue(0, GK, "G1")).toBe(true);
+    expect(store.submittableRows[0][OTHER]).toBe("001");
+    expect(store.updateCellValue(0, GK, "")).toBe(true);
+    store.revalidate();
+    expect((await startImport(store, submitMock)).rows[0][OTHER]).toBe(before);
+
+    // the same after save and resume, with the key set and cleared on either side
+    const resumed = groupStore();
+    resumed.setMinimalFields({ ...MINIMAL, [OTHER]: "string" });
+    resumed._uploadedImages = ["a.jpg"];
+    resumed.hydrate(JSON.parse(JSON.stringify(store.stateSnapshot)));
+    resumed.revalidate();
+    expect((await startImport(resumed, submitMock)).rows[0][OTHER]).toBe(
+      before,
+    );
+    expect(resumed.updateCellValue(0, GK, "G2")).toBe(true);
+    const again = groupStore();
+    again.setMinimalFields({ ...MINIMAL, [OTHER]: "string" });
+    again._uploadedImages = ["a.jpg"];
+    again.hydrate(JSON.parse(JSON.stringify(resumed.stateSnapshot)));
+    expect(again.submittableRows[0][OTHER]).toBe("001");
+    expect(again.updateCellValue(0, GK, "")).toBe(true);
+    again.revalidate();
+    expect((await startImport(again, submitMock)).rows[0][OTHER]).toBe(before);
+  });
+
+  test("a key edit shows each untouched cell as it will be posted", async () => {
+    const store = groupStore();
+    store.setMinimalFields({ ...MINIMAL, [OTHER]: "string" });
+    store._uploadedImages = ["a.jpg"];
+    await parseCsv(
+      `${BASE},${A0},${OTHER}\n,2020,Megaptera,novaeangliae,L1,a.jpg,001\n`,
+      1,
+      store,
+    );
+    expect(store.spreadsheetData[0][OTHER]).toBe(1);
+
+    expect(store.updateCellValue(0, GK, "G1")).toBe(true);
+    store.revalidate();
+    expect(store.spreadsheetData[0][OTHER]).toBe("001");
+    expect((await startImport(store, submitMock)).rows[0][OTHER]).toBe("001");
+
+    expect(store.updateCellValue(0, GK, "")).toBe(true);
+    store.revalidate();
+    // the parsed number again, as at parse time (not its text)
+    expect(store.spreadsheetData[0][OTHER]).toBe(1);
+    expect((await startImport(store, submitMock)).rows[0][OTHER]).toBe(1);
+  });
+
+  // holds the first FileReader read (sheet A) instead of starting it; release() starts it
+  const holdFirstRead = () => {
+    const realRead = FileReader.prototype.readAsArrayBuffer;
+    const held = [];
+    FileReader.prototype.readAsArrayBuffer = function (file) {
+      if (held.length > 0) return realRead.call(this, file);
+      held.push({ reader: this, read: () => realRead.call(this, file) });
+    };
+    return {
+      held,
+      // lets the held read run; resolves on its loadend, after its own callbacks ran
+      release: () =>
+        new Promise((resolve) => {
+          held[0].reader.addEventListener("loadend", resolve, { once: true });
+          held[0].read();
+        }),
+      restore: () => {
+        FileReader.prototype.readAsArrayBuffer = realRead;
+      },
+    };
+  };
+
+  test("a canceled read never replaces the sheet that followed it", async () => {
+    const store = groupStore();
+    const readA = holdFirstRead();
+    try {
+      const view = renderWithProviders(<BulkImportSpreadsheet store={store} />);
+      const rowsA = Array.from(
+        { length: 12 },
+        (_, i) => `,2020,Megaptera,novaeangliae,L1,a${i}.jpg\n`,
+      ).join("");
+      fireEvent.change(screen.getByTestId("spreadsheet-input"), {
+        target: {
+          files: [new File([`${BASE},${A0}\n${rowsA}`], "a.csv")],
+        },
+      });
+      expect(readA.held.length).toBe(1);
+      // while sheet A is read, Close is shown; the user closes it and uploads sheet B
+      fireEvent.click(document.getElementById("close-button"));
+      fireEvent.change(screen.getByTestId("spreadsheet-input"), {
+        target: {
+          files: [
+            new File(
+              [`${BASE},${A0}\n,2020,Megaptera,novaeangliae,L1,b.jpg\n`],
+              "b.csv",
+            ),
+          ],
+        },
+      });
+      await waitFor(
+        () => {
+          expect(store.spreadsheetUploadProgress).toBe(100);
+          expect(store.rawData.length).toBe(1);
+        },
+        { timeout: 5000 },
+      );
+      // sheet A's read now finishes, its callbacks included
+      await readA.release();
+      expect(store.spreadsheetFileName).toBe("b.csv");
+      expect(store.rawData.map((r) => r[A0])).toEqual(["b.jpg"]);
+      expect(store.spreadsheetData.map((r) => r[A0])).toEqual(["b.jpg"]);
+      view.unmount();
+    } finally {
+      readA.restore();
+    }
+  });
+
+  test("an autosave while the sheet is read saves no rows; the read publishes rows and 100% together", async () => {
+    const store = groupStore();
+    store.setSubmissionId("s1");
+    const readA = holdFirstRead();
+    try {
+      const rows = Array.from(
+        { length: 12 },
+        (_, i) => `,2020,Megaptera,novaeangliae,L1,a${i}.jpg\n`,
+      ).join("");
+      const view = renderWithProviders(<BulkImportSpreadsheet store={store} />);
+      fireEvent.change(screen.getByTestId("spreadsheet-input"), {
+        target: { files: [new File([`${BASE},${A0}\n${rows}`], "a.csv")] },
+      });
+      expect(readA.held.length).toBe(1);
+      store.saveState();
+      const saved = JSON.parse(localStorage.getItem("BulkImportStore"));
+      expect(saved.rawData).toEqual([]);
+      expect(saved.spreadsheetUploadProgress).toBe(0);
+      expect(document.getElementById("close-button")).toBeVisible();
+      expect(document.getElementById("next-button")).toBeDisabled();
+      readA.release();
+      await waitFor(() => expect(store.spreadsheetUploadProgress).toBe(100), {
+        timeout: 5000,
+      });
+      expect(store.rawData.length).toBe(12);
+      store.saveState();
+      const done = JSON.parse(localStorage.getItem("BulkImportStore"));
+      expect(done.spreadsheetUploadProgress).toBe(100);
+      expect(done.rawData.length).toBe(12);
+      view.unmount();
+    } finally {
+      readA.restore();
+      localStorage.removeItem("BulkImportStore");
+    }
+  });
+
+  test("a draft saved while a sheet parses resumes at the upload with its images", async () => {
+    const store = groupStore();
+    store.setSubmissionId("s1");
+    store._uploadedImages = ["a.jpg"];
+    await parseCsv(
+      `${BASE},${A0}\n,2020,Megaptera,novaeangliae,L1,a.jpg\n`,
+      1,
+      store,
+    );
+    // another sheet starts parsing; an image upload saves the draft meanwhile
+    store.setSpreadsheetFileName("b.csv");
+    store.setSpreadsheetUploadProgress(42);
+    store._uploadedImages = ["a.jpg", "b.jpg"];
+    const saved = JSON.parse(JSON.stringify(store.stateSnapshot));
+    expect(saved.spreadsheetUploadProgress).toBe(0);
+    expect(saved.rawData).toEqual([]);
+    expect(saved.displayOverrides).toEqual({});
+    expect(saved.uploadedImages).toEqual(["a.jpg", "b.jpg"]);
+
+    const resumed = groupStore();
+    expect(resumed.hydrate(saved)).toBe(false);
+    expect(resumed.uploadedImages).toEqual(["a.jpg", "b.jpg"]);
+    const view = renderWithProviders(<BulkImportSpreadsheet store={resumed} />);
+    expect(screen.getByText("BROWSE").closest("button")).toBeEnabled();
+    expect(document.getElementById("next-button")).toBeDisabled();
+    view.unmount();
+  });
+
+  test("date text that does not parse stays shown while other cells of the row are edited", async () => {
+    const LOCALITY = "Encounter.verbatimLocality";
+    const store = groupStore();
+    store._uploadedImages = ["a.jpg"];
+    await parseCsv(
+      `${BASE},${A0},${LOCALITY}\n,2020,Megaptera,novaeangliae,L1,a.jpg,Bay\n`,
+      1,
+      store,
+    );
+    expect(store.updateCellValue(0, "Encounter.year", "not a date")).toBe(
+      false,
+    );
+    expect(store.updateCellValue(0, LOCALITY, "Cove")).toBe(true);
+    store.revalidate();
+    expect(store.spreadsheetData[0]["Encounter.year"]).toBe("not a date");
+    expect(store.validationErrors[0]["Encounter.year"]).toBe(
+      "BULKIMPORT_ERROR_INVALID_DATEFORMAT",
+    );
+    // a date that parses replaces it, shown as the raw parts give it
+    expect(store.updateCellValue(0, "Encounter.year", "2021")).toBe(true);
+    store.revalidate();
+    expect(store.spreadsheetData[0]["Encounter.year"]).toBe(
+      store.displayFromRaw(0, "Encounter.year"),
+    );
+    expect(store.validationErrors).toEqual({});
+  });
+
+  test("a photo-list edit that removes a slot: grouping the row does not bring the file back", async () => {
+    const store = groupStore();
+    store._uploadedImages = ["a.jpg", "007"];
+    await parseCsv(
+      `${BASE},${A0},${A1}\n,2020,Megaptera,novaeangliae,L1,a.jpg,007\n`,
+      1,
+      store,
+    );
+    expect(store.keepsPhotoSlots).toBe(false);
+    expect(store.stateSnapshot.rawLiteral).toEqual({ 0: { [A1]: "007" } });
+    // the user removes the second file from the photo cell
+    expect(store.updateCellValue(0, A0, "a.jpg")).toBe(true);
+    expect(store.stateSnapshot.rawLiteral).toEqual({});
+    expect(store.updateCellValue(0, GK, "G1")).toBe(true);
+    store.revalidate();
+    expect(store.submittableRows[0][A1]).toBeUndefined();
+    const { rows } = await startImport(store, submitMock);
+    expect(rows[0][A0]).toBe("a.jpg");
+    expect(rows[0][A1]).toBeUndefined();
+    expect(Object.values(rows[0])).not.toContain("007");
+  });
+
+  test("an .xlsx whole number past 2^53 keeps its displayed digits", async () => {
+    const MILLIS = "Encounter.dateInMilliseconds";
+    const store = groupStore();
+    store._uploadedImages = ["a.jpg"];
+    await uploadXlsx(
+      [
+        [
+          MILLIS,
+          "Encounter.genus",
+          "Encounter.specificEpithet",
+          "Encounter.locationID",
+          A0,
+        ],
+        [-9007199254740992, "Megaptera", "novaeangliae", "L1", "a.jpg"],
+      ],
+      1,
+      store,
+      (ws) => {
+        ws.A2.z = "0";
+      },
+    );
+    expect(store.rawData[0][MILLIS]).toBe("-9007199254740992");
+    store.revalidate();
+    const { rows } = await startImport(store, submitMock);
+    expect(rows[0][MILLIS]).toBe("-9007199254740992");
+  });
+
+  test("a whole number past 2^53 keeps its digits", async () => {
+    const MILLIS = "Encounter.dateInMilliseconds";
+    const LONG = "-9007199254740993";
+    const store = groupStore();
+    store._uploadedImages = ["a.jpg", "b.jpg"];
+    await parseCsv(
+      `${MILLIS},Encounter.genus,Encounter.specificEpithet,Encounter.locationID,${A0}\n` +
+        `${LONG},Megaptera,novaeangliae,L1,a.jpg\n` +
+        `1700000000000,Megaptera,novaeangliae,L1,b.jpg\n`,
+      2,
+      store,
+    );
+    expect(store.rawData[0][MILLIS]).toBe(LONG);
+    // a number JS holds exactly stays a number
+    expect(store.rawData[1][MILLIS]).toBe(1700000000000);
+    store.revalidate();
+    const { rows } = await startImport(store, submitMock);
+    expect(rows[0][MILLIS]).toBe(LONG);
+  });
+
+  test("a CSV with no key or ID column is read once, as before", async () => {
+    XLSX.read.mockClear();
+    const store = await parseCsv(
+      `Encounter.year,${A0},${OTHER}\n2020,a.jpg,001\n`,
+      1,
+    );
+    expect(XLSX.read).toHaveBeenCalledTimes(1);
+    expect(store.rawData[0][OTHER]).toBe(1);
+    expect(store.rawData[0]["Encounter.year"]).toBe(2020);
+    expect(store.spreadsheetData[0][A0]).toBe("a.jpg");
+    // a key column still gets the literal second read
+    XLSX.read.mockClear();
+    await parseCsv(`${GK},${A0}\n007,a.jpg\n`, 1);
+    expect(XLSX.read).toHaveBeenCalledTimes(2);
+  });
+
+  test("out-of-order photo headers: the POST keeps the grid's photo order", async () => {
+    const store = groupStore();
+    store._uploadedImages = ["a.jpg", "c.jpg"];
+    await parseCsv(
+      `${BASE},${A2},${A0}\n,2020,Megaptera,novaeangliae,L1,c.jpg,a.jpg\n`,
+      1,
+      store,
+    );
+    expect(store.keepsPhotoSlots).toBe(false);
+    expect(store.spreadsheetData[0][A0]).toBe("c.jpg, a.jpg");
+    store.revalidate();
+    const { rows } = await startImport(store, submitMock);
+    expect([rows[0][A0], rows[0][A1]]).toEqual(["c.jpg", "a.jpg"]);
+    expect(rows[0][A2]).toBeUndefined();
+  });
+
+  test("grouped sheet keeps photo columns separate", async () => {
+    const store = groupStore();
+    store._uploadedImages = ["a.jpg", "b.jpg"];
+    await parseCsv(
+      `${BASE},${A0},${A1}\nG1,2020,Megaptera,novaeangliae,L1,a.jpg,b.jpg\n`,
+      1,
+      store,
+    );
+    expect(store.columnsDef).toEqual(expect.arrayContaining([A0, A1]));
+    expect(store.keepsPhotoSlots).toBe(true);
+    expect(store.stateSnapshot.photoSlotsKept).toBe(true);
+    expect(store.spreadsheetData[0][A0]).toBe("a.jpg");
+    expect(store.spreadsheetData[0][A1]).toBe("b.jpg");
+    // no false missing-photo error on either slot
+    expect(store.validateSpreadsheet().errors).toEqual({});
+  });
+
+  test("all-blank keys parse as today", async () => {
+    const store = await parseCsv(
+      `${GK},${A0},${A1}\n ,a.jpg,b.jpg\n,c.jpg,\n`,
+      2,
+    );
+    expect(store.keepsPhotoSlots).toBe(false);
+    expect(store.stateSnapshot.photoSlotsKept).toBe(false);
+    expect(store.columnsDef).not.toContain(A1);
+    expect(store.spreadsheetData[0][A0]).toBe("a.jpg, b.jpg");
+    expect(store.spreadsheetData[1][A0]).toBe("c.jpg");
+  });
+
+  test("mixed sheet keeps original slots on ungrouped rows", async () => {
+    const store = await parseCsv(
+      `${GK},${A0},${A2}\nG1,a.jpg,\n,b.jpg,c.jpg\n`,
+      2,
+    );
+    expect(store.keepsPhotoSlots).toBe(true);
+    expect(store.rawData[1][A2]).toBe("c.jpg");
+    expect(store.columnsDef).toEqual(expect.arrayContaining([A0, A2]));
+    expect(store.spreadsheetData[1][A0]).toBe("b.jpg");
+    expect(store.spreadsheetData[1][A2]).toBe("c.jpg");
   });
 });

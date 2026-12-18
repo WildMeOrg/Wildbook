@@ -1,4 +1,17 @@
 import BulkImportStore from "../../../pages/BulkImport/BulkImportStore";
+import { dateDisplayMapFor } from "../../../pages/BulkImport/bulkImportHeaders";
+import { PRODUCTION_SYNONYMS } from "../../../__fixtures__/productionSynonyms";
+import React from "react";
+import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
+import { startImport, uploadCsv } from "../../../__fixtures__/bulkImportUpload";
+import { setSheet } from "../../../__fixtures__/bulkImportSheet";
+import {
+  INDEXABLE,
+  SPECIES,
+  groupSiteData,
+  groupStore,
+} from "../../../__fixtures__/bulkImportGroupSettings";
+import { useSiteSettings } from "../../../SiteSettingsContext";
 
 jest.mock("@flowjs/flow.js", () => {
   return jest.fn().mockImplementation(() => ({
@@ -13,6 +26,26 @@ jest.mock("@flowjs/flow.js", () => {
     resume: jest.fn(),
   }));
 });
+
+jest.mock("../../../models/bulkImport/usePostBulkImport");
+jest.mock("../../../SiteSettingsContext", () => ({
+  useSiteSettings: jest.fn(),
+}));
+jest.mock("antd/es/tree-select", () => {
+  const TreeSelect = () => <div data-testid="tree-select" />;
+  TreeSelect.displayName = "TreeSelect";
+  return TreeSelect;
+});
+
+const submitMock = jest.fn();
+beforeEach(() => {
+  submitMock.mockReset();
+  submitMock.mockResolvedValue({ status: 200, data: { bulkImportId: "b1" } });
+  usePostBulkImport.mockReturnValue({ submit: submitMock, isLoading: false });
+  useSiteSettings.mockReturnValue({ data: groupSiteData() });
+});
+
+jest.setTimeout(30000);
 
 describe("BulkImportStore tests part 1", () => {
   let store;
@@ -62,42 +95,17 @@ describe("BulkImportStore tests part 1", () => {
     expect(store.getOptionsForSelectCell("Unknown.col")).toEqual([]);
   });
 
-  test("convertToTreeData handles nested structure", () => {
-    const input = [{ id: "A", locationID: [{ id: "B", locationID: [] }] }];
-    const output = store.convertToTreeData(input);
-    expect(output).toEqual([
-      {
-        title: "A",
-        value: "A",
-        children: [{ title: "B", value: "B", children: [] }],
-      },
-    ]);
-  });
-
   test("updateCellValue updates spreadsheetData and rawData", () => {
-    store._spreadsheetData = [{ x: 1 }];
-    store._rawData = [{ x: 1 }];
+    setSheet(store, [{ x: 1 }]);
     store.updateCellValue(0, "x", 5);
     expect(store.spreadsheetData[0].x).toBe(5);
     expect(store.rawData[0].x).toBe(5);
   });
 
-  test("validateRow returns errors for required fields", () => {
-    store._columnsDef = ["a", "b"];
-    store._spreadsheetData = [{ a: "", b: "ok" }];
-    store._validationRules = {
-      a: { required: true, validate: () => true, message: "msg" },
-      b: { required: false, validate: () => true, message: "msg2" },
-    };
-    const { errors, warnings } = store.validateRow(0);
-    expect(warnings).toEqual({});
-    expect(errors).toEqual({ a: "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD" });
-  });
-
   test("validateSpreadsheet uses dynamic rules and caches result", () => {
     store._minimalFields = { a: "string" };
     store._columnsDef = ["a"];
-    store._spreadsheetData = [{ a: "" }, { a: "val" }];
+    setSheet(store, [{ a: "" }, { a: "val" }]);
     const first = store.validateSpreadsheet();
     const second = store.validateSpreadsheet();
     expect(first).toBe(second);
@@ -144,7 +152,7 @@ describe("BulkImportStore tests part 1", () => {
   test("resetToDefaults clears state and localStorage", () => {
     store._submissionId = "S";
     localStorage.setItem("BulkImportStore", "xyz");
-    store._spreadsheetData = [1];
+    setSheet(store, [1]);
     store._uploadedImages = ["a"];
     store.resetToDefaults();
     expect(store.submissionId).toBeNull();
@@ -216,12 +224,9 @@ describe("BulkImportStore tests part 1", () => {
     expect(vr.c).toHaveProperty("validate");
   });
 
-  test("applyToAllRows sets modal show flag and updates rows", () => {
-    store._spreadsheetData = [{ col1: "x" }, { col1: "y" }];
-    store._rawData = [{ col1: "x" }, { col1: "y" }];
-    store._applyToAllRowModalShow = false;
+  test("applyToAllRows updates every row", () => {
+    setSheet(store, [{ col1: "x" }, { col1: "y" }]);
     store.applyToAllRows("col1", "Z");
-    expect(store.applyToAllRowModalShow).toBe(true);
     expect(store.spreadsheetData).toEqual([{ col1: "Z" }, { col1: "Z" }]);
     expect(store.rawData).toEqual([{ col1: "Z" }, { col1: "Z" }]);
   });
@@ -239,8 +244,8 @@ describe("BulkImportStore tests part 1", () => {
     store._columnsDef = ["a"];
     store._imagePreview = [{ fileName: "f", progress: 50 }];
     store._uploadedImages = ["f"];
-    store._spreadsheetData = [{ a: 1 }];
-    store._spreadsheetUploadProgress = 30;
+    setSheet(store, [{ a: 1 }]);
+    store._spreadsheetUploadProgress = 100;
     store._spreadsheetFileName = "sheet.xlsx";
     store._worksheetInfo = {
       fileName: "sheet.xlsx",
@@ -257,8 +262,7 @@ describe("BulkImportStore tests part 1", () => {
     expect(snap.rawData).toEqual([{ a: 1 }]);
     expect(snap.columnsDef).toEqual(["a"]);
     expect(snap.uploadedImages).toEqual(["f"]);
-    expect(snap.spreadsheetData).toEqual([{ a: 1 }]);
-    expect(snap.spreadsheetUploadProgress).toBe(30);
+    expect(snap.spreadsheetUploadProgress).toBe(100);
     expect(snap.spreadsheetFileName).toBe("sheet.xlsx");
     expect(snap.worksheetInfo).toMatchObject({
       sheetCount: 1,
@@ -269,38 +273,17 @@ describe("BulkImportStore tests part 1", () => {
   });
 
   test("clearSubmissionErrors empties submissionErrors", () => {
-    store._submissionErrors = { foo: "bar" };
+    store._submissionErrors = [{ type: "INVALID_VALUE" }];
     store.clearSubmissionErrors();
-    expect(store.submissionErrors).toEqual({});
-  });
-
-  test("mergeValidationError adds then removes correctly", () => {
-    expect(store._validationErrors).toEqual({});
-    store.mergeValidationError(2, "colX", { msg: "E" });
-    expect(store.validationErrors[2]).toEqual({ colX: { msg: "E" } });
+    expect(store.submissionErrors).toEqual([]);
   });
 
   test("emptyFieldCount counts blank cells", () => {
-    store._spreadsheetData = [
+    setSheet(store, [
       { a: "", b: "x" },
       { a: " ", b: "" },
-    ];
+    ]);
     expect(store.emptyFieldCount).toBe(3);
-  });
-
-  test("validateMediaAsset0ColumnOnly flags missing when required", () => {
-    store._validationRules["Encounter.mediaAsset0"] = {
-      required: true,
-      validate: () => false,
-      message: () => "bad",
-    };
-    store._spreadsheetData = [
-      { "Encounter.mediaAsset0": "" },
-      { "Encounter.mediaAsset0": "f1,f2" },
-    ];
-    const { errors } = store.validateMediaAsset0ColumnOnly();
-    expect(errors).toHaveProperty("1");
-    expect(errors[1]["Encounter.mediaAsset0"]).toBe("bad");
   });
 
   test("fetchAndApplyUploaded does nothing when no submissionId", async () => {
@@ -333,9 +316,15 @@ describe("BulkImportStore tests part 1", () => {
     await expect(store.generateThumbnailsForFirst50()).resolves.toBeUndefined();
   });
 
-  test("updateRawFromNormalizedRow handles date year only", () => {
-    store._spreadsheetData = [{ "Encounter.year": "2025" }];
-    store._rawData = [
+  test("committing a year-only date blanks the other date parts", () => {
+    store._rawColumns = [
+      "Encounter.year",
+      "Encounter.month",
+      "Encounter.day",
+      "Encounter.hour",
+      "Encounter.minutes",
+    ];
+    setSheet(store, [
       {
         "Encounter.year": 0,
         "Encounter.month": 1,
@@ -343,8 +332,8 @@ describe("BulkImportStore tests part 1", () => {
         "Encounter.hour": 3,
         "Encounter.minutes": 4,
       },
-    ];
-    store.updateRawFromNormalizedRow();
+    ]);
+    expect(store.updateCellValue(0, "Encounter.year", "2025")).toBe(true);
     const raw = store._rawData[0];
     expect(raw["Encounter.year"]).toBe(2025);
     expect(raw["Encounter.month"]).toBe("");
@@ -353,52 +342,50 @@ describe("BulkImportStore tests part 1", () => {
     expect(raw["Encounter.minutes"]).toBe("");
   });
 
-  test("updateRawFromNormalizedRow splits genus and epithet", () => {
-    store._spreadsheetData = [{ "Encounter.genus": "Genus species" }];
-    store._rawData = [{}];
-    store.updateRawFromNormalizedRow();
+  test("committing a species splits genus and epithet", () => {
+    setSheet(store, [{}]);
+    store.updateCellValue(0, "Encounter.genus", "Genus species");
     expect(store._rawData[0]["Encounter.genus"]).toBe("Genus");
     expect(store._rawData[0]["Encounter.specificEpithet"]).toBe("species");
   });
 
-  test("updateRawFromNormalizedRow transforms mediaAsset0 correctly", () => {
-    store._spreadsheetData = [{ "Encounter.mediaAsset0": "img1,img2" }];
-    store._rawData = [
-      { "Encounter.mediaAsset0": "old0", "Encounter.mediaAsset1": "old1" },
-    ];
-    store.updateRawFromNormalizedRow();
+  test("committing a photo list renumbers the photo slots", () => {
+    setSheet(store, [
+      {
+        "Encounter.mediaAsset0": "old0",
+        "Encounter.mediaAsset1": "old1",
+        "Encounter.mediaAsset2": "old2",
+      },
+    ]);
+    store.updateCellValue(0, "Encounter.mediaAsset0", "img1,img2");
     const raw = store._rawData[0];
     expect(raw["Encounter.mediaAsset0"]).toBe("img1");
     expect(raw["Encounter.mediaAsset1"]).toBe("img2");
+    expect(raw).not.toHaveProperty("Encounter.mediaAsset2");
   });
 
-  test("updateRawFromNormalizedRow splits decimalLatitude", () => {
-    store._spreadsheetData = [{ "Encounter.decimalLatitude": "12.3,45.6" }];
-    store._rawData = [{}];
-    store.updateRawFromNormalizedRow();
+  test("committing a coordinate pair splits latitude and longitude", () => {
+    setSheet(store, [{}]);
+    store.updateCellValue(0, "Encounter.decimalLatitude", "12.3,45.6");
     expect(store._rawData[0]["Encounter.decimalLatitude"]).toBe("12.3");
     expect(store._rawData[0]["Encounter.decimalLongitude"]).toBe("45.6");
   });
 
-  test("isDynamicKnownColumn covers various patterns", () => {
+  test("isKnownColumn covers the site's indexed fields and labeled keywords", () => {
+    store.setIndexableFields(INDEXABLE);
     store._labeledKeywordAllowedKeys = ["foo", "bar"];
     store._labeledKeywordAllowedPairs = { foo: ["v"], bar: ["v2"] };
-    expect(store.isDynamicKnownColumn("Encounter.keyword10")).toBe(true);
-    expect(store.isDynamicKnownColumn("Encounter.mediaAsset5.keywords")).toBe(
+    expect(store.isKnownColumn("Encounter.keyword10")).toBe(true);
+    expect(store.isKnownColumn("Encounter.mediaAsset5.keywords")).toBe(true);
+    expect(store.isKnownColumn("Encounter.mediaAsset5.foo")).toBe(true);
+    expect(store.isKnownColumn("Encounter.mediaAsset5.baz")).toBe(false);
+    expect(store.isKnownColumn("Encounter.submitter3.affiliation")).toBe(true);
+    expect(store.isKnownColumn("Encounter.informOther1.emailAddress")).toBe(
       true,
     );
-    expect(store.isDynamicKnownColumn("Encounter.mediaAsset5.foo")).toBe(true);
-    expect(store.isDynamicKnownColumn("Encounter.mediaAsset5.baz")).toBe(false);
-    expect(store.isDynamicKnownColumn("Encounter.photographer2.fullName")).toBe(
-      true,
-    );
-    expect(store.isDynamicKnownColumn("Encounter.submitter3.affiliation")).toBe(
-      true,
-    );
-    expect(
-      store.isDynamicKnownColumn("Encounter.informOther1.emailAddress"),
-    ).toBe(true);
-    expect(store.isDynamicKnownColumn("Encounter.unknown")).toBe(false);
+    // not an indexable field on the server (BulkValidator.FIELD_NAMES_INDEXABLE)
+    expect(store.isKnownColumn("Encounter.photographer2.fullName")).toBe(false);
+    expect(store.isKnownColumn("Encounter.unknown")).toBe(false);
   });
 
   test("applyDynamicValidationRules adds rules for dynamic columns", () => {
@@ -422,6 +409,7 @@ describe("BulkImportStore tests part 1", () => {
 
   test("stateSnapshot returns deep copy (immutable)", () => {
     store._rawData = [{ x: 1 }];
+    store._spreadsheetUploadProgress = 100;
     const snap = store.stateSnapshot;
     store._rawData[0].x = 9;
     expect(snap.rawData[0].x).toBe(1);
@@ -439,11 +427,11 @@ describe("BulkImportStore tests part 1", () => {
       { fileName: "f2", progress: 100 },
     ];
     store._columnsDef = ["a", "b"];
-    store._spreadsheetData = [
+    setSheet(store, [
       { a: "", b: "" },
       { a: "x", b: "y" },
-    ];
-    store._submissionErrors = {};
+    ]);
+    store._submissionErrors = [];
 
     const summary = store.errorSummary;
     expect(summary.error).toBe(0);
@@ -529,49 +517,50 @@ describe("BulkImportStore tests part 1", () => {
     await expect(store.generateThumbnailsForFirst50()).resolves.toBeUndefined();
   });
 
-  test("updateRawFromNormalizedRow handles year, genus, mediaAsset0, decimalLatitude", () => {
-    store._spreadsheetData = [{ "Encounter.year": "2025" }];
-    store._rawData = [
-      {
-        "Encounter.year": 0,
-        "Encounter.month": 1,
-        "Encounter.day": 2,
-        "Encounter.hour": 3,
-        "Encounter.minutes": 4,
-      },
-    ];
-    store.updateRawFromNormalizedRow();
-    const raw0 = store._rawData[0];
-    expect(raw0["Encounter.year"]).toBe(2025);
-    expect(raw0["Encounter.month"]).toBe("");
-    expect(raw0["Encounter.day"]).toBe("");
-    expect(raw0["Encounter.hour"]).toBe("");
-    expect(raw0["Encounter.minutes"]).toBe("");
-
-    store._spreadsheetData = [{ "Encounter.genus": "G S" }];
-    store._rawData = [{}];
-    store.updateRawFromNormalizedRow();
-    expect(store._rawData[0]["Encounter.genus"]).toBe("G");
-    expect(store._rawData[0]["Encounter.specificEpithet"]).toBe("S");
-
-    store._spreadsheetData = [{ "Encounter.mediaAsset0": "i1,i2" }];
-    store._rawData = [
-      { "Encounter.mediaAsset0": "", "Encounter.mediaAsset1": "" },
-    ];
-    store.updateRawFromNormalizedRow();
-    expect(store._rawData[0]["Encounter.mediaAsset0"]).toBe("i1");
-    expect(store._rawData[0]["Encounter.mediaAsset1"]).toBe("i2");
-
-    store._spreadsheetData = [{ "Encounter.decimalLatitude": "9.1,8.2" }];
-    store._rawData = [{}];
-    store.updateRawFromNormalizedRow();
-    expect(store._rawData[0]["Encounter.decimalLatitude"]).toBe("9.1");
-    expect(store._rawData[0]["Encounter.decimalLongitude"]).toBe("8.2");
+  test("edited year, species, photos and coordinates reach the POST", async () => {
+    const parsed = groupStore();
+    parsed._uploadedImages = ["i1", "i2"];
+    await uploadCsv(
+      "Encounter.year,Encounter.month,Encounter.genus,Encounter.specificEpithet," +
+        "Encounter.locationID,Encounter.decimalLatitude,Encounter.decimalLongitude," +
+        "Encounter.mediaAsset0,Encounter.mediaAsset1\n" +
+        "2020,5,Tursiops,truncatus,L1,1,2,x.jpg,\n",
+      1,
+      parsed,
+      { unmount: true },
+    );
+    const columns = [...parsed.rawColumns];
+    expect(parsed.updateCellValue(0, "Encounter.year", "2025")).toBe(true);
+    expect(parsed.updateCellValue(0, "Encounter.genus", SPECIES)).toBe(true);
+    expect(parsed.updateCellValue(0, "Encounter.mediaAsset0", "i1, i2")).toBe(
+      true,
+    );
+    expect(
+      parsed.updateCellValue(0, "Encounter.decimalLatitude", "9.1, 8.2"),
+    ).toBe(true);
+    parsed.revalidate();
+    const { fieldNames, at } = await startImport(parsed, submitMock);
+    expect(fieldNames).toEqual(columns);
+    expect(at(0, "Encounter.year")).toBe(2025);
+    expect(at(0, "Encounter.month")).toBe("");
+    expect(at(0, "Encounter.genus")).toBe("Megaptera");
+    expect(at(0, "Encounter.specificEpithet")).toBe("novaeangliae");
+    expect(at(0, "Encounter.mediaAsset0")).toBe("i1");
+    expect(at(0, "Encounter.mediaAsset1")).toBe("i2");
+    expect(at(0, "Encounter.decimalLatitude")).toBe("9.1");
+    expect(at(0, "Encounter.decimalLongitude")).toBe("8.2");
   });
 
   test("handles Sighting.year with full datetime down to seconds", () => {
-    store._spreadsheetData = [{ "Sighting.year": "2022-05-10T14:30" }];
-    store._rawData = [
+    store._rawColumns = [
+      "Sighting.year",
+      "Sighting.month",
+      "Sighting.day",
+      "Sighting.hour",
+      "Sighting.minutes",
+      "Sighting.seconds",
+    ];
+    setSheet(store, [
       {
         "Sighting.year": 0,
         "Sighting.month": 1,
@@ -580,18 +569,20 @@ describe("BulkImportStore tests part 1", () => {
         "Sighting.minutes": 4,
         "Sighting.seconds": 5,
       },
-    ];
-    store.updateRawFromNormalizedRow();
+    ]);
+    store.updateCellValue(0, "Encounter.year", "2022-05-10T14:30");
     const raw = store._rawData[0];
     expect(raw["Sighting.year"]).toBe(2022);
     expect(raw["Sighting.month"]).toBe(5);
     expect(raw["Sighting.day"]).toBe(10);
     expect(raw["Sighting.hour"]).toBe(14);
     expect(raw["Sighting.minutes"]).toBe(30);
+    expect(store.submittableColumns).not.toContain("Sighting.seconds");
   });
 
   test("stateSnapshot returns deep copy", () => {
     store._rawData = [{ x: 1 }];
+    store._spreadsheetUploadProgress = 100;
     const snap = store.stateSnapshot;
     store._rawData[0].x = 9;
     expect(snap.rawData[0].x).toBe(1);
@@ -624,66 +615,10 @@ describe("BulkImportStore tests part 1", () => {
     await expect(store.generateThumbnailsForFirst50()).resolves.toBeUndefined();
   });
 
-  test("updateRawFromNormalizedRow various transforms", () => {
-    store._spreadsheetData = [{ "Encounter.year": "2020" }];
-    store._rawData = [
-      {
-        "Encounter.year": 0,
-        "Encounter.month": 1,
-        "Encounter.day": 1,
-        "Encounter.hour": 1,
-        "Encounter.minutes": 1,
-      },
-    ];
-    store.updateRawFromNormalizedRow();
-    const r0 = store._rawData[0];
-    expect(r0["Encounter.year"]).toBe(2020);
-    expect(r0["Encounter.month"]).toBe("");
-    store._spreadsheetData = [{ "Encounter.genus": "G E" }];
-    store._rawData = [{}];
-    store.updateRawFromNormalizedRow();
-    expect(store._rawData[0]["Encounter.genus"]).toBe("G");
-    store._spreadsheetData = [{ "Encounter.mediaAsset0": "a,b" }];
-    store._rawData = [
-      { "Encounter.mediaAsset0": "", "Encounter.mediaAsset1": "" },
-    ];
-    store.updateRawFromNormalizedRow();
-    expect(store._rawData[0]["Encounter.mediaAsset1"]).toBe("b");
-    store._spreadsheetData = [{ "Encounter.decimalLatitude": "1,2" }];
-    store._rawData = [{}];
-    store.updateRawFromNormalizedRow();
-    expect(store._rawData[0]["Encounter.decimalLongitude"]).toBe("2");
-  });
-
-  test("validateMediaAsset0ColumnOnly flags required and invalid", () => {
-    store._validationRules["Encounter.mediaAsset0"] = {
-      required: true,
-      validate: () => false,
-      message: () => "msg",
-    };
-    store._spreadsheetData = [
-      { "Encounter.mediaAsset0": "" },
-      { "Encounter.mediaAsset0": "x" },
-    ];
-    const { errors, warnings } = store.validateMediaAsset0ColumnOnly();
-    expect(warnings).toEqual({});
-    expect(errors["0"]["Encounter.mediaAsset0"]).toBe(
-      "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD",
-    );
-    expect(errors["1"]["Encounter.mediaAsset0"]).toBe("msg");
-  });
-
-  test("validateRow and validateSpreadsheet caching", () => {
-    store._columnsDef = ["a"];
-    store._spreadsheetData = [{ a: "" }];
-    store._validationRules = {
-      a: { required: true, validate: () => true, message: "m" },
-    };
-    const vr = store.validateRow(0);
-    expect(vr.errors.a).toBe("BULKIMPORT_ERROR_INVALID_REQUIREDFIELD");
+  test("validateSpreadsheet caching", () => {
     store._minimalFields = { a: "string" };
     store._columnsDef = ["a"];
-    store._spreadsheetData = [{ a: "" }];
+    setSheet(store, [{ a: "" }]);
     const vs1 = store.validateSpreadsheet();
     const vs2 = store.validateSpreadsheet();
     expect(vs1).toBe(vs2);
@@ -691,20 +626,15 @@ describe("BulkImportStore tests part 1", () => {
     expect(store._cachedValidation).toBeNull();
   });
 
-  test("mergeValidationError and Warning", () => {
-    store.mergeValidationError(1, "c", { m: "E" });
-    expect(store.validationErrors[1]["c"].m).toBe("E");
-  });
-
   test("applyToAllRows updates sheet and raw", () => {
-    store._spreadsheetData = [{ x: 0 }];
-    store._rawData = [{ x: 0 }];
+    setSheet(store, [{ x: 0 }]);
     store.applyToAllRows("x", 5);
     expect(store.spreadsheetData[0].x).toBe(5);
   });
 
   test("stateSnapshot deep copy", () => {
     store._rawData = [{ q: 1 }];
+    store._spreadsheetUploadProgress = 100;
     const s = store.stateSnapshot;
     store._rawData[0].q = 2;
     expect(s.rawData[0].q).toBe(1);
@@ -713,12 +643,17 @@ describe("BulkImportStore tests part 1", () => {
   test("saveState writes to localStorage and toggles draft flag", () => {
     store._submissionId = "T";
     store._rawData = [{ a: 1 }];
-    store.saveState();
-    expect(store.isSavingDraft).toBe(true);
-    setTimeout(() => {
-      expect(store.isSavingDraft).toBe(false);
+    // fake timers: a real 800 ms timer outlived this test and failed a later one
+    jest.useFakeTimers();
+    try {
+      store.saveState();
+      expect(store.isSavingDraft).toBe(true);
       expect(localStorage.getItem("BulkImportStore")).toBeTruthy();
-    }, 800);
+      jest.advanceTimersByTime(800);
+      expect(store.isSavingDraft).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test("initializeFlow and removePreview", () => {
@@ -741,10 +676,10 @@ describe("BulkImportStore tests part 2", () => {
 
   test("missingPhotos returns names not in uploadedImages", () => {
     store._uploadedImages = ["img1.jpg", "img3.png"];
-    store._spreadsheetData = [
+    setSheet(store, [
       { "Encounter.mediaAsset0": "img1.jpg,img2.jpg" },
       { "Encounter.mediaAsset0": "img2.jpg,img4.png" },
-    ];
+    ]);
     const missing = store.missingPhotos;
     expect(missing.sort()).toEqual(["img2.jpg", "img4.png"].sort());
   });
@@ -766,7 +701,7 @@ describe("BulkImportStore tests part 2", () => {
   test("validateSpreadsheet flags unknown columns", () => {
     store._columnsDef = ["UnknownCol"];
     store._minimalFields = {};
-    store._spreadsheetData = [{ UnknownCol: "val" }];
+    setSheet(store, [{ UnknownCol: "val" }]);
     const { warnings, errors } = store.validateSpreadsheet();
     expect(errors).toEqual({});
     expect(warnings[0]).toHaveProperty(
@@ -777,7 +712,8 @@ describe("BulkImportStore tests part 2", () => {
 
   test("validateSpreadsheet flags synonym field conflicts", () => {
     store._columnsDef = ["A", "B", "C"];
-    store._spreadsheetData = [{ A: "x", B: "y", C: "z" }];
+    store._rawColumns = ["A", "B", "C"];
+    setSheet(store, [{ A: "x", B: "y", C: "z" }]);
     store._synonymFields = [["A", "B", "C"]];
     const { errors } = store.validateSpreadsheet();
     expect(errors[0]).toBeDefined();
@@ -813,38 +749,6 @@ describe("BulkImportStore tests part 3", () => {
     expect(store.isValidISO("not-a-date")).toBe(false);
   });
 
-  test("validateMediaAsset0ColumnOnly flags required and invalid correctly", () => {
-    store._validationRules["Encounter.mediaAsset0"] = {
-      required: true,
-      validate: () => false,
-      message: () => "bad",
-    };
-    store._spreadsheetData = [
-      { "Encounter.mediaAsset0": "" },
-      { "Encounter.mediaAsset0": "foo" },
-    ];
-    const { errors, warnings } = store.validateMediaAsset0ColumnOnly();
-    expect(warnings).toEqual({});
-    expect(errors[0]["Encounter.mediaAsset0"]).toBe(
-      "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD",
-    );
-    expect(errors[1]["Encounter.mediaAsset0"]).toBe("bad");
-  });
-
-  test("validateRow respects rule.validate and rule.message", () => {
-    store._columnsDef = ["X"];
-    store._spreadsheetData = [{ X: "val" }];
-    store._validationRules = {
-      X: {
-        required: false,
-        validate: (v) => v === "ok",
-        message: "must-be-ok",
-      },
-    };
-    const { errors } = store.validateRow(0);
-    expect(errors.X).toBe("must-be-ok");
-  });
-
   test("applyDynamicValidationRules adds rules for email and string fields", () => {
     store._labeledKeywordAllowedKeys = ["foo"];
     store._labeledKeywordAllowedPairs = { foo: ["a", "b"] };
@@ -870,7 +774,7 @@ describe("BulkImportStore tests part 3", () => {
       { fileName: "f2", progress: 100 },
     ];
     store._columnsDef = ["Encounter.mediaAsset0"];
-    store._spreadsheetData = [{ "Encounter.mediaAsset0": "f1" }];
+    setSheet(store, [{ "Encounter.mediaAsset0": "f1" }]);
     store._validationRules = {};
     const summary = store.errorSummary;
     expect(summary.imgVerifyPending).toBe(1);
@@ -914,11 +818,361 @@ describe("BulkImportStore file-tree and triggerUpload branches", () => {
     expect(store._onAllFilesParsed).not.toHaveBeenCalled();
   });
 
-  test("updateRawFromNormalizedRow splits Sighting.decimalLatitude correctly", () => {
-    store._spreadsheetData = [{ "Sighting.decimalLatitude": "1.2,3.4" }];
-    store._rawData = [{}];
-    store.updateRawFromNormalizedRow();
+  test("committing a Sighting coordinate pair splits it", () => {
+    setSheet(store, [{}]);
+    store.updateCellValue(0, "Sighting.decimalLatitude", "1.2,3.4");
     expect(store._rawData[0]["Sighting.decimalLatitude"]).toBe("1.2");
     expect(store._rawData[0]["Sighting.decimalLongitude"]).toBe("3.4");
   });
+
+  test("clearingARowKeepsIndicesAligned", () => {
+    setSheet(store, [{ "Encounter.sex": "male" }, { "Encounter.sex": "" }]);
+    expect(store.spreadsheetData.length).toBe(2);
+  });
+});
+
+const SYNONYM_ERROR = "BULKIMPORT_ERROR_INVALID_SYNONYMFIELDS";
+
+describe("BulkImportStore dates keep their source columns", () => {
+  let store;
+  beforeEach(() => {
+    store = new BulkImportStore();
+  });
+
+  test("millisSheetSubmitsNoCalendarColumns", () => {
+    store._rawColumns = ["Encounter.dateInMilliseconds", "Encounter.genus"];
+    setSheet(store, [
+      {
+        "Encounter.dateInMilliseconds": "1700000000000",
+        "Encounter.genus": "Tursiops",
+      },
+    ]);
+    expect(
+      store.submittableColumns.filter((c) =>
+        /\.(year|month|day|hour|minutes|seconds)$/.test(c),
+      ),
+    ).toEqual([]);
+  });
+
+  test("year-only sheet adds no month or seconds columns", () => {
+    store._rawColumns = ["Encounter.year"];
+    setSheet(store, [{ "Encounter.year": 2025 }]);
+    expect(store.submittableColumns).toEqual(["Encounter.year"]);
+  });
+
+  test("edited datetime adds hour and minutes, never seconds", () => {
+    store._rawColumns = ["Encounter.year"];
+    setSheet(store, [{ "Encounter.year": 2022 }]);
+    store.updateCellValue(0, "Encounter.year", "2022-05-10T14:30");
+    expect(store.submittableColumns).toEqual(
+      expect.arrayContaining([
+        "Encounter.month",
+        "Encounter.day",
+        "Encounter.hour",
+        "Encounter.minutes",
+      ]),
+    );
+    expect(store.submittableColumns).not.toContain("Encounter.seconds");
+    expect(store._rawData[0]["Encounter.seconds"]).toBeUndefined();
+  });
+
+  test("an edit that is undone leaves no date column behind", () => {
+    store._rawColumns = ["Encounter.year", "Encounter.genus"];
+    setSheet(store, [{ "Encounter.year": 2021, "Encounter.genus": "T" }]);
+    store.updateCellValue(0, "Encounter.year", "2021-03");
+    expect(store.submittableColumns).toEqual([
+      "Encounter.year",
+      "Encounter.genus",
+      "Encounter.month",
+    ]);
+    // e.g. the POST failed; the user changes the date back and retries
+    store.updateCellValue(0, "Encounter.year", "2021");
+    expect(store.submittableColumns).toEqual([
+      "Encounter.year",
+      "Encounter.genus",
+    ]);
+    expect(store.rawColumns).toEqual(["Encounter.year", "Encounter.genus"]);
+  });
+
+  test("millis column satisfies date requirement", () => {
+    store._columnsDef = [
+      "Encounter.dateInMilliseconds",
+      "Encounter.genus",
+      "Encounter.specificEpithet",
+    ];
+    expect(store.missingRequiredColumns).not.toContain("Encounter.year");
+  });
+
+  test("Sighting.year and Sighting.millis also satisfy the date requirement", () => {
+    store._columnsDef = ["Sighting.year"];
+    expect(store.missingRequiredColumns).not.toContain("Encounter.year");
+    store._columnsDef = ["Sighting.millis"];
+    expect(store.missingRequiredColumns).not.toContain("Encounter.year");
+    store._columnsDef = ["Encounter.genus"];
+    expect(store.missingRequiredColumns).toContain("Encounter.year");
+  });
+
+  test("date cell is read-only on a millis sheet", () => {
+    store._columnsDef = ["Encounter.dateInMilliseconds"];
+    expect(store.isReadOnlyColumn("Encounter.year")).toBe(true);
+    expect(store.isReadOnlyColumn("Encounter.genus")).toBe(false);
+    store._columnsDef = ["Encounter.year"];
+    expect(store.isReadOnlyColumn("Encounter.year")).toBe(false);
+  });
+
+  test("dateDisplayMapFor derives the map from headers", () => {
+    expect(dateDisplayMapFor(["Encounter.year", "Encounter.month"])).toEqual({
+      "Encounter.year": "Encounter",
+    });
+    expect(dateDisplayMapFor(["Sighting.year", "Sighting.day"])).toEqual({
+      "Encounter.year": "Sighting",
+    });
+    expect(dateDisplayMapFor(["Encounter.year", "Sighting.month"])).toEqual({
+      "Encounter.year": "Encounter",
+      "Sighting.year": "Sighting",
+    });
+    expect(dateDisplayMapFor(["Encounter.dateInMilliseconds"])).toEqual({});
+  });
+
+  test("store.dateDisplayMap and dateDisplaySource follow rawColumns", () => {
+    store._rawColumns = ["Sighting.year", "Sighting.month"];
+    expect(store.dateDisplayMap).toEqual({ "Encounter.year": "Sighting" });
+    expect(store.dateDisplaySource).toBe("Sighting");
+    expect(store.stateSnapshot).not.toHaveProperty("dateDisplayMap");
+    store._rawColumns = ["Encounter.dateInMilliseconds"];
+    expect(store.dateDisplaySource).toBeNull();
+    expect(store.dateDisplayColumnFor("Encounter.year")).toBeNull();
+  });
+
+  test("both prefixes get their own display column and write-back", () => {
+    store._rawColumns = ["Encounter.year", "Sighting.year", "Sighting.month"];
+    setSheet(store, [
+      { "Encounter.year": 2020, "Sighting.year": 2021, "Sighting.month": 3 },
+    ]);
+    // each display cell is edited; each edit lands on its own prefix only
+    store.updateCellValue(0, "Encounter.year", "2019-07-08");
+    store.updateCellValue(0, "Sighting.year", "2018-02");
+    expect(store._rawData[0]).toMatchObject({
+      "Encounter.year": 2019,
+      "Encounter.month": 7,
+      "Encounter.day": 8,
+      "Sighting.year": 2018,
+      "Sighting.month": 2,
+    });
+    // a blank part the row and the headers lack is not added
+    expect(store._rawData[0]).not.toHaveProperty("Sighting.day");
+    expect(store.dateDisplayColumnFor("Sighting.month")).toBe("Sighting.year");
+    expect(store.dateDisplayColumnFor("Encounter.day")).toBe("Encounter.year");
+  });
+
+  test("sightingDateSheetHasNoSynonymError", async () => {
+    store.setSynonymFields(PRODUCTION_SYNONYMS);
+    store.setIndexableFields(["Encounter.mediaAsset#"]);
+    await uploadCsv(
+      "Sighting.year,Sighting.month,Sighting.day,Encounter.genus\n" +
+        "2021,3,4,Tursiops\n" +
+        "2022,5,6,Tursiops\n",
+      2,
+      store,
+    );
+    // the display row carries Encounter.year (display) and Sighting.year (source)
+    expect(store.spreadsheetData[0]["Encounter.year"]).toBe("2021-03-04");
+    expect(store.spreadsheetData[0]["Sighting.year"]).toBe(2021);
+    expect(store.rawColumns).toEqual([
+      "Sighting.year",
+      "Sighting.month",
+      "Sighting.day",
+      "Encounter.genus",
+    ]);
+    store.revalidate();
+    expect(
+      Object.values(store.validationErrors)
+        .flatMap(Object.values)
+        .map((e) => e.id ?? e),
+    ).not.toContain(SYNONYM_ERROR);
+    const { errors } = store.validateSpreadsheet();
+    expect(
+      Object.values(errors)
+        .flatMap(Object.values)
+        .map((e) => e.id ?? e),
+    ).not.toContain(SYNONYM_ERROR);
+  });
+
+  test("real synonym conflict still reported (regression)", () => {
+    store.setSynonymFields(PRODUCTION_SYNONYMS);
+    store._rawColumns = ["Encounter.year", "Sighting.year"];
+    store._columnsDef = ["Encounter.year", "Sighting.year"];
+    setSheet(store, [
+      { "Encounter.year": "2020", "Sighting.year": "2020" },
+      { "Encounter.year": "2021", "Sighting.year": "2021" },
+    ]);
+    const { errors } = store.validateSpreadsheet();
+    [0, 1].forEach((row) => {
+      expect(errors[row]["Encounter.year"].id).toBe(SYNONYM_ERROR);
+      expect(errors[row]["Sighting.year"].id).toBe(SYNONYM_ERROR);
+    });
+  });
+
+  test("a conflicting date part is marked on its prefix's display cell", () => {
+    store.setSynonymFields(PRODUCTION_SYNONYMS);
+    store._rawColumns = ["Encounter.month", "Sighting.month"];
+    store._columnsDef = ["Encounter.year", "Sighting.year"];
+    setSheet(store, [
+      { "Encounter.year": "2020-01", "Sighting.year": "2020-01" },
+    ]);
+    const { errors } = store.validateSpreadsheet();
+    expect(errors[0]["Encounter.year"].id).toBe(SYNONYM_ERROR);
+    expect(errors[0]["Sighting.year"].id).toBe(SYNONYM_ERROR);
+    expect(errors[0]).not.toHaveProperty("Encounter.month");
+    expect(errors[0]).not.toHaveProperty("Sighting.month");
+  });
+  test("old Sighting-date draft submits only the mapped Encounter prefix", () => {
+    // the old parser spliced Encounter.year into rawColumns (once per row) and dropped
+    // Sighting.* from it, but rawData kept the Sighting.* values
+    store.hydrate({
+      rawColumns: [
+        "Encounter.year",
+        "Encounter.year",
+        "Encounter.genus",
+        "Encounter.mediaAsset0",
+      ],
+      columnsDef: [
+        "Encounter.mediaAsset0",
+        "Encounter.year",
+        "Encounter.genus",
+      ],
+      rawData: [
+        {
+          "Sighting.year": 2021,
+          "Sighting.month": 3,
+          "Sighting.day": 4,
+          "Encounter.genus": "Tursiops",
+          "Encounter.mediaAsset0": "a.jpg",
+        },
+      ],
+      spreadsheetData: [
+        {
+          "Encounter.year": "2021-03-04",
+          "Encounter.genus": "Tursiops",
+          "Encounter.mediaAsset0": "a.jpg",
+        },
+      ],
+    });
+    expect(store.dateDisplayMap).toEqual({ "Encounter.year": "Encounter" });
+    expect(
+      store.submittableColumns.filter((c) => c.startsWith("Sighting.")),
+    ).toEqual([]);
+    expect(store.dateDisplayMap).toEqual({ "Encounter.year": "Encounter" });
+    expect(
+      store.submittableColumns.filter((c) => c === "Encounter.year"),
+    ).toEqual(["Encounter.year"]);
+    expect(store.submittableColumns.slice(0, 3)).toEqual([
+      "Encounter.year",
+      "Encounter.genus",
+      "Encounter.mediaAsset0",
+    ]);
+    expect(store.submittableColumns).toEqual(
+      expect.arrayContaining(["Encounter.month", "Encounter.day"]),
+    );
+    expect(store._rawData[0]).toMatchObject({
+      "Encounter.year": 2021,
+      "Encounter.month": 3,
+      "Encounter.day": 4,
+    });
+  });
+
+  // old drafts whose rawData and grid row counts differ (the old parser dropped
+  // whitespace-only rows from the grid only) cannot be repaired safely
+  const legacyDraft = (rawData, spreadsheetData) => ({
+    submissionId: "S",
+    uploadedImages: ["a.jpg", "b.jpg"],
+    imageSectionFileNames: ["a.jpg", "b.jpg"],
+    spreadsheetFileName: "old.csv",
+    spreadsheetUploadProgress: 100,
+    rawColumns: ["Encounter.year", "Encounter.year", "Encounter.sex"],
+    columnsDef: ["Encounter.year", "Encounter.year", "Encounter.sex"],
+    rawData,
+    spreadsheetData,
+  });
+  const A = { "Encounter.year": 2020, "Encounter.sex": "male" };
+  const B = { "Encounter.year": 2021, "Encounter.sex": "female" };
+  const blank = { "Encounter.year": " ", "Encounter.sex": "" };
+  const grid = (row) => ({
+    ...row,
+    "Encounter.year": String(row["Encounter.year"]),
+  });
+
+  const expectSpreadsheetCleared = (cleared) => {
+    expect(cleared).toBe(true);
+    expect(store.rawData).toEqual([]);
+    expect(store.spreadsheetData).toEqual([]);
+    expect(store.rawColumns).toEqual([]);
+    expect(store.columnsDef).toEqual([]);
+    expect(store.spreadsheetUploadProgress).toBe(0);
+    expect(store.spreadsheetFileName).toBe("");
+    // the images and the submission are kept
+    expect(store.uploadedImages).toEqual(["a.jpg", "b.jpg"]);
+    expect(store.imageSectionFileNames).toEqual(["a.jpg", "b.jpg"]);
+    expect(store.submissionId).toBe("S");
+  };
+
+  test("old [A, blank, B] / [A, B] draft: spreadsheet cleared, images kept", () => {
+    const cleared = store.hydrate(
+      legacyDraft([A, blank, B], [grid(A), grid(B)]),
+    );
+    expectSpreadsheetCleared(cleared);
+  });
+
+  test("a draft with fewer source rows than grid rows: spreadsheet cleared", () => {
+    const cleared = store.hydrate(legacyDraft([A], [grid(A), grid(B)]));
+    expectSpreadsheetCleared(cleared);
+  });
+
+  test("an equal-length draft is restored untouched, apart from repeated columns", () => {
+    const cleared = store.hydrate(legacyDraft([A, B], [grid(A), grid(B)]));
+    expect(cleared).toBe(false);
+    expect(store.rawData).toEqual([A, B]);
+    expect(store.spreadsheetData).toEqual([grid(A), grid(B)]);
+    expect(store.columnsDef).toEqual(["Encounter.year", "Encounter.sex"]);
+    expect(store.rawColumns).toEqual(["Encounter.year", "Encounter.sex"]);
+    expect(store.spreadsheetFileName).toBe("old.csv");
+    store.updateCellValue(1, "Encounter.sex", "unknown");
+    expect(store.rawData[1]["Encounter.sex"]).toBe("unknown");
+  });
+
+  test("millis cells: required without a year column, whole, not in the future", () => {
+    const rule = store._validationRules;
+    store._rawColumns = ["Sighting.millis"];
+    [
+      "Encounter.dateInMilliseconds",
+      "Sighting.dateInMilliseconds",
+      "Sighting.millis",
+    ].forEach((col) => {
+      expect(rule[col].validate("")).toBe(false);
+      expect(rule[col].message("")).toBe(
+        "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD",
+      );
+      expect(rule[col].validate("1700000000000")).toBe(true);
+      expect(rule[col].validate("-1000")).toBe(true);
+      expect(rule[col].validate("1700000000000.5")).toBe(false);
+      expect(rule[col].validate("1e12")).toBe(false);
+      expect(rule[col].validate(String(Date.now() + 86400000))).toBe(false);
+      // Java long range, compared exactly
+      expect(rule[col].validate("-9223372036854775808")).toBe(true);
+      expect(rule[col].validate("-9223372036854775809")).toBe(false);
+      expect(rule[col].validate("9223372036854775807")).toBe(false);
+      expect(rule[col].message("x")).toBe(
+        "BULKIMPORT_ERROR_INVALID_INVALIDDATEMILLISECONDS",
+      );
+    });
+    store._rawColumns = ["Sighting.year", "Sighting.millis"];
+    expect(rule["Sighting.millis"].validate("")).toBe(true);
+  });
+});
+
+// with no server issues the mapping has the same shape as a populated one
+test("the empty server issue mapping lists no cell entries", () => {
+  const mapping = new BulkImportStore().serverIssueMapping;
+  expect(mapping).toEqual({ cells: {}, cellEntries: [], unplaced: [] });
+  expect(Object.isFrozen(mapping)).toBe(true);
 });

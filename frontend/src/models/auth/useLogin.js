@@ -9,7 +9,7 @@ export default function useLogin() {
   const location = useLocation();
 
   const errorMessage = intl.formatMessage({
-    id: "LOGIN_INVALID_EMAIL_OR_PASSWORD",
+    id: "LOGIN_INVALID_USERNAME_OR_PASSWORD",
   });
 
   const [error, setError] = useState(null);
