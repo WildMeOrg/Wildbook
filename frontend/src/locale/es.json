@@ -918,5 +918,6 @@
   "API_SERVICE_KEY_STATUS": "Estado",
   "API_SERVICE_KEY_STATUS_ACTIVE": "Activa",
   "API_SERVICE_KEY_STATUS_REVOKED": "Revocada",
-  "API_SERVICE_KEY_STATUS_EXPIRED": "Caducada"
+  "API_SERVICE_KEY_STATUS_EXPIRED": "Caducada",
+  "APP_UPDATE_AVAILABLE": "Hay una nueva versión de Wildbook disponible. Cierre todas las pestañas de Wildbook cuando le resulte conveniente para empezar a usarla."
 }
