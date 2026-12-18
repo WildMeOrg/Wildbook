@@ -39,12 +39,20 @@ jest.mock("../../../pages/BulkImport/BulkImportSuccessModal", () => {
 });
 
 jest.mock("../../../pages/BulkImport/BulkImportFailureModal", () => {
-  const FailureModalMock = ({ show, errorMessage, onHide }) =>
+  const FailureModalMock = ({
+    show,
+    errorMessage,
+    onHide,
+    onStartNewUpload,
+  }) =>
     show ? (
       <div data-testid="failure-modal">
         {/* as the real modal: a string is shown, a list gets a generic line */}
         Failure: {typeof errorMessage === "string" ? errorMessage : null}
         <button onClick={onHide}>Review Data</button>
+        {onStartNewUpload && (
+          <button onClick={onStartNewUpload}>Start a new upload</button>
+        )}
       </div>
     ) : null;
 
@@ -486,6 +494,62 @@ describe("BulkImportSetLocation duplicate submission (409)", () => {
     expect(await screen.findByTestId("success-modal")).toBeInTheDocument();
     expect(store.submissionErrors).toEqual([]);
     expect(store.submissionTransportError).toBeNull();
+  });
+
+  describe("starting a new upload", () => {
+    const originalLocation = window.location;
+    const reload = jest.fn();
+
+    beforeEach(() => {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: { ...originalLocation, reload },
+      });
+    });
+
+    afterEach(() => {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+    });
+
+    it("drops the draft with its ID and reloads", async () => {
+      store.setSubmissionId("used-id");
+      store.saveState();
+      localStorage.setItem("lastBulkImportTask", "used-id");
+      await clickStart();
+
+      fireEvent.click(await screen.findByText("Start a new upload"));
+      expect(store.submissionId).toBeNull();
+      expect(store.rawData).toEqual([]);
+      expect(localStorage.getItem("BulkImportStore")).toBeNull();
+      expect(localStorage.getItem("lastBulkImportTask")).toBeNull();
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("offers a new upload only while the last answer is 'already submitted'", async () => {
+    const submit = jest
+      .fn()
+      .mockRejectedValueOnce({
+        response: {
+          status: 409,
+          data: { errors: [{ type: "DUPLICATE_IMPORT" }] },
+        },
+      })
+      .mockRejectedValueOnce(new Error("Network Error"));
+    usePostBulkImport.mockReturnValue({ submit, isLoading: false });
+    await clickStart();
+    expect(await screen.findByText("Start a new upload")).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText(/START_BULK_IMPORT/));
+    });
+    expect(await screen.findByTestId("failure-modal")).toHaveTextContent(
+      "Failure: Network Error",
+    );
+    expect(screen.queryByText("Start a new upload")).toBeNull();
   });
 
   it("resetToDefaults clears the already-submitted message", async () => {
