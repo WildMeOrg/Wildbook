@@ -53,10 +53,20 @@ public class DeleteImportTask extends HttpServlet {
             new java.util.LinkedHashSet<String>();
 
         myShepherd.beginDBTransaction();
-        if (request.getParameter("taskID") != null &&
+        boolean running = RunningImports.isRunning(context, request.getParameter("taskID"));
+        boolean canDelete = request.getParameter("taskID") != null &&
             myShepherd.getImportTask(request.getParameter("taskID")) != null &&
             Collaboration.canUserAccessImportTask(myShepherd.getImportTask(request.getParameter(
-                "taskID")), request)) {
+                "taskID")), request);
+        if (canDelete && running) {
+            myShepherd.rollbackDBTransaction();
+            myShepherd.closeDBTransaction();
+            response.setStatus(HttpServletResponse.SC_CONFLICT);
+            out.println(ServletUtilities.getHeader(request));
+            out.println(
+                "<strong>Not deleted:</strong> This import is still running. You can delete it once the import ends.");
+            out.println(ServletUtilities.getFooter(context));
+        } else if (canDelete) {
             try {
                 ImportTask task = myShepherd.getImportTask(request.getParameter("taskID"));
                 List<Encounter> allEncs = new ArrayList<Encounter>(task.getEncounters());
