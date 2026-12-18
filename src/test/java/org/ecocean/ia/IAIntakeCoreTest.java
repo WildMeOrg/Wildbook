@@ -259,6 +259,26 @@ class IAIntakeCoreTest {
         });
     }
 
+    // A whole-image placeholder has no iaClass, so binning leaves it out; it must not come back
+    // in through the umbrella when the umbrella doubles as the only option task.
+    @Test void classlessAnnotationIsNotMatchedWhenTheUmbrellaIsTheOption() throws Exception {
+        RecordingDispatcher d = new RecordingDispatcher();
+        IA.setDispatcherForTests(d);
+        Shepherd sh = shepherd(true);
+        Map<String, List<JSONObject>> one = new HashMap<String, List<JSONObject>>();
+        one.put("turtle+head", Arrays.asList(miewid()));
+        withStatics(config(one), () -> {
+            IA.IntakeOutcome o = IA.intakeAnnotationsUnder(sh,
+                Arrays.asList(ann("head", "turtle+head"), ann("placeholder", null)), null, null,
+                false);
+            assertEquals(1, o.options.size());
+            Task option = o.options.get(0).task;
+            assertSame(o.umbrella, option);
+            assertEquals(1, option.numberAnnotations(), "only the classed annotation is matched");
+            assertEquals("head", option.getObjectAnnotations().get(0).getId());
+        });
+    }
+
     @Test void persistFailureDispatchesNothingAndOldOverloadReturnsNull() throws Exception {
         RecordingDispatcher d = new RecordingDispatcher();
         IA.setDispatcherForTests(d);

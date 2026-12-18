@@ -716,6 +716,10 @@ public class IA {
                 JSONObject opt = opts.get(0);
                 markOption(newTaskParams, opt);
                 topTask.setParameters(newTaskParams);
+                // as the option task it is matched annotation by annotation, so it must hold only
+                // this class's annotations: the full list also has the classless ones (e.g. a
+                // whole-image placeholder) that binAnnotsByIaClass left out
+                topTask.setObjectAnnotations(annsOneIAClass);
                 plannedOpts.add(opt);
                 plannedTasks.add(topTask);
                 plannedAnns.add(annsOneIAClass);
