@@ -799,6 +799,7 @@ class BulkImportDuplicateGuardTest {
         assertEquals(1, c.mediaCreated);
         assertEquals(0, c.importers);
         assertEquals("failed", c.held.getStatus());
+        assertFailureSaved(c.held, 1, "media store unavailable");
         c.byAction(WRITER);
         for (Object context : c.shepherdContexts) assertEquals("context1", context, "the failure is written on the request's context");
     }
@@ -813,6 +814,42 @@ class BulkImportDuplicateGuardTest {
         assertEquals(200, c.status());
         assertTrue(thrown.get() instanceof OutOfMemoryError, "the Error left the worker: " + thrown.get());
         assertEquals("failed", c.held.getStatus());
+        assertFailureSaved(c.held, 1, "import failed unexpectedly");
+    }
+
+    /** The task's last error is the failure itself, with this text. */
+    static void assertFailureSaved(ImportTask t, int numErrors, String text) {
+        JSONArray errors = t.getErrors();
+        assertNotNull(errors, "the task says why it failed");
+        assertEquals(numErrors, errors.length(), errors.toString());
+        JSONObject last = errors.getJSONObject(numErrors - 1);
+        assertEquals("IMPORT_FAILED", last.getString("type"));
+        assertTrue(last.getString("details").contains(text), errors.toString());
+    }
+
+    @Test void workerImportFailureIsSavedOnTheTask() throws Exception {
+        for (Exception failure : new Exception[] {
+            new IllegalStateException("value too long"), new javax.servlet.ServletException("value too long")
+        }) {
+            Call c = new Call(background());
+            c.runWorker = true;
+            c.importFailure = failure;
+            post(c);
+            assertEquals(1, c.importers);
+            assertEquals("failed", c.held.getStatus());
+            assertFailureSaved(c.held, 1, "value too long");
+        }
+    }
+
+    @Test void workerImportFailureKeepsToleratedMediaErrors() throws Exception {
+        Call c = new Call(withFile().put("tolerance", new JSONObject().put("failImportOnError", false)));
+        c.runWorker = true;
+        c.mediaFailure = new ApiException("bad image", new JSONObject().put("code", "INVALID"));
+        c.importFailure = new IllegalStateException("value too long");
+        post(c);
+        assertEquals(1, c.importers);
+        assertEquals("failed", c.held.getStatus());
+        assertFailureSaved(c.held, 2, "value too long");
     }
 
     @Test void workerBlockedByMediaErrorsMarksTheTaskFailedOnce() throws Exception {
@@ -848,6 +885,7 @@ class BulkImportDuplicateGuardTest {
         assertFalse(c.response.getBoolean("success"));
         assertEquals(1, c.persisted.size(), "the task was reserved");
         assertEquals("failed", c.held.getStatus());
+        assertFailureSaved(c.held, 1, "media store unavailable");
         verify(c.byAction(REQUEST)).rollbackAndClose();
     }
 
@@ -884,6 +922,7 @@ class BulkImportDuplicateGuardTest {
         assertEquals(0, c.deepReindexes);
         assertEquals(0, c.iaHandoffs);
         assertEquals("failed", row.getStatus());
+        assertFailureSaved(row, 1, "import could not be saved");
         Shepherd request = c.byAction(REQUEST);
         InOrder order = inOrder(request);
         order.verify(request).commitDBTransactionWithStatus();
@@ -942,6 +981,7 @@ class BulkImportDuplicateGuardTest {
         verify(worker, never()).commitDBTransactionWithStatus();
         verify(worker).rollbackAndClose();
         assertEquals("failed", c.held.getStatus());
+        assertFailureSaved(c.held, 1, "import could not be saved");
         assertEquals(0, c.deepReindexes);
     }
 
@@ -970,6 +1010,7 @@ class BulkImportDuplicateGuardTest {
         assertTrue(error.contains("cannot start a thread"), "the launch failure is reported: " + error);
         assertEquals(0, c.importers);
         assertEquals("failed", c.held.getStatus(), "the task that could not be removed is not left processing");
+        assertFailureSaved(c.held, 1, "cannot start a thread");
     }
 
     @Test void foregroundDuplicateLeavesTheExistingTaskAlone() throws Exception {
@@ -996,6 +1037,7 @@ class BulkImportDuplicateGuardTest {
         assertEquals(1, c.importers, "the worker imported");
         verify(c.byAction(WORKER)).rollbackAndClose();
         assertEquals("failed", row.getStatus(), "the unsaved import is not left processing");
+        assertFailureSaved(row, 1, "import could not be saved");
         assertEquals(0, c.deepReindexes, "nothing saved, nothing reindexed");
         assertEquals(0, c.iaHandoffs, "nothing saved, nothing sent to IA");
         assertTrue(c.archived.stream().anyMatch(a -> a.contains("backgroundComplete_failed")), c.archived.toString());
@@ -1060,6 +1102,7 @@ class BulkImportDuplicateGuardTest {
         assertEquals("import refused", thrown.getMessage());
         assertEquals(1, c.importers);
         assertEquals("failed", c.held.getStatus());
+        assertFailureSaved(c.held, 1, "import refused");
         verify(c.byAction(REQUEST)).rollbackAndClose();
         verify(c.byAction(REQUEST), never()).commitDBTransactionWithStatus();
     }
