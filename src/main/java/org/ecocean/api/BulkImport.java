@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import javax.servlet.http.HttpServletRequest;
@@ -27,6 +28,7 @@ import org.ecocean.LocationID;
 import org.ecocean.media.AssetStore;
 import org.ecocean.media.MediaAsset;
 import org.ecocean.servlet.importer.ImportTask;
+import org.ecocean.servlet.importer.RunningImports;
 import org.ecocean.servlet.IAGateway;
 import org.ecocean.servlet.ServletUtilities;
 import org.ecocean.shepherd.core.AdvisoryLock;
@@ -149,6 +151,20 @@ public class BulkImport extends ApiBase {
     }
 
     protected void doPost(HttpServletRequest request, HttpServletResponse response)
+    throws ServletException, IOException {
+        // the import's mark (it blocks deletes) while this request owns it; a background worker
+        // takes it over when it starts
+        AtomicReference<RunningImports.Mark> running = new AtomicReference<RunningImports.Mark>();
+        try {
+            importRequest(request, response, running);
+        } finally {
+            RunningImports.Mark mark = running.get();
+            if (mark != null) mark.finish();
+        }
+    }
+
+    private void importRequest(HttpServletRequest request, HttpServletResponse response,
+        AtomicReference<RunningImports.Mark> running)
     throws ServletException, IOException {
         String context = ServletUtilities.getContext(request);
         int statusCode = 500;
@@ -612,12 +628,22 @@ public class BulkImport extends ApiBase {
                             BulkImporter.logProgress(bulkImportId, "doPost: bg DONE", startTime);
                         }
                     };
+                    final RunningImports.Mark bgRunning = RunningImports.start(context,
+                        bulkImportId);
+                    running.set(bgRunning);
                     // a failed reservation (a duplicate included) throws here, before the launch
                     // guard: there is nothing to undo
                     reserveImportTask(context, bulkImportId, currentUser, payload,
                         "processing-background", boxedImport);
                     try {
-                        launcher.accept(r);
+                        launcher.accept(() -> {
+                            try {
+                                r.run();
+                            } finally {
+                                bgRunning.finish();
+                            }
+                        });
+                        running.set(null); // the worker ends it
                     } catch (RuntimeException | Error launchFailure) {
                         // the worker has not claimed the task, and this request still holds the
                         // lock: free the ID so the same upload can be submitted again. The launch
@@ -631,6 +657,8 @@ public class BulkImport extends ApiBase {
                                 markReservedFailed(context, bulkImportId, "processing-background",
                                     null);
                             }
+                        } else {
+                            running.set(null); // the worker has started, and ends it
                         }
                         throw launchFailure;
                     }
@@ -640,6 +668,7 @@ public class BulkImport extends ApiBase {
                     statusCode = 200;
                 } else {
                     // foreground processing
+                    running.set(RunningImports.start(context, bulkImportId));
                     reserveImportTask(context, bulkImportId, currentUser, payload,
                         "processing-foreground", boxedImport);
                     fgReserved = true;
@@ -806,6 +835,10 @@ public class BulkImport extends ApiBase {
                 currentUser, myShepherd);
             statusCode = 204;
             rtn.put("success", true);
+        } catch (RunningImports.StillRunningException ex) {
+            System.out.println("BulkImport.doDelete() returning 409: " + ex.getMessage());
+            statusCode = 409;
+            rtn.put("error", ex.getMessage());
         } catch (IOException ex) {
             ex.printStackTrace();
             statusCode = 400;

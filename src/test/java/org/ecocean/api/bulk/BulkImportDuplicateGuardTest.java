@@ -61,6 +61,7 @@ import org.ecocean.media.MediaAsset;
 import org.ecocean.servlet.IAGateway;
 import org.ecocean.servlet.ServletUtilities;
 import org.ecocean.servlet.importer.ImportTask;
+import org.ecocean.servlet.importer.RunningImports;
 import org.ecocean.shepherd.core.AdvisoryLock;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.shepherd.core.ShepherdPMF;
@@ -1062,6 +1063,89 @@ class BulkImportDuplicateGuardTest {
         assertEquals("failed", c.held.getStatus());
         verify(c.byAction(REQUEST)).rollbackAndClose();
         verify(c.byAction(REQUEST), never()).commitDBTransactionWithStatus();
+    }
+
+    // ---- a running import is marked, so its task cannot be deleted. Each test uses its own id:
+    // other tests here capture a worker and never run it, which leaves BULK_ID marked
+
+    static String ownId(JSONObject payload) {
+        String id = java.util.UUID.randomUUID().toString();
+        payload.put("bulkImportId", id);
+        return id;
+    }
+
+    @Test void backgroundImportIsMarkedUntilTheWorkerEnds() throws Exception {
+        JSONObject payload = background();
+        String id = ownId(payload);
+        Call c = new Call(payload);
+        List<Boolean> marked = new ArrayList<Boolean>();
+        c.requestContext = "context7";
+        c.reserveLookup = inv -> { marked.add(RunningImports.isRunning("context7", id)); return null; };
+        c.finalLookup = inv -> { marked.add(RunningImports.isRunning("context7", id)); return c.held; };
+        c.afterDoPost = () -> {
+            marked.add(RunningImports.isRunning("context7", id)); // answered, the worker still waiting
+            c.launched.get(0).run();
+        };
+        post(c);
+        assertEquals(200, c.status(), c.response.toString());
+        assertEquals("complete", c.held.getStatus());
+        assertEquals(Arrays.asList(true, true, true), marked,
+            "before the task is saved, after the response, and during the import");
+        assertFalse(RunningImports.isRunning("context7", id), "the worker has ended");
+    }
+
+    @Test void foregroundImportIsMarkedUntilTheRequestEnds() throws Exception {
+        JSONObject payload = valid();
+        String id = ownId(payload);
+        Call c = new Call(payload);
+        List<Boolean> marked = new ArrayList<Boolean>();
+        c.requestContext = "context7";
+        c.reserveLookup = inv -> { marked.add(RunningImports.isRunning("context7", id)); return null; };
+        c.finalLookup = inv -> { marked.add(RunningImports.isRunning("context7", id)); return c.held; };
+        post(c);
+        assertEquals(200, c.status(), c.response.toString());
+        assertEquals(Arrays.asList(true, true), marked, "before the task is saved, and during the import");
+        assertFalse(RunningImports.isRunning("context7", id));
+    }
+
+    @Test void aFailedImportIsNotLeftMarked() throws Exception {
+        // the worker fails with an Error
+        JSONObject worker = background();
+        String workerId = ownId(worker);
+        Call a = new Call(worker);
+        a.requestContext = "context7";
+        a.importFailure = new OutOfMemoryError("import ran out of memory");
+        assertThrows(OutOfMemoryError.class, () -> post(a, r -> r.run()));
+        assertFalse(RunningImports.isRunning("context7", workerId));
+
+        // the foreground import fails with an Error
+        JSONObject foreground = valid();
+        String foregroundId = ownId(foreground);
+        Call b = new Call(foreground);
+        b.requestContext = "context7";
+        b.importFailure = new OutOfMemoryError("import ran out of memory");
+        assertThrows(OutOfMemoryError.class, () -> post(b));
+        assertFalse(RunningImports.isRunning("context7", foregroundId));
+
+        // the worker never starts
+        JSONObject unlaunched = background();
+        String unlaunchedId = ownId(unlaunched);
+        Call d = new Call(unlaunched);
+        d.requestContext = "context7";
+        d.launchFails = true;
+        post(d);
+        assertEquals(500, d.status());
+        assertFalse(RunningImports.isRunning("context7", unlaunchedId));
+
+        // the reservation finds the id taken
+        JSONObject taken = background();
+        String takenId = ownId(taken);
+        Call e = new Call(taken);
+        e.requestContext = "context7";
+        e.reserveLookup = inv -> existing("processing-background");
+        post(e);
+        assertEquals(409, e.status());
+        assertFalse(RunningImports.isRunning("context7", takenId));
     }
 
     static int countLog(ImportTask t, String text) {
