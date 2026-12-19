@@ -97,6 +97,69 @@ describe("NewMatchStore", () => {
     expect(store.annotationIds).toEqual(["ann-1"]);
   });
 
+  test("annotationIds leaves out whole-image placeholder annotations", () => {
+    const encounterStore = makeEncounterStore({
+      encounterData: {
+        id: "E-1",
+        taxonomy: "Delphinidae",
+        mediaAssets: [
+          {
+            id: "ma-1",
+            annotations: [
+              { id: "ann-head", encounterId: "E-1", isTrivial: false },
+              { id: "ann-placeholder", encounterId: "E-1", isTrivial: true },
+              {
+                id: "ann-no-acmid",
+                encounterId: "E-1",
+                isTrivial: true,
+                matchAgainst: true,
+                acmId: null,
+              },
+              {
+                id: "ann-not-candidate",
+                encounterId: "E-1",
+                isTrivial: true,
+                matchAgainst: false,
+                acmId: "acm-1",
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const store = new NewMatchStore(encounterStore);
+
+    expect(store.annotationIds).toEqual(["ann-head"]);
+  });
+
+  test("annotationIds keeps a whole-image annotation that is a match candidate", () => {
+    const encounterStore = makeEncounterStore({
+      encounterData: {
+        id: "E-1",
+        taxonomy: "Delphinidae",
+        mediaAssets: [
+          {
+            id: "ma-1",
+            annotations: [
+              {
+                id: "ann-spot-crop",
+                encounterId: "E-1",
+                isTrivial: true,
+                matchAgainst: true,
+                acmId: "acm-1",
+                embeddingCounts: { miewid: 1 },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const store = new NewMatchStore(encounterStore);
+
+    expect(store.annotationIds).toEqual(["ann-spot-crop"]);
+    expect(store.shouldHideVectorAlgorithms).toBe(false);
+  });
+
   test("algorithmOptions is built from iaConfig based on encounter taxonomy", () => {
     const encounterStore = makeEncounterStore();
     const store = new NewMatchStore(encounterStore);
