@@ -62,10 +62,12 @@ jest.mock("../../../components/MainButton", () => {
 });
 
 const createMockStore = (overrides = {}) => ({
-  submissionErrors: [],
+  unplacedServerIssues: [],
   missingRequiredColumns: [],
   validationErrors: {},
   spreadsheetUploadProgress: 100,
+  spreadsheetData: [{ "Encounter.genus": "Tursiops" }],
+  rawData: [{ "Encounter.genus": "Tursiops" }],
   setActiveStep: jest.fn(),
   ...overrides,
 });
@@ -115,6 +117,13 @@ describe("BulkImportTableReview", () => {
     expect(screen.getByRole("button", { name: "NEXT" })).toBeDisabled();
   });
 
+  it("disables NEXT button for a sheet with no data rows", () => {
+    const store = createMockStore({ spreadsheetData: [] });
+
+    render(<BulkImportTableReview store={store} />);
+    expect(screen.getByRole("button", { name: "NEXT" })).toBeDisabled();
+  });
+
   it("calls setActiveStep correctly on button click", () => {
     const store = createMockStore();
     render(<BulkImportTableReview store={store} />);
@@ -128,7 +137,7 @@ describe("BulkImportTableReview", () => {
 
   it("displays submission errors with correct message ids", () => {
     const store = createMockStore({
-      submissionErrors: [
+      unplacedServerIssues: [
         {
           type: "INVALID_VALUE",
           fieldNames: ["Species"],
@@ -154,7 +163,7 @@ describe("BulkImportTableReview", () => {
 
   it("shows the server's reason for box errors only", () => {
     const store = createMockStore({
-      submissionErrors: [
+      unplacedServerIssues: [
         {
           type: "INVALID_VALUE",
           rowNumber: 1,

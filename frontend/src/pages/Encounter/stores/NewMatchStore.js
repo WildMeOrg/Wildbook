@@ -87,7 +87,9 @@ class NewMatchStore {
     return this.iaConfigs[this.encounterStore?.encounterData?.taxonomy] || [];
   }
 
-  // annotations of this encounter on the selected image: what a match is run on
+  // annotations of this encounter on the selected image: what a match is run on.
+  // a whole-image (trivial) annotation is only a match query when it is itself a
+  // match candidate (e.g. a spot crop); otherwise it is a placeholder
   get selectedAnnotations() {
     const encounterData = this.encounterStore?.encounterData;
     const allMediaAssets = encounterData?.mediaAssets || [];
@@ -96,7 +98,10 @@ class NewMatchStore {
     const annotations = mediaAsset?.annotations || [];
     const encounterId = encounterData?.id || "";
     return annotations.filter(
-      (annotation) => annotation?.encounterId === encounterId,
+      (annotation) =>
+        annotation?.encounterId === encounterId &&
+        (!annotation?.isTrivial ||
+          (annotation?.matchAgainst === true && annotation?.acmId != null)),
     );
   }
 

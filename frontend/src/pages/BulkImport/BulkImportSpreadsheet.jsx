@@ -12,33 +12,64 @@ import {
   hasBoxColumns,
   isPhotoSlotColumn,
 } from "./bulkImportSlots";
+import {
+  datePrefixOf,
+  dateDisplayMapFor,
+  findHeaderCollision,
+  hasAnyValue,
+  normalizeHeader,
+  YEAR_COLUMNS,
+} from "./bulkImportHeaders";
+import {
+  GROUP_KEY,
+  groupKeyOf,
+  isNumericField,
+  TEXT_KEY_COLUMNS,
+} from "./bulkImportGroups";
 
 const TEXT_BOX_SUFFIXES = ["bbox", "iaClass", "bboxSource"];
+const WHOLE_NUMBER_RE = /^\s*[+-]?\d+\s*$/;
+const isUnsafeInteger = (v) =>
+  typeof v === "number" &&
+  Number.isInteger(v) &&
+  Math.abs(v) > Number.MAX_SAFE_INTEGER;
 
 export const BulkImportSpreadsheet = observer(({ store }) => {
   const theme = useContext(ThemeContext);
 
-  const CHUNK_SIZE = 5;
   const [isDragging, setIsDragging] = React.useState(false);
-
+  // the one read in flight: closing the sheet or starting another file aborts it, and a
+  // superseded reader's callbacks do nothing; Close is shown while it reads
+  const activeReader = React.useRef(null);
+  const [reading, setReading] = React.useState(false);
+  const stopRead = () => {
+    const reader = activeReader.current;
+    activeReader.current = null;
+    setReading(false);
+    reader?.abort();
+  };
   const processFile = (file) => {
     if (!file) return;
+    stopRead();
     const reader = new FileReader();
+    activeReader.current = reader;
+    setReading(true);
+    // the read is over: true when it is still the current one
+    const finish = () => {
+      if (activeReader.current !== reader) return false;
+      activeReader.current = null;
+      setReading(false);
+      return true;
+    };
 
     reader.onerror = (error) => {
+      if (!finish()) return;
       alert(`Error reading file: ${error.message}`);
-      store.setSpreadsheetUploadProgress(0);
-      store.setSpreadsheetFileName("");
-      store.setRawData([]);
-      store.setRawColumns([]);
-      store.setColumnsDef([]);
-      store.setWorksheetInfo(0, [], 0, 0, "");
-      store.setValidationErrors({});
-      store.setValidationWarnings({});
-      store.clearSubmissionErrors();
+      store.resetSpreadsheet();
     };
 
     reader.onload = (e) => {
+      if (!finish()) return;
       try {
         const data = new Uint8Array(e.target.result);
         const workbook = XLSX.read(data, { type: "array" });
@@ -46,10 +77,16 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
 
         const sheetStats = sheetNames.map((name) => {
           const ws = workbook.Sheets[name];
-          const arr = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+          // raw: false reads headers as the cells show them, the same text the
+          // object-mode read below uses for its keys
+          const arr = XLSX.utils.sheet_to_json(ws, {
+            header: 1,
+            defval: "",
+            raw: false,
+          });
           const colCount = arr[0]?.length || 0;
           const rowCount = arr.length - 1;
-          return { name, rowCount, colCount };
+          return { name, rowCount, colCount, header: arr[0] || [] };
         });
 
         const totalRows = sheetStats.reduce((sum, s) => sum + s.rowCount, 0);
@@ -63,18 +100,50 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
           file.name,
         );
 
+        const hit = findHeaderCollision(sheetStats[0]?.header || []);
+        if (hit) {
+          throw new Error(
+            `Columns "${hit[0]}" and "${hit[1]}" are the same field; keep one.`,
+          );
+        }
+
         const firstSheetName = workbook.SheetNames[0];
         const worksheet = workbook.Sheets[firstSheetName];
         const allJsonDataRaw = XLSX.utils.sheet_to_json(worksheet, {
           defval: "",
         });
+        const sourceKeys = Object.keys(allJsonDataRaw[0] || {});
+        const isCsv = file.name.toLowerCase().endsWith(".csv");
+        // keys and IDs are text, never numbers
+        const textKeys = sourceKeys.filter((k) =>
+          TEXT_KEY_COLUMNS.includes(normalizeHeader(k)),
+        );
         // the parser reads a box like "362,285,296,342" as one number with
         // thousands separators (and "00123" as 123); keep the text the cell
-        // shows for box columns that hold text, but leave theta a number
-        const boxKeys = Object.keys(allJsonDataRaw[0] || {}).filter((k) =>
-          TEXT_BOX_SUFFIXES.includes(boxSuffixOf(k)),
+        // shows for box columns that hold text, but leave theta a number.
+        // In an .xlsx, group keys and IDs are also the text the cell shows.
+        const boxKeys = sourceKeys.filter(
+          (k) =>
+            TEXT_BOX_SUFFIXES.includes(boxSuffixOf(k)) ||
+            (!isCsv && textKeys.includes(k)),
         );
-        if (boxKeys.length > 0) {
+        // a whole number past 2^53 (e.g. long millis) loses digits as a JS number: such a
+        // cell keeps its text (the CSV's literal characters, the .xlsx cell's displayed
+        // text) when that text is a whole number
+        const unsafeCells = [];
+        allJsonDataRaw.forEach((row, i) =>
+          Object.keys(row).forEach((k) => {
+            if (isUnsafeInteger(row[k])) unsafeCells.push([i, k]);
+          }),
+        );
+        const keepWholeNumberText = (texts) =>
+          unsafeCells.forEach(([i, k]) => {
+            const text = texts[i]?.[k];
+            if (typeof text === "string" && WHOLE_NUMBER_RE.test(text)) {
+              allJsonDataRaw[i][k] = text;
+            }
+          });
+        if (boxKeys.length > 0 || (!isCsv && unsafeCells.length > 0)) {
           const shown = XLSX.utils.sheet_to_json(worksheet, {
             defval: "",
             raw: false,
@@ -84,246 +153,121 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
               row[k] = shown[i][k];
             }),
           );
+          if (!isCsv) keepWholeNumberText(shown);
         }
-        const allJsonData = allJsonDataRaw.map((row) => {
-          const normalizedRow = {};
-          for (const key in row) {
-            const newKey = key
-              .replace(/Occurrence/g, "Sighting")
-              .replace(/occurrence/g, "sighting");
-            normalizedRow[newKey] = row[key];
+        // A CSV's cells as typed: "1/2/2020" and "01/02/2020", or "007", would otherwise
+        // be read as dates and numbers. Keys and IDs are always taken as typed. Every
+        // other raw cell keeps the parser's value; for the columns that are not numeric,
+        // the typed text of each cell where it differs is kept aside (rawLiteral), and a
+        // grouped row is read with it (store.effectiveRow), so "001" and "1" stay different
+        // values. A CSV with no key or ID column, and no long whole number, is read once,
+        // as before.
+        const literalByRow = []; // source row -> { header: text as typed }
+        if (isCsv && (textKeys.length > 0 || unsafeCells.length > 0)) {
+          const literalBook = XLSX.read(data, { type: "array", raw: true });
+          const literal = XLSX.utils.sheet_to_json(
+            literalBook.Sheets[literalBook.SheetNames[0]],
+            { defval: "", raw: false },
+          );
+          if (literal.length !== allJsonDataRaw.length) {
+            throw new Error("The CSV rows could not be read as typed.");
           }
-          return normalizedRow;
+          keepWholeNumberText(literal);
+          const types = store.groupTypes || {};
+          const typedKeys = sourceKeys.filter((k) => {
+            const name = normalizeHeader(k);
+            return !isNumericField(name, types) && datePrefixOf(name) === null;
+          });
+          const keyColumn = textKeys.find(
+            (k) => normalizeHeader(k) === GROUP_KEY,
+          );
+          allJsonDataRaw.forEach((row, i) => {
+            textKeys.forEach((k) => {
+              row[k] = literal[i][k];
+            });
+            if (!keyColumn) return;
+            const aside = {};
+            typedKeys.forEach((k) => {
+              if (literal[i][k] !== row[k]) {
+                aside[normalizeHeader(k)] = literal[i][k];
+              }
+            });
+            if (Object.keys(aside).length > 0) literalByRow[i] = aside;
+          });
+        }
+        // whitespace-only rows are dropped here, once, so rawData and rawLiteral
+        // stay index-aligned with the source rows the server numbers
+        const kept = allJsonDataRaw
+          .map((row, i) => {
+            const normalizedRow = {};
+            for (const key in row) {
+              const newKey = normalizeHeader(key);
+              normalizedRow[newKey] = row[key];
+            }
+            return { row: normalizedRow, literal: literalByRow[i] };
+          })
+          .filter(({ row }) => hasAnyValue(row));
+        const allJsonData = kept.map(({ row }) => row);
+        const rawLiteral = {};
+        kept.forEach(({ literal }, i) => {
+          if (literal) rawLiteral[i] = literal;
         });
 
-        store.setRawData(allJsonData || []);
-        const processedData = [];
-        let currentIndex = 0;
-
-        const rowKeys = Object.keys(allJsonData[0] || {});
-        store.setRawColumns(rowKeys);
-        // a sheet with box columns keeps every numbered photo slot (no merge, spec 4.6)
+        // a sheet whose rows are all blank still keeps its headers
+        const rowKeys =
+          allJsonData.length > 0
+            ? Object.keys(allJsonData[0])
+            : (sheetStats[0]?.header || [])
+                .map((h) => String(h ?? ""))
+                .filter((h) => h !== "")
+                .map(normalizeHeader);
+        // a sheet with box columns, or with a grouped row, keeps every numbered photo
+        // slot (no merge, spec 4.6); a mixed sheet keeps every row's original slot cells
         const boxed = hasBoxColumns(rowKeys, store.indexableFields);
-        const mediaAssetsCols = boxed ? [] : rowKeys.filter(isPhotoSlotColumn);
+        const grouped = allJsonData.some((r) => groupKeyOf(r) !== null);
+        const mediaAssetsCols =
+          boxed || grouped ? [] : rowKeys.filter(isPhotoSlotColumn);
 
         const remaining = rowKeys
           .filter((k) => !specifiedColumns.includes(k))
           .filter((k) => !removedColumns.includes(k))
           .filter((k) => !mediaAssetsCols.includes(k));
 
+        // dates: one display column per prefix (dateDisplayMapFor, the same mapping the
+        // store derives from rawColumns). The year entries of specifiedColumns are shown
+        // by that map, every other specified column by upload; removedColumns already
+        // hides the other date parts, which stay in the source data.
+        const dateDisplayMap = dateDisplayMapFor(rowKeys);
         const userUploadedCols = new Set(rowKeys);
         const includedSpecified = specifiedColumns.filter((col) =>
-          userUploadedCols.has(col),
+          YEAR_COLUMNS.includes(col)
+            ? col in dateDisplayMap
+            : userUploadedCols.has(col),
         );
-
-        store.setColumnsDef([...includedSpecified, ...remaining]);
+        const columnsDef = [...includedSpecified, ...remaining];
+        const rawColumns = [...rowKeys];
         if (
-          !store.columnsDef.includes("Encounter.mediaAsset0") &&
+          !columnsDef.includes("Encounter.mediaAsset0") &&
           mediaAssetsCols.length > 0
         ) {
-          store.columnsDef.unshift("Encounter.mediaAsset0");
-          store.rawColumns.unshift("Encounter.mediaAsset0");
+          columnsDef.unshift("Encounter.mediaAsset0");
+          rawColumns.unshift("Encounter.mediaAsset0");
         }
 
-        store.applyDynamicValidationRules();
-
-        const formatDate = (year, month, day, hour, minute) => {
-          const pad2 = (s) =>
-            s != null && s !== "" ? String(s).padStart(2, "0") : "";
-
-          const y = String(year);
-          const m = pad2(month);
-          const d = pad2(day);
-          const hh = pad2(hour);
-          const mm = pad2(minute);
-
-          let result = y;
-
-          if ((month != null && month !== "") || (day != null && day !== "")) {
-            result += "-" + m;
-            if (day != null && day !== "") {
-              result += "-" + d;
-            }
-          }
-
-          if (
-            (hour != null && hour !== "") ||
-            (minute != null && minute !== "")
-          ) {
-            result += "T" + hh;
-            if (minute != null && minute !== "") {
-              result += ":" + mm;
-            }
-          }
-
-          return result;
-        };
-
-        const getLatLong = (lat, lon) => {
-          const hasLat = lat !== undefined && lat !== null && lat !== "";
-          const hasLon = lon !== undefined && lon !== null && lon !== "";
-
-          if (hasLat && hasLon) {
-            return `${lat}, ${lon}`;
-          } else if (hasLat) {
-            return `${lat}, `;
-          } else if (hasLon) {
-            return `, ${lon}`;
-          } else {
-            return "";
-          }
-        };
-        const processChunk = () => {
-          const chunk = allJsonData.slice(
-            currentIndex,
-            currentIndex + CHUNK_SIZE,
-          );
-          const normalizedChunk = chunk.map((row) => {
-            const normalizedRow = { ...row };
-            const mediaAssets = mediaAssetsCols
-              .filter((v) => row[v] != null && row[v] !== "")
-              .map((col) => {
-                const mediaAsset =
-                  typeof row[col] === "string"
-                    ? row[col].trim()
-                    : String(row[col] ?? "").trim();
-                return mediaAsset;
-              })
-              .filter((v) => v !== "")
-              .join(", ");
-            if (mediaAssets) {
-              normalizedRow["Encounter.mediaAsset0"] = mediaAssets;
-            }
-
-            const Encounter_decimalLatitude = getLatLong(
-              row["Encounter.decimalLatitude"],
-              row["Encounter.decimalLongitude"],
-            );
-            if (Encounter_decimalLatitude) {
-              normalizedRow["Encounter.decimalLatitude"] =
-                Encounter_decimalLatitude;
-            }
-
-            const Encounter_latitude = getLatLong(
-              row["Encounter.latitude"],
-              row["Encounter.longitude"],
-            );
-            if (Encounter_latitude) {
-              normalizedRow["Encounter.latitude"] = Encounter_latitude;
-            }
-
-            const Sighting_decimalLatitude = getLatLong(
-              row["Sighting.decimalLatitude"],
-              row["Sighting.decimalLongitude"],
-            );
-
-            if (Sighting_decimalLatitude) {
-              normalizedRow["Sighting.decimalLatitude"] =
-                Sighting_decimalLatitude;
-            }
-
-            const formattedEncounterDate = formatDate(
-              row["Encounter.year"] ?? "",
-              row["Encounter.month"] ?? "",
-              row["Encounter.day"] ?? "",
-              row["Encounter.hour"] ?? "",
-              row["Encounter.minutes"] ?? "",
-            );
-            const formattedSightingDate = formatDate(
-              row["Sighting.year"] ?? "",
-              row["Sighting.month"] ?? "",
-              row["Sighting.day"] ?? "",
-              row["Sighting.hour"] ?? "",
-              row["Sighting.minutes"] ?? "",
-            );
-
-            if (
-              formattedEncounterDate &&
-              formattedEncounterDate !== "undefined"
-            ) {
-              normalizedRow["Encounter.year"] = formattedEncounterDate;
-            } else if (
-              formattedSightingDate &&
-              formattedSightingDate !== "undefined"
-            ) {
-              store.columnsDef.splice(1, 0, "Encounter.year");
-              store.rawColumns.splice(1, 0, "Encounter.year");
-              normalizedRow["Encounter.year"] = formattedSightingDate;
-              delete normalizedRow["Sighting.year"];
-              delete normalizedRow["Sighting.month"];
-              delete normalizedRow["Sighting.day"];
-              delete normalizedRow["Sighting.hour"];
-              delete normalizedRow["Sighting.minutes"];
-              store.setColumnsDef(
-                store.columnsDef.filter(
-                  (col) =>
-                    col !== "Sighting.year" &&
-                    col !== "Sighting.month" &&
-                    col !== "Sighting.day" &&
-                    col !== "Sighting.hour" &&
-                    col !== "Sighting.minutes",
-                ),
-              );
-              store.setRawColumns(
-                store.rawColumns.filter(
-                  (col) =>
-                    col !== "Sighting.year" &&
-                    col !== "Sighting.month" &&
-                    col !== "Sighting.day" &&
-                    col !== "Sighting.hour" &&
-                    col !== "Sighting.minutes",
-                ),
-              );
-            }
-            if (
-              formattedEncounterDate &&
-              formattedEncounterDate !== "undefined" &&
-              formattedSightingDate &&
-              formattedSightingDate !== "undefined"
-            ) {
-              normalizedRow["Sighting.year"] = formattedSightingDate;
-            }
-
-            const genus = String(row["Encounter.genus"] ?? "").trim();
-            const specific = String(
-              row["Encounter.specificEpithet"] ?? "",
-            ).trim();
-            const genusCombined = [genus, specific].filter(Boolean).join(" ");
-            if (genusCombined) {
-              normalizedRow["Encounter.genus"] = genusCombined;
-            }
-
-            return normalizedRow;
-          });
-
-          processedData.push(...normalizedChunk);
-          currentIndex += CHUNK_SIZE;
-
-          store.setSpreadsheetUploadProgress(
-            Math.min(100, Math.round((currentIndex / totalRows) * 100)),
-          );
-          if (currentIndex < totalRows) {
-            setTimeout(processChunk, 0);
-          } else {
-            if (store && store.setSpreadsheetData) {
-              store.setSpreadsheetData(processedData);
-              store.revalidate();
-              store.setActiveStep(2);
-            }
-          }
-        };
-        processChunk();
+        // raw rows, typed text and columns together, with progress 100 (the store
+        // derives the grid; the comma-joined photo cell until a row gets a group key)
+        store.setParsedSheet({
+          rawData: allJsonData,
+          rawLiteral,
+          rawColumns,
+          columnsDef,
+          photoSlotsKept: grouped,
+        });
+        store.revalidate();
+        store.setActiveStep(2);
       } catch (error) {
         alert(`Error processing file: ${error.message}`);
-        store.setSpreadsheetUploadProgress(0);
-        store.setSpreadsheetFileName("");
-        store.setRawData([]);
-        store.setRawColumns([]);
-        store.setColumnsDef([]);
-        store.setWorksheetInfo(0, [], 0, 0, "");
-        store.setValidationErrors({});
-        store.setValidationWarnings({});
-        store.clearSubmissionErrors();
+        store.resetSpreadsheet();
       }
     };
     reader.readAsArrayBuffer(file);
@@ -392,7 +336,7 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
         <BulkImportSeeInstructionsButton store={store} />
       </div>
 
-      {store.spreadsheetUploadProgress === 0 ? (
+      {store.spreadsheetUploadProgress === 0 && !reading ? (
         <div
           className={`d-flex 
                 flex-column 
@@ -447,6 +391,7 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
           <div
             id="close-button"
             onClick={() => {
+              stopRead();
               store.resetSpreadsheet();
             }}
             className="position-absolute bg-white rounded-circle d-flex align-items-center justify-content-center shadow-sm border"

@@ -1,7 +1,11 @@
-import { act, renderHook } from "@testing-library/react";
+import React from "react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import BulkImportStore from "../../../pages/BulkImport/BulkImportStore";
-import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
+import { BulkImportSetLocation } from "../../../pages/BulkImport/BulkImportSetLocation";
 import { client } from "../../../api/client";
+import { renderWithProviders } from "../../../utils/utils";
+import { CAPABLE } from "../../../__fixtures__/bulkImportUpload";
+import { setSheet } from "../../../__fixtures__/bulkImportSheet";
 
 jest.mock("@flowjs/flow.js", () =>
   jest.fn().mockImplementation(() => ({
@@ -12,10 +16,44 @@ jest.mock("@flowjs/flow.js", () =>
   })),
 );
 jest.mock("../../../api/client", () => ({ client: { post: jest.fn() } }));
+jest.mock("antd/es/tree-select", () => {
+  const TreeSelect = () => <div data-testid="tree-select" />;
+  TreeSelect.displayName = "TreeSelect";
+  return TreeSelect;
+});
+
+// clicks Start Import on the location step and returns what was posted
+const postOf = async (store) => {
+  client.post.mockReset();
+  client.post.mockResolvedValue({ status: 200, data: {} });
+  store.setSpreadsheetUploadProgress(100);
+  store.revalidate();
+  const view = renderWithProviders(<BulkImportSetLocation store={store} />);
+  const start = screen.getByText(/START_BULK_IMPORT/).closest("button");
+  expect(start).toBeEnabled();
+  await act(async () => {
+    fireEvent.click(start);
+  });
+  view.unmount();
+  expect(client.post).toHaveBeenCalledTimes(1);
+  const { fieldNames, rows } = client.post.mock.calls[0][1];
+  return { fieldNames, at: (r, f) => rows[r][fieldNames.indexOf(f)] };
+};
+
+// the columns and values a valid row needs besides its photos
+const VALID = {
+  "Encounter.year": "2020",
+  "Encounter.genus": "Giraffa giraffa",
+  "Encounter.locationID": "L1",
+};
+const validate = (store, images) => {
+  store.setValidSpecies(["Giraffa giraffa"]);
+  store.setValidLocationIDs(["L1"]);
+  store._uploadedImages = images;
+};
 
 const A0 = "Encounter.mediaAsset0";
 const A2 = "Encounter.mediaAsset2";
-const CAPABLE = ["Encounter.mediaAsset#", "Encounter.mediaAsset#.bbox"];
 
 const boxedStore = (rows, extraCols = []) => {
   const store = new BulkImportStore();
@@ -33,11 +71,16 @@ const boxedStore = (rows, extraCols = []) => {
   store.setIndexableFields(CAPABLE);
   store._columnsDef = cols;
   store._rawColumns = [...cols];
-  store._spreadsheetData = rows.map((r) => ({ ...r }));
-  store._rawData = rows.map((r) => ({ ...r }));
+  setSheet(store, rows);
   store.setValidViewpoints(["left", "right"]);
   store.setMatchableClasses({ "Giraffa giraffa": ["giraffe_whole"] });
   return store;
+};
+
+// the whole-sheet check, run again after the uploaded files change
+const photoCheck = (store) => {
+  store.invalidateValidation();
+  return store.validateSpreadsheet();
 };
 
 describe("BulkImportStore with box columns", () => {
@@ -45,17 +88,15 @@ describe("BulkImportStore with box columns", () => {
     const store = boxedStore([{ [A0]: "a.jpg", [A2]: "c.jpg" }]);
     store._uploadedImages = ["a.jpg"];
     expect(store.missingPhotos).toEqual(["c.jpg"]);
-    const { errors } = store.validateMediaAssetColumnsOnly();
+    const { errors } = photoCheck(store);
     expect(errors[0][A2]).toBe("MISSINGc.jpg");
     expect(errors[0][A0]).toBeUndefined();
   });
 
   test("bare slots and box suffixes are known columns", () => {
     const store = boxedStore([]);
-    expect(store.isDynamicKnownColumn("Encounter.mediaAsset4")).toBe(true);
-    expect(store.isDynamicKnownColumn("Encounter.mediaAsset4.bboxSource")).toBe(
-      true,
-    );
+    expect(store.isKnownColumn("Encounter.mediaAsset4")).toBe(true);
+    expect(store.isKnownColumn("Encounter.mediaAsset4.bboxSource")).toBe(true);
   });
 
   test("box values are checked and blanks pass", () => {
@@ -127,38 +168,41 @@ describe("BulkImportStore with box columns", () => {
     const store = boxedStore([{ [A0]: " a.jpg", [A2]: "c.jpg" }]);
     store._uploadedImages = [" a.jpg", "c.jpg"];
     expect(store.missingPhotos).toEqual([]);
-    expect(store.validateMediaAssetColumnsOnly().errors).toEqual({});
+    const { errors } = photoCheck(store);
+    expect(errors[0]?.[A0]).toBeUndefined();
+    expect(errors[0]?.[A2]).toBeUndefined();
     store._uploadedImages = ["a.jpg", "c.jpg"];
     expect(store.missingPhotos).toEqual([" a.jpg"]);
-    expect(store.validateMediaAssetColumnsOnly().errors[0][A0]).toBe(
-      "MISSING a.jpg",
-    );
+    expect(photoCheck(store).errors[0][A0]).toBe("MISSING a.jpg");
   });
 
-  test("un-boxed missing photos keep the original untrimmed split", () => {
+  test("un-boxed missing photos use the names the row posts", () => {
     const store = new BulkImportStore();
     store._columnsDef = [A0];
-    store._spreadsheetData = [{ [A0]: "a.jpg, b.jpg" }];
+    setSheet(store, [
+      { [A0]: "a.jpg", "Encounter.mediaAsset1": "b.jpg, c.jpg" },
+    ]);
     store._uploadedImages = ["a.jpg", "b.jpg"];
-    expect(store.missingPhotos).toEqual([" b.jpg"]);
+    // the same trimmed comma split as the POST (photoListOf), not " b.jpg"
+    expect(store.missingPhotos).toEqual(["c.jpg"]);
   });
 
   test("a rule left by an earlier un-boxed sheet does not reject bboxSource", () => {
     const store = new BulkImportStore();
     store.setIndexableFields(CAPABLE);
     store._columnsDef = [A0, `${A0}.bboxSource`];
-    store._spreadsheetData = [{ [A0]: "a.jpg", [`${A0}.bboxSource`]: "md-v5" }];
+    setSheet(store, [{ [A0]: "a.jpg", [`${A0}.bboxSource`]: "md-v5" }]);
     store.applyDynamicValidationRules();
     expect(store._validationRules[`${A0}.bboxSource`]).toBeDefined();
 
     store._columnsDef = [A0, `${A0}.bbox`, `${A0}.bboxSource`];
-    store._spreadsheetData = [
+    setSheet(store, [
       {
         [A0]: "a.jpg",
         [`${A0}.bbox`]: "1,1,5,5",
         [`${A0}.bboxSource`]: "md-v5",
       },
-    ];
+    ]);
     store.revalidate();
     expect(store.validationErrors[0]?.[`${A0}.bboxSource`]).toBeUndefined();
   });
@@ -190,36 +234,20 @@ describe("BulkImportStore with box columns", () => {
   test("submit keeps slots and the payload carries them in place", async () => {
     const rows = [
       {
+        ...VALID,
         [A0]: "a.jpg",
         [`${A0}.bbox`]: "1,1,5,5",
         [`${A0}.iaClass`]: "giraffe_whole",
         [A2]: "c.jpg",
         [`${A2}.bbox`]: "2,2,6,6",
       },
-      { [A2]: "d.jpg", [`${A2}.bbox`]: "3,3,7,7" },
+      { ...VALID, [A2]: "d.jpg", [`${A2}.bbox`]: "3,3,7,7" },
     ];
-    const store = boxedStore(rows);
-    store.updateRawFromNormalizedRow();
+    const store = boxedStore(rows, ["Encounter.year", "Encounter.locationID"]);
+    validate(store, ["a.jpg", "c.jpg", "d.jpg"]);
+    const { fieldNames, at } = await postOf(store);
     expect(store.rawData[0]).toMatchObject(rows[0]);
     expect(store.rawData[1]).toMatchObject(rows[1]);
-    expect(store.rawData[1][A0]).toBeUndefined();
-    expect(store.rawColumns).not.toContain("Encounter.mediaAsset1");
-
-    client.post.mockResolvedValue({ status: 200 });
-    const { result } = renderHook(() => usePostBulkImport());
-    await act(() =>
-      result.current.submit(
-        "id",
-        store.rawColumns,
-        store.rawData,
-        "f.csv",
-        [],
-        false,
-        false,
-      ),
-    );
-    const { fieldNames, rows: sent } = client.post.mock.calls[0][1];
-    const at = (r, f) => sent[r][fieldNames.indexOf(f)];
     expect(at(0, A0)).toBe("a.jpg");
     expect(at(0, `${A0}.iaClass`)).toBe("giraffe_whole");
     expect(at(0, A2)).toBe("c.jpg");
@@ -229,15 +257,19 @@ describe("BulkImportStore with box columns", () => {
     expect(fieldNames).not.toContain("Encounter.mediaAsset1");
   });
 
-  test("an un-boxed merged cell is still renumbered", () => {
+  test("an un-boxed merged cell is still posted renumbered", async () => {
     const store = new BulkImportStore();
-    store._columnsDef = [A0];
-    store._rawColumns = [A0];
-    store._spreadsheetData = [{ [A0]: "a.jpg, b.jpg" }];
-    store._rawData = [{ [A0]: "a.jpg", "Encounter.mediaAsset1": "b.jpg" }];
-    store.updateRawFromNormalizedRow();
-    expect(store.rawData[0][A0]).toBe("a.jpg");
-    expect(store.rawData[0]["Encounter.mediaAsset1"]).toBe("b.jpg");
+    const cols = Object.keys(VALID);
+    store._columnsDef = [...cols, A0];
+    store._rawColumns = [...cols, A0, A2];
+    setSheet(store, [{ ...VALID, [A0]: "", [A2]: "a.jpg, b.jpg" }]);
+    validate(store, ["a.jpg", "b.jpg"]);
+    expect(store.isBoxedSheet).toBe(false);
+    const { fieldNames, at } = await postOf(store);
+    expect(fieldNames).toEqual([...cols, A0, A2, "Encounter.mediaAsset1"]);
+    expect(at(0, A0)).toBe("a.jpg");
+    expect(at(0, "Encounter.mediaAsset1")).toBe("b.jpg");
+    expect(at(0, A2)).toBeUndefined();
   });
 
   test("without the site capability box columns stay unknown", () => {
