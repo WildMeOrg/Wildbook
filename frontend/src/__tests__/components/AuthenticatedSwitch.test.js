@@ -53,6 +53,24 @@ jest.mock("../../pages/errorPages/NotFound", () => {
   return NotFoundMock;
 });
 
+jest.mock("../../pages/BulkImport/BulkImport", () => {
+  const BulkImportMock = () => <div>Bulk Import Page</div>;
+  BulkImportMock.displayName = "BulkImport";
+  return BulkImportMock;
+});
+
+jest.mock("../../pages/BulkImport/BulkImportTask", () => {
+  const BulkImportTaskMock = () => <div>Bulk Import Task Page</div>;
+  BulkImportTaskMock.displayName = "BulkImportTask";
+  return BulkImportTaskMock;
+});
+
+jest.mock("../../pages/errorPages/Forbidden", () => {
+  const ForbiddenMock = () => <div>Forbidden Page</div>;
+  ForbiddenMock.displayName = "Forbidden";
+  return ForbiddenMock;
+});
+
 describe("AuthenticatedSwitch", () => {
   beforeEach(() => {
     useGetMe.mockReturnValue({
@@ -95,5 +113,72 @@ describe("AuthenticatedSwitch", () => {
       setHeader: setHeaderMock,
     });
     expect(await screen.findByText("Not Found Page")).toBeInTheDocument();
+  });
+
+  describe("bulk import page", () => {
+    afterEach(() => window.history.pushState({}, "", "/"));
+
+    test("opens for a researcher", async () => {
+      useGetMe.mockReturnValue({
+        data: { username: "r", roles: ["researcher"] },
+      });
+      window.history.pushState({}, "", "/bulk-import");
+      renderComponent({ showAlert: false, setShowAlert: jest.fn() });
+      expect(await screen.findByText("Bulk Import Page")).toBeInTheDocument();
+    });
+
+    test("is forbidden without the researcher or admin role", async () => {
+      useGetMe.mockReturnValue({
+        data: { username: "o", roles: ["orgAdmin"] },
+      });
+      window.history.pushState({}, "", "/bulk-import");
+      renderComponent({ showAlert: false, setShowAlert: jest.fn() });
+      expect(await screen.findByText("Forbidden Page")).toBeInTheDocument();
+      expect(screen.queryByText("Bulk Import Page")).not.toBeInTheDocument();
+    });
+
+    test("shows nothing while the user's roles load, then the page", async () => {
+      useGetMe.mockReturnValue({ data: undefined, isLoading: true });
+      window.history.pushState({}, "", "/bulk-import");
+      const { rerender } = renderComponent({
+        showAlert: false,
+        setShowAlert: jest.fn(),
+      });
+      expect(screen.queryByText("Forbidden Page")).not.toBeInTheDocument();
+      expect(screen.queryByText("Bulk Import Page")).not.toBeInTheDocument();
+      useGetMe.mockReturnValue({
+        data: { username: "r", roles: ["admin"] },
+        isLoading: false,
+      });
+      rerender(
+        <BrowserRouter>
+          <AuthenticatedSwitch showAlert={false} setShowAlert={jest.fn()} />
+        </BrowserRouter>,
+      );
+      expect(await screen.findByText("Bulk Import Page")).toBeInTheDocument();
+      expect(screen.queryByText("Forbidden Page")).not.toBeInTheDocument();
+    });
+
+    test("shows the page when the user's roles cannot be loaded", async () => {
+      useGetMe.mockReturnValue({
+        data: undefined,
+        isLoading: false,
+        error: "Request failed",
+      });
+      window.history.pushState({}, "", "/bulk-import");
+      renderComponent({ showAlert: false, setShowAlert: jest.fn() });
+      expect(await screen.findByText("Bulk Import Page")).toBeInTheDocument();
+    });
+
+    test("leaves the task page to the server's per-task checks", async () => {
+      useGetMe.mockReturnValue({
+        data: { username: "o", roles: ["orgAdmin"] },
+      });
+      window.history.pushState({}, "", "/bulk-import-task?id=x");
+      renderComponent({ showAlert: false, setShowAlert: jest.fn() });
+      expect(
+        await screen.findByText("Bulk Import Task Page"),
+      ).toBeInTheDocument();
+    });
   });
 });
