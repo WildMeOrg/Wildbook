@@ -120,6 +120,8 @@ export default function ApiAccessPage() {
 
       {canManageServiceKeys(me) && (
         <ServiceKeysPanel
+          // a change of user or role starts the form again with the right default
+          key={`${username}:${readAsCreatorByDefault(me)}`}
           username={username}
           readAsDefault={readAsCreatorByDefault(me)}
         />

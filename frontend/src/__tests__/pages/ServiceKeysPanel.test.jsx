@@ -3,6 +3,7 @@ import { IntlProvider } from "react-intl";
 import messages from "../../locale/en.json";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import ApiAccessPage from "../../pages/ApiAccess/ApiAccessPage";
+import { readAsCreatorByDefault } from "../../pages/ApiAccess/ServiceKeysPanel";
 
 let mockMe = { data: { username: "alice", roles: ["admin"] } };
 jest.mock("../../models/auth/users/useGetMe", () => () => mockMe);
@@ -328,6 +329,23 @@ describe("ServiceKeysPanel", () => {
 
   it("readAsCreatorTickedByDefaultForOrgAdmin", async () => {
     mockMe = { data: { username: "alice", roles: ["orgAdmin"] } };
+    await openPanel();
+    const box = () => screen.getByLabelText(messages.API_SERVICE_KEY_READ_AS_CREATOR);
+    expect(box()).toBeChecked();
+    // still ticked when data:read is dropped and re-added
+    fireEvent.click(screen.getByLabelText("data:read"));
+    fireEvent.click(screen.getByLabelText("data:read"));
+    expect(box()).toBeChecked();
+    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "new" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create service key" }));
+    await enterPassword();
+    await screen.findByText("wbsvc_k2.SECRETVALUE");
+    const body = JSON.parse(fetchMock.mock.calls.find(([, o]) => o.method === "POST")[1].body);
+    expect(body.readAsCreator).toBe(true);
+  });
+
+  it("orgAdminUntickIsKeptUntilTheKeyIsMade", async () => {
+    mockMe = { data: { username: "alice", roles: ["orgAdmin"] } };
     installFetch({
       orgs: [
         { id: "o1", name: "Org One" },
@@ -336,40 +354,77 @@ describe("ServiceKeysPanel", () => {
     });
     await openPanel();
     const box = () => screen.getByLabelText(messages.API_SERVICE_KEY_READ_AS_CREATOR);
-    expect(box()).toBeChecked();
-    // an unticked box comes back ticked after a scope or organization change
     fireEvent.click(box());
+    expect(box()).not.toBeChecked();
+    // neither a scope change nor an organization change ticks it again
     fireEvent.click(screen.getByLabelText("data:read"));
     fireEvent.click(screen.getByLabelText("data:read"));
-    expect(box()).toBeChecked();
-    fireEvent.click(box());
+    expect(box()).not.toBeChecked();
     fireEvent.change(screen.getByLabelText("Organization"), { target: { value: "o2" } });
-    await waitFor(() => expect(box()).toBeChecked());
-    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "new" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create service key" }));
-    await enterPassword();
-    await screen.findByText("wbsvc_k2.SECRETVALUE");
-    const body = JSON.parse(fetchMock.mock.calls.find(([, o]) => o.method === "POST")[1].body);
-    expect(body.readAsCreator).toBe(true);
-    expect(box()).toBeChecked();
-  });
-
-  it("orgAdminCanUntickReadAsCreator", async () => {
-    mockMe = { data: { username: "alice", roles: ["orgAdmin"] } };
-    await openPanel();
-    fireEvent.click(screen.getByLabelText(messages.API_SERVICE_KEY_READ_AS_CREATOR));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/o2/"))).toBe(true),
+    );
+    expect(box()).not.toBeChecked();
     fireEvent.change(screen.getByLabelText("Label"), { target: { value: "new" } });
     fireEvent.click(screen.getByRole("button", { name: "Create service key" }));
     await enterPassword();
     await screen.findByText("wbsvc_k2.SECRETVALUE");
     const body = JSON.parse(fetchMock.mock.calls.find(([, o]) => o.method === "POST")[1].body);
     expect(body.readAsCreator).toBe(false);
+    // the next key starts from the default again
+    expect(box()).toBeChecked();
+  });
+
+  it("orgAdminSubmissionsOnlyKeyDoesNotReadAsCreator", async () => {
+    mockMe = { data: { username: "alice", roles: ["orgAdmin"] } };
+    await openPanel();
+    fireEvent.click(screen.getByLabelText("data:read"));
+    fireEvent.click(screen.getByLabelText("submissions:read"));
+    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "new" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create service key" }));
+    await enterPassword();
+    await screen.findByText("wbsvc_k2.SECRETVALUE");
+    const body = JSON.parse(fetchMock.mock.calls.find(([, o]) => o.method === "POST")[1].body);
+    expect(body).toEqual({
+      label: "new",
+      scopes: ["submissions:read"],
+      days: 90,
+      readAsCreator: false,
+    });
   });
 
   it("readAsCreatorUntickedByDefaultForSiteAdmin", async () => {
     mockMe = { data: { username: "alice", roles: ["admin", "orgAdmin"] } };
     await openPanel();
     expect(screen.getByLabelText(messages.API_SERVICE_KEY_READ_AS_CREATOR)).not.toBeChecked();
+  });
+
+  it("readAsDefaultFollowsARoleChange", async () => {
+    mockMe = { data: { username: "alice", roles: ["orgAdmin"] } };
+    // a new element each time: React skips a rerender of the identical one
+    const page = () => (
+      <IntlProvider locale="en" messages={messages}>
+        <ApiAccessPage />
+      </IntlProvider>
+    );
+    const { rerender } = render(page());
+    // the roles are refetched and the user turns out to be a site administrator
+    mockMe = { data: { username: "alice", roles: ["admin", "orgAdmin"] } };
+    rerender(page());
+    fireEvent.click(screen.getByRole("button", { name: "Manage service keys" }));
+    await enterPassword();
+    await screen.findByText("ingest");
+    expect(screen.getByLabelText(messages.API_SERVICE_KEY_READ_AS_CREATOR)).not.toBeChecked();
+  });
+
+  it("readAsCreatorByDefaultOnlyForOrgAdminsWhoAreNotSiteAdmins", () => {
+    const roles = (r) => ({ data: { roles: r } });
+    expect(readAsCreatorByDefault(roles(["orgAdmin"]))).toBe(true);
+    expect(readAsCreatorByDefault(roles(["admin", "orgAdmin"]))).toBe(false);
+    expect(readAsCreatorByDefault(roles(["admin"]))).toBe(false);
+    expect(readAsCreatorByDefault(roles(["researcher"]))).toBe(false);
+    expect(readAsCreatorByDefault(roles([]))).toBe(false);
+    expect(readAsCreatorByDefault(undefined)).toBe(false);
   });
 
   it("readsAsColumn", async () => {

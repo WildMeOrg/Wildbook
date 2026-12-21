@@ -27,7 +27,9 @@ export function canManageServiceKeys(me) {
 // not a member of the organization, so they have to tick it themselves.
 export function readAsCreatorByDefault(me) {
   const roles = me?.data?.roles || me?.roles;
-  return Array.isArray(roles) && !roles.includes("admin");
+  return (
+    Array.isArray(roles) && roles.includes("orgAdmin") && !roles.includes("admin")
+  );
 }
 
 const fmt = (ms) => (ms ? new Date(ms).toLocaleString() : "-");
@@ -154,8 +156,9 @@ export default function ServiceKeysPanel({ username, readAsDefault = false }) {
     setCreated(null);
     setError(null);
     setKeys([]);
-    // the read-as choice is per key and per organization: back to the default
-    setReadAsCreator(readAsDefault);
+    // a tick does not carry over to another organization, it goes back to the
+    // default; a deliberate untick is kept until the key is made or the panel closed
+    setReadAsCreator((cur) => cur && readAsDefault);
     try {
       await refresh(auth, id);
     } catch (err) {
@@ -204,8 +207,9 @@ export default function ServiceKeysPanel({ username, readAsDefault = false }) {
   };
 
   const toggleScope = (s) => {
-    // dropping data:read withdraws the read-as choice; re-adding it starts at the default
-    if (s === "data:read") setReadAsCreator(readAsDefault);
+    // dropping data:read withdraws a tick: re-adding it starts at the default,
+    // but a deliberate untick is kept
+    if (s === "data:read") setReadAsCreator((cur) => cur && readAsDefault);
     setScopes((cur) =>
       cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s],
     );

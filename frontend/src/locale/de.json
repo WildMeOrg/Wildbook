@@ -908,7 +908,7 @@
   "API_SERVICE_KEY_READS_AS_CREATOR": "Ersteller",
   "API_SERVICE_KEY_READS_AS_SERVICE": "Dienstkonto",
   "API_SERVICE_KEY_READ_AS_CREATOR": "Daten mit meinen Zugriffsrechten lesen",
-  "API_SERVICE_KEY_READ_AS_CREATOR_HELP": "Die data:read-Tokens des Schlüssels sehen genau das, was Sie sehen können. Wenn Sie Website-Administrator sind, sind das alle Daten dieses Wildbooks. Der Schlüssel funktioniert nicht mehr, wenn Sie die Organisation verlassen, und Sie können ihn jederzeit selbst widerrufen. Ohne diese Option liest der Schlüssel nur öffentliche Daten und die mit ihm eingereichten Daten.",
+  "API_SERVICE_KEY_READ_AS_CREATOR_HELP": "Die data:read-Tokens des Schlüssels sehen genau das, was Sie sehen können, einschließlich Daten, die von außerhalb dieser Organisation mit Ihnen geteilt wurden. Wenn Sie Website-Administrator sind, sind das alle Daten dieses Wildbooks. Der Schlüssel funktioniert nicht mehr, wenn Sie die Organisation verlassen, und Sie können ihn jederzeit selbst widerrufen. Ohne diese Option liest der Schlüssel nur öffentliche Daten und die mit ihm eingereichten Daten.",
   "API_SERVICE_KEY_READ_AS_NOT_MEMBER": "Sie müssen direktes Mitglied dieser Organisation sein, um einen Schlüssel zu erstellen, der mit Ihren Zugriffsrechten liest.",
   "API_MY_READ_AS_KEYS": "Schlüssel, die mit Ihren Zugriffsrechten lesen",
   "API_MY_READ_AS_KEYS_INTRO": "Diese Dienstschlüssel lesen Daten mit Ihren Zugriffsrechten. Sie können sie hier widerrufen, auch wenn Sie die Organisation nicht mehr verwalten.",
