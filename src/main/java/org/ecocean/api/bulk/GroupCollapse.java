@@ -105,20 +105,23 @@ public final class GroupCollapse {
         }
     }
 
-    // one group's agreed encounter ID (lowercase) and the cells that supplied it; the merged row
-    // and raw map are kept so a failure can drop the ID from them
+    // an encounter ID (lowercase) and the cells that supplied it: a group's agreed ID, or an
+    // ungrouped row's. The merged row and raw map, and the name the ID has in them, are kept so a
+    // failure can drop the ID from them
     static final class GroupId {
         final String id;
-        final List<Entry> cells;
+        final List<GroupedRows.Cell> cells;
         final Map<String, Object> merged;
         final Map<String, Object> raw;
+        final String field;
 
-        GroupId(String id, List<Entry> cells, Map<String, Object> merged,
-            Map<String, Object> raw) {
+        GroupId(String id, List<GroupedRows.Cell> cells, Map<String, Object> merged,
+            Map<String, Object> raw, String field) {
             this.id = id;
             this.cells = cells;
             this.merged = merged;
             this.raw = raw;
+            this.field = field;
         }
     }
 
@@ -231,7 +234,7 @@ public final class GroupCollapse {
         }
 
         // 6. encounter IDs: unique across groups and ungrouped rows, and unused in the database
-        checkEncounterIds(st, members, grouped, mergedRows);
+        checkEncounterIds(st, members, grouped, mergedRows, mergedRaw);
 
         // 8. issues and warnings in (row, field) order
         Comparator<GroupedRows.Issue> byCell = Comparator.comparingInt(
@@ -266,106 +269,89 @@ public final class GroupCollapse {
 
     private static final String ID_FAMILY = "Encounter.id";
 
-    // a grouped ID that is no longer usable: the issue went on its source cells, and the merged
-    // row loses the value (as for any other poisoned name)
+    // an ID that is no longer usable: the issue goes on its source cells, and the merged row
+    // loses the value (as for any other poisoned name)
     private static void failId(State st, GroupId gid, String message, String type, String code) {
-        for (Entry e : gid.cells)
-            st.issue(e.cell.row, e.cell.field, new BulkValidatorException(message, code, type,
-                e.cell.field));
-        gid.merged.remove(ID_FAMILY);
-        gid.raw.remove(ID_FAMILY);
+        for (GroupedRows.Cell c : gid.cells)
+            st.issue(c.row, c.field, new BulkValidatorException(message, code, type, c.field));
+        gid.merged.remove(gid.field);
+        gid.raw.remove(gid.field);
     }
 
     /**
-     * Encounter IDs. A grouped ID (lowercase, already canonical) belongs to one group and to no
-     * ungrouped row (compared lowercased, the row's value left as typed). No ID, grouped or not,
-     * may already be in the database: an import only creates encounters. A grouped cell that
-     * already holds an Issue, or an ungrouped cell that already holds an error, gets no second
-     * one. An ungrouped row's unusable ID becomes that cell's error in its merged map, so it is
-     * reported (and tolerated) as any other ungrouped error, and is never handed to the importer.
+     * Encounter IDs. Grouped IDs (lowercase, already canonical): one group each, none shared with
+     * an ungrouped row's ID (compared lowercased, the row's value left as typed). Every supplied
+     * ID, grouped or ungrouped, must not already be in the database. A cell that already holds an
+     * Issue is never given a second one.
      */
     private static void checkEncounterIds(State st, List<List<Integer> > members,
-        Set<Integer> grouped, List<Map<String, Object> > mergedRows) {
-        Map<String, List<GroupedRows.Cell> > ungroupedUse =
-            new HashMap<String, List<GroupedRows.Cell> >();
-        // an ungrouped row's validated ID values (lowercased), as the importer would read them
-        Map<String, List<GroupedRows.Cell> > ungroupedIds =
-            new LinkedHashMap<String, List<GroupedRows.Cell> >();
-        Map<Integer, Map<String, Object> > ungroupedMerged =
-            new HashMap<Integer, Map<String, Object> >();
+        Set<Integer> grouped, List<Map<String, Object> > mergedRows,
+        List<Map<String, Object> > mergedRaw) {
+        Set<String> conflicted = new HashSet<String>();
+        List<GroupId> live = new ArrayList<GroupId>();
+        if (!st.groupIds.isEmpty()) {
+            Map<String, List<GroupedRows.Cell> > ungroupedUse =
+                new HashMap<String, List<GroupedRows.Cell> >();
+            for (int m = 0; m < members.size(); m++) {
+                if (grouped.contains(m)) continue;
+                int r = members.get(m).get(0);
+                JSONObject row = st.rows.get(r);
+                for (String k : new TreeSet<String>(row.keySet())) {
+                    if (!ID_FAMILY.equals(BulkValidator.canonicalFieldName(k)) ||
+                        isAbsent(row.opt(k)))
+                        continue;
+                    ungroupedUse.computeIfAbsent(row.get(k).toString().toLowerCase(),
+                        x -> new ArrayList<GroupedRows.Cell>()).add(new GroupedRows.Cell(r, k));
+                }
+            }
+            Map<String, Integer> groupsUsing = new HashMap<String, Integer>();
+            for (GroupId gid : st.groupIds) groupsUsing.merge(gid.id, 1, Integer::sum);
+            for (GroupId gid : st.groupIds) {
+                if ((groupsUsing.get(gid.id) > 1) || ungroupedUse.containsKey(gid.id)) {
+                    failId(st, gid, "this Encounter ID is also used by another group or row",
+                        BulkValidatorException.TYPE_GROUP_CONFLICT,
+                        ApiException.ERROR_RETURN_CODE_INVALID);
+                    conflicted.add(gid.id);
+                } else {
+                    live.add(gid);
+                }
+            }
+            for (String id : conflicted) {
+                for (GroupedRows.Cell c : ungroupedUse.getOrDefault(id,
+                    Collections.<GroupedRows.Cell>emptyList()))
+                    st.issue(c.row, c.field, new BulkValidatorException(
+                        "this Encounter ID is also used by a group of rows",
+                        ApiException.ERROR_RETURN_CODE_INVALID,
+                        BulkValidatorException.TYPE_GROUP_CONFLICT, c.field));
+            }
+        }
+        // and every ungrouped row's ID that passed validation (a malformed one is already an
+        // error in its merged row) and is not already reported as a conflict
         for (int m = 0; m < members.size(); m++) {
             if (grouped.contains(m)) continue;
             int r = members.get(m).get(0);
-            JSONObject row = st.rows.get(r);
-            Map<String, Object> merged = mergedRows.get(m);
-            ungroupedMerged.put(r, merged);
-            for (String k : new TreeSet<String>(row.keySet())) {
-                if (!ID_FAMILY.equals(BulkValidator.canonicalFieldName(k)) || isAbsent(row.opt(k)))
-                    continue;
-                ungroupedUse.computeIfAbsent(row.get(k).toString().toLowerCase(),
-                    x -> new ArrayList<GroupedRows.Cell>()).add(new GroupedRows.Cell(r, k));
-                Object v = merged.get(k);
-                if (!(v instanceof BulkValidator)) continue;
-                String id = ((BulkValidator)v).getValueString();
-                if ((id == null) || id.trim().isEmpty()) continue;
-                ungroupedIds.computeIfAbsent(id.toLowerCase(),
-                    x -> new ArrayList<GroupedRows.Cell>()).add(new GroupedRows.Cell(r, k));
+            Map<String, Object> values = st.sourceValues.get(r);
+            if (values == null) continue;
+            for (String k : new TreeSet<String>(values.keySet())) {
+                if (!ID_FAMILY.equals(BulkValidator.canonicalFieldName(k))) continue;
+                String id = values.get(k).toString().toLowerCase();
+                if (conflicted.contains(id)) continue;
+                live.add(new GroupId(id, List.of(new GroupedRows.Cell(r, k)), mergedRows.get(m),
+                    mergedRaw.get(m), k));
             }
         }
-        if (st.groupIds.isEmpty() && ungroupedIds.isEmpty()) return;
-        Map<String, Integer> groupsUsing = new HashMap<String, Integer>();
-        for (GroupId gid : st.groupIds) groupsUsing.merge(gid.id, 1, Integer::sum);
-
-        Set<String> conflicted = new HashSet<String>();
-        List<GroupId> live = new ArrayList<GroupId>();
-        for (GroupId gid : st.groupIds) {
-            if ((groupsUsing.get(gid.id) > 1) || ungroupedUse.containsKey(gid.id)) {
-                failId(st, gid, "this Encounter ID is also used by another group or row",
-                    BulkValidatorException.TYPE_GROUP_CONFLICT,
-                    ApiException.ERROR_RETURN_CODE_INVALID);
-                conflicted.add(gid.id);
-            } else {
-                live.add(gid);
-            }
-        }
-        Set<GroupedRows.Cell> conflictCells = new HashSet<GroupedRows.Cell>();
-        for (String id : conflicted) {
-            for (GroupedRows.Cell c : ungroupedUse.getOrDefault(id,
-                Collections.<GroupedRows.Cell>emptyList())) {
-                st.issue(c.row, c.field, new BulkValidatorException(
-                    "this Encounter ID is also used by a group of rows",
-                    ApiException.ERROR_RETURN_CODE_INVALID,
-                    BulkValidatorException.TYPE_GROUP_CONFLICT, c.field));
-                conflictCells.add(c);
-            }
-        }
-        // the ungrouped cells still to check, by lowercased ID
-        Map<String, List<GroupedRows.Cell> > ungroupedLive =
-            new LinkedHashMap<String, List<GroupedRows.Cell> >();
-        for (Map.Entry<String, List<GroupedRows.Cell> > e : ungroupedIds.entrySet()) {
-            for (GroupedRows.Cell c : e.getValue()) {
-                if (conflictCells.contains(c)) continue;
-                ungroupedLive.computeIfAbsent(e.getKey(),
-                    x -> new ArrayList<GroupedRows.Cell>()).add(c);
-            }
-        }
-        if (live.isEmpty() && ungroupedLive.isEmpty()) return;
+        if (live.isEmpty()) return;
 
         Set<String> lookup = new LinkedHashSet<String>();
         for (GroupId gid : live) lookup.add(gid.id);
-        lookup.addAll(ungroupedLive.keySet());
         Set<String> inUse;
         try {
             inUse = BulkImportUtil.encounterIdsInUse(lookup, st.sh);
         } catch (Exception ex) {
-            String msg = "Could not check whether this Encounter ID is available";
             for (GroupId gid : live)
-                failId(st, gid, msg, BulkValidatorException.TYPE_INVALID_VALUE,
+                failId(st, gid, "Could not check whether this Encounter ID is available",
+                    BulkValidatorException.TYPE_INVALID_VALUE,
                     ApiException.ERROR_RETURN_CODE_INVALID);
-            for (List<GroupedRows.Cell> cells : ungroupedLive.values())
-                for (GroupedRows.Cell c : cells)
-                    failUngroupedId(ungroupedMerged.get(c.row), c.field, msg,
-                        BulkValidatorException.TYPE_INVALID_VALUE);
             return;
         }
         for (GroupId gid : live) {
@@ -374,20 +360,6 @@ public final class GroupCollapse {
                     BulkValidatorException.TYPE_ID_UNAVAILABLE,
                     ApiException.ERROR_RETURN_CODE_INVALID);
         }
-        for (Map.Entry<String, List<GroupedRows.Cell> > e : ungroupedLive.entrySet()) {
-            if (!inUse.contains(e.getKey())) continue;
-            for (GroupedRows.Cell c : e.getValue())
-                failUngroupedId(ungroupedMerged.get(c.row), c.field, "Encounter ID unavailable",
-                    BulkValidatorException.TYPE_ID_UNAVAILABLE);
-        }
-    }
-
-    // an ungrouped row's unusable ID: the cell's validated value is replaced by its error, in
-    // place, so the row reports it where the value was and the importer never reads it
-    private static void failUngroupedId(Map<String, Object> merged, String field, String message,
-        String type) {
-        merged.put(field, new BulkValidatorException(message,
-            ApiException.ERROR_RETURN_CODE_INVALID, type, field));
     }
 
     private static void collapseGroup(State st, List<Integer> rows, Map<String, Object> merged,
@@ -625,8 +597,12 @@ public final class GroupCollapse {
             bad = true;
         }
         // a group with a poisoned ID cell skips the ID checks: that group already fails
-        if (isId && !bad && !valid.isEmpty())
-            st.groupIds.add(new GroupId(distinct.iterator().next(), valid, merged, raw));
+        if (isId && !bad && !valid.isEmpty()) {
+            List<GroupedRows.Cell> idCells = new ArrayList<GroupedRows.Cell>();
+            for (Entry e : valid) idCells.add(e.cell);
+            st.groupIds.add(new GroupId(distinct.iterator().next(), idCells, merged, raw,
+                ID_FAMILY));
+        }
         for (Entry e : entries) {
             String name = emitName(e.cell.field);
             if (bad) {

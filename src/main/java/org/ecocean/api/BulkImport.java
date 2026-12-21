@@ -51,9 +51,10 @@ public class BulkImport extends ApiBase {
     }
 
     /**
-     * Starting a bulk import takes the researcher or admin role. Viewing and deleting tasks also
-     * allows an orgAdmin, who manages the imports of their organization's members; the existing
-     * per-task checks still apply on top of this.
+     * Starting a bulk import takes the researcher or admin role. Deleting one also allows an
+     * orgAdmin, who manages the imports of their organization's members; the per-task check still
+     * applies on top. Reading (GET) takes no role: the per-task checks decide, and pages open to
+     * every logged-in user, such as the encounter search filters, load the caller's own list.
      */
     static boolean canCreateImports(User user, Shepherd myShepherd) {
         return (user != null) && (user.isAdmin(myShepherd) ||
@@ -90,10 +91,6 @@ public class BulkImport extends ApiBase {
                 response.setStatus(401);
                 response.setHeader("Content-Type", "application/json");
                 response.getWriter().write("{\"success\": false}");
-                return;
-            }
-            if (!canManageImports(currentUser, myShepherd)) {
-                writeForbidden(response, new JSONObject("{\"success\": false}"));
                 return;
             }
             boolean isAdmin = currentUser.isAdmin(myShepherd); // only compute once

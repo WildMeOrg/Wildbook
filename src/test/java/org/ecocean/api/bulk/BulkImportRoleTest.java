@@ -30,7 +30,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
-/** Starting a bulk import takes researcher or admin; viewing and deleting also allow orgAdmin. */
+/** Starting a bulk import takes researcher or admin; deleting also allows orgAdmin; reading takes no role. */
 class BulkImportRoleTest {
     static final String TASK_URI = "/api/v3/bulk-import/00000000-0000-0000-0000-000000000000";
     PersistenceManagerFactory mockPMF;
@@ -129,20 +129,21 @@ class BulkImportRoleTest {
         }
     }
 
-    @Test void getWithoutAnyRoleIs403()
+    @Test void getWithoutAnyRoleIsLeftToTheTaskChecks()
     throws Exception {
         when(mockRequest.getRequestURI()).thenReturn(TASK_URI);
-        JSONObject out = run(userWith(), "GET");
-        verify(mockResponse).setStatus(403);
-        assertFalse(out.getBoolean("success"));
+        run(userWith(), "GET");
+        verify(mockResponse).setStatus(404); // no such task: nothing refused it before the lookup
+        verify(mockResponse, never()).setStatus(403);
     }
 
-    @Test void getAsOrgAdminPassesTheRoleCheck()
+    // the encounter search filters load this for every logged-in user, retrying until it succeeds
+    @Test void sourceNamesWithoutAnyRoleIs200()
     throws Exception {
-        when(mockRequest.getRequestURI()).thenReturn(TASK_URI);
-        run(userWith("orgAdmin"), "GET");
-        verify(mockResponse).setStatus(404); // no such task: past the role check
-        verify(mockResponse, never()).setStatus(403);
+        when(mockRequest.getRequestURI()).thenReturn("/api/v3/bulk-import/sourceNames");
+        JSONObject out = run(userWith(), "GET");
+        verify(mockResponse).setStatus(200);
+        assertEquals(0, out.getJSONArray("sourceNames").length());
     }
 
     @Test void deleteWithoutAnyRoleIs403AndDeletesNothing()
