@@ -21,9 +21,18 @@ export function canManageServiceKeys(me) {
   return Array.isArray(roles) && (roles.includes("admin") || roles.includes("orgAdmin"));
 }
 
+// Whether a new key starts with "read data with my access" ticked. Organization
+// admins expect a key to see what they see, so for them it is the default. A
+// site administrator's access is every record on the site, and they are often
+// not a member of the organization, so they have to tick it themselves.
+export function readAsCreatorByDefault(me) {
+  const roles = me?.data?.roles || me?.roles;
+  return Array.isArray(roles) && !roles.includes("admin");
+}
+
 const fmt = (ms) => (ms ? new Date(ms).toLocaleString() : "-");
 
-export default function ServiceKeysPanel({ username }) {
+export default function ServiceKeysPanel({ username, readAsDefault = false }) {
   const intl = useIntl();
   const t = (id, values) => intl.formatMessage({ id }, values);
 
@@ -38,7 +47,7 @@ export default function ServiceKeysPanel({ username }) {
   const [label, setLabel] = useState("");
   const [scopes, setScopes] = useState(["data:read"]);
   const [days, setDays] = useState(String(DEFAULT_DAYS));
-  const [readAsCreator, setReadAsCreator] = useState(false);
+  const [readAsCreator, setReadAsCreator] = useState(readAsDefault);
 
   // pending = {run(authObj)} while the password prompt is open
   const [pending, setPending] = useState(null);
@@ -76,7 +85,7 @@ export default function ServiceKeysPanel({ username }) {
     setLabel("");
     setScopes(["data:read"]);
     setDays(String(DEFAULT_DAYS));
-    setReadAsCreator(false);
+    setReadAsCreator(readAsDefault);
   };
 
   const askPassword = (run) => {
@@ -145,8 +154,8 @@ export default function ServiceKeysPanel({ username }) {
     setCreated(null);
     setError(null);
     setKeys([]);
-    // consent to read with one's own access is per key and per organization
-    setReadAsCreator(false);
+    // the read-as choice is per key and per organization: back to the default
+    setReadAsCreator(readAsDefault);
     try {
       await refresh(auth, id);
     } catch (err) {
@@ -168,7 +177,7 @@ export default function ServiceKeysPanel({ username }) {
       setCreated(res);
       setError(null);
       setLabel("");
-      setReadAsCreator(false);
+      setReadAsCreator(readAsDefault);
       return () => refresh(creds, orgId);
     });
   };
@@ -195,8 +204,8 @@ export default function ServiceKeysPanel({ username }) {
   };
 
   const toggleScope = (s) => {
-    // dropping data:read withdraws the read-as choice; re-adding it starts unticked
-    if (s === "data:read") setReadAsCreator(false);
+    // dropping data:read withdraws the read-as choice; re-adding it starts at the default
+    if (s === "data:read") setReadAsCreator(readAsDefault);
     setScopes((cur) =>
       cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s],
     );

@@ -326,6 +326,52 @@ describe("ServiceKeysPanel", () => {
     await waitFor(() => expect(box()).not.toBeChecked());
   });
 
+  it("readAsCreatorTickedByDefaultForOrgAdmin", async () => {
+    mockMe = { data: { username: "alice", roles: ["orgAdmin"] } };
+    installFetch({
+      orgs: [
+        { id: "o1", name: "Org One" },
+        { id: "o2", name: "Org Two" },
+      ],
+    });
+    await openPanel();
+    const box = () => screen.getByLabelText(messages.API_SERVICE_KEY_READ_AS_CREATOR);
+    expect(box()).toBeChecked();
+    // an unticked box comes back ticked after a scope or organization change
+    fireEvent.click(box());
+    fireEvent.click(screen.getByLabelText("data:read"));
+    fireEvent.click(screen.getByLabelText("data:read"));
+    expect(box()).toBeChecked();
+    fireEvent.click(box());
+    fireEvent.change(screen.getByLabelText("Organization"), { target: { value: "o2" } });
+    await waitFor(() => expect(box()).toBeChecked());
+    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "new" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create service key" }));
+    await enterPassword();
+    await screen.findByText("wbsvc_k2.SECRETVALUE");
+    const body = JSON.parse(fetchMock.mock.calls.find(([, o]) => o.method === "POST")[1].body);
+    expect(body.readAsCreator).toBe(true);
+    expect(box()).toBeChecked();
+  });
+
+  it("orgAdminCanUntickReadAsCreator", async () => {
+    mockMe = { data: { username: "alice", roles: ["orgAdmin"] } };
+    await openPanel();
+    fireEvent.click(screen.getByLabelText(messages.API_SERVICE_KEY_READ_AS_CREATOR));
+    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "new" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create service key" }));
+    await enterPassword();
+    await screen.findByText("wbsvc_k2.SECRETVALUE");
+    const body = JSON.parse(fetchMock.mock.calls.find(([, o]) => o.method === "POST")[1].body);
+    expect(body.readAsCreator).toBe(false);
+  });
+
+  it("readAsCreatorUntickedByDefaultForSiteAdmin", async () => {
+    mockMe = { data: { username: "alice", roles: ["admin", "orgAdmin"] } };
+    await openPanel();
+    expect(screen.getByLabelText(messages.API_SERVICE_KEY_READ_AS_CREATOR)).not.toBeChecked();
+  });
+
   it("readsAsColumn", async () => {
     keysState = [
       { ...KEY, readAsCreator: true },
