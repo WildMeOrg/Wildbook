@@ -555,7 +555,9 @@ class BulkApiPostTest {
                  when(mock.getOrCreateOccurrence(null)).thenReturn(occurrence);
              });
              MockedStatic<UploadedFiles> files = mockStatic(UploadedFiles.class);
-             MockedStatic<org.ecocean.media.MediaAsset> media = mockStatic(org.ecocean.media.MediaAsset.class)) {
+             MockedStatic<org.ecocean.media.MediaAsset> media = mockStatic(org.ecocean.media.MediaAsset.class);
+             MockedStatic<BulkImportUtil> bulkUtil = mockStatic(BulkImportUtil.class, CALLS_REAL_METHODS)) {
+            bulkUtil.when(() -> org.ecocean.api.bulk.BulkImportUtil.encounterIdsInUse(org.mockito.ArgumentMatchers.anyCollection(), org.mockito.ArgumentMatchers.any())).thenReturn(new java.util.HashSet<String>()); // the encounter IDs are new
             files.when(() -> UploadedFiles.findFiles(any(HttpServletRequest.class), anyString()))
                 .thenReturn(emptyFiles);
             apiServlet.doPost(mockRequest, mockResponse);
@@ -573,6 +575,89 @@ class BulkApiPostTest {
             assertTrue(encounter.getMonth() < 1);
             assertTrue(encounter.getDay() < 1);
         }
+    }
+
+    static final String TAKEN_ID = "00000000-0000-4000-8000-000000000077";
+
+    // posts one ungrouped row whose Encounter.id is already in the database; returns the reply,
+    // with the HTTP status under "httpStatus" and the field count of the row under "rowFields"
+    JSONObject postTakenId(JSONObject flags)
+    throws ServletException, IOException {
+        User user = mock(User.class);
+        when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa");
+        Occurrence occurrence = mock(Occurrence.class);
+        JSONObject payload = new JSONObject(getValidPayloadNonArrays());
+        JSONObject row = payload.getJSONArray("rows").getJSONObject(0);
+        row.put("Encounter.id", TAKEN_ID.toUpperCase());
+        payload.put("rows", new JSONArray().put(row));
+        payload.put("skipDetection", true);
+        for (String k : flags.keySet()) payload.put(k, flags.get(k));
+        when(mockRequest.getRequestURI()).thenReturn("/api/v3/bulk-import");
+        when(mockRequest.getReader()).thenReturn(new BufferedReader(new StringReader(payload.toString())));
+        org.mockito.ArgumentCaptor<Integer> status = org.mockito.ArgumentCaptor.forClass(Integer.class);
+        try (MockedConstruction<Shepherd> sh = mockConstruction(Shepherd.class, (mock, ctx) -> {
+                 reservable(mock);
+                 when(mock.getUser(any(HttpServletRequest.class))).thenReturn(user);
+                 when(mock.getUser(any(String.class))).thenReturn(user);
+                 when(mock.isValidTaxonomyName(any(String.class))).thenReturn(true);
+                 when(mock.getOrCreateOccurrence(any(String.class))).thenReturn(occurrence);
+                 when(mock.getOrCreateOccurrence(null)).thenReturn(occurrence);
+             });
+             MockedStatic<UploadedFiles> files = mockStatic(UploadedFiles.class);
+             MockedStatic<org.ecocean.media.MediaAsset> media = mockStatic(org.ecocean.media.MediaAsset.class);
+             MockedStatic<BulkImportUtil> bulkUtil = mockStatic(BulkImportUtil.class, CALLS_REAL_METHODS)) {
+            bulkUtil.when(() -> BulkImportUtil.encounterIdsInUse(org.mockito.ArgumentMatchers.anyCollection(), any()))
+                .thenReturn(new java.util.HashSet<String>(java.util.List.of(TAKEN_ID)));
+            files.when(() -> UploadedFiles.findFiles(any(HttpServletRequest.class), anyString()))
+                .thenReturn(emptyFiles);
+            apiServlet.doPost(mockRequest, mockResponse);
+            long stored = sh.constructed().stream()
+                .flatMap(s -> org.mockito.Mockito.mockingDetails(s).getInvocations().stream())
+                .filter(i -> i.getMethod().getName().equals("storeNewEncounter")).count();
+            org.junit.jupiter.api.Assertions.assertEquals(0, stored, "nothing is imported");
+        }
+        verify(mockResponse, org.mockito.Mockito.atLeastOnce()).setStatus(status.capture());
+        JSONObject result = new JSONObject(responseOut.toString());
+        result.put("httpStatus", status.getValue());
+        result.put("rowFields", row.length());
+        return result;
+    }
+
+    static void assertOnlyTakenIdError(JSONObject result) {
+        org.junit.jupiter.api.Assertions.assertFalse(result.getBoolean("success"), result.toString());
+        JSONArray errors = result.getJSONArray("errors");
+        org.junit.jupiter.api.Assertions.assertEquals(1, errors.length(), result.toString());
+        org.junit.jupiter.api.Assertions.assertEquals(0, errors.getJSONObject(0).getInt("rowNumber"));
+        org.junit.jupiter.api.Assertions.assertEquals("Encounter.id", errors.getJSONObject(0).getString("fieldName"));
+        org.junit.jupiter.api.Assertions.assertEquals(org.ecocean.api.bulk.BulkValidatorException.TYPE_ID_UNAVAILABLE,
+            errors.getJSONObject(0).getString("type"));
+        org.junit.jupiter.api.Assertions.assertEquals(1, result.getInt("numberFieldsError"), result.toString());
+        org.junit.jupiter.api.Assertions.assertEquals(1, result.getInt("numberRows"), result.toString());
+        org.junit.jupiter.api.Assertions.assertEquals(0, result.getInt("numberRowsValid"), result.toString());
+        // the rejected ID is not counted as a valid field
+        org.junit.jupiter.api.Assertions.assertEquals(result.getInt("rowFields") - 1, result.getInt("numberFieldsValid"), result.toString());
+    }
+
+    @Test void ungroupedEncounterIdInUseFailsTheImport()
+    throws ServletException, IOException {
+        JSONObject result = postTakenId(new JSONObject());
+        org.junit.jupiter.api.Assertions.assertEquals(400, result.getInt("httpStatus"), result.toString());
+        assertOnlyTakenIdError(result);
+    }
+
+    @Test void ungroupedEncounterIdInUseFailsValidateOnly()
+    throws ServletException, IOException {
+        JSONObject result = postTakenId(new JSONObject().put("validateOnly", true));
+        org.junit.jupiter.api.Assertions.assertEquals(200, result.getInt("httpStatus"), result.toString());
+        assertOnlyTakenIdError(result);
+    }
+
+    @Test void ungroupedEncounterIdInUseFailsATolerantImport()
+    throws ServletException, IOException {
+        JSONObject result = postTakenId(new JSONObject().put("tolerance",
+            new JSONObject().put("failImportOnError", false)));
+        org.junit.jupiter.api.Assertions.assertEquals(400, result.getInt("httpStatus"), result.toString());
+        assertOnlyTakenIdError(result);
     }
 
     @Test void apiPostValidNonArrays()
