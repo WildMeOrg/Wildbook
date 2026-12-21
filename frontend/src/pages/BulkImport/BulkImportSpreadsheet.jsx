@@ -29,6 +29,17 @@ import {
 
 const TEXT_BOX_SUFFIXES = ["bbox", "iaClass", "bboxSource"];
 const WHOLE_NUMBER_RE = /^\s*[+-]?\d+\s*$/;
+const SHOWN_NUMBER_RE = /^[+-]?(\d[\d,]*(\.\d*)?|\.\d+)(E[+-]?\d+)?$/i;
+// the text a key or ID cell of an .xlsx shows ("007" stays "007"), except a number shown
+// rounded: that is the number in full, so different keys stay different (General format
+// shows both 202401150001 and 202401150002 as 2.02401E+11)
+const keyText = (value, shown) => {
+  if (typeof value !== "number") return shown;
+  const text = String(shown).trim();
+  const rounded =
+    SHOWN_NUMBER_RE.test(text) && Number(text.replace(/,/g, "")) !== value;
+  return rounded ? String(value) : shown;
+};
 const isUnsafeInteger = (v) =>
   typeof v === "number" &&
   Number.isInteger(v) &&
@@ -136,6 +147,15 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
             if (isUnsafeInteger(row[k])) unsafeCells.push([i, k]);
           }),
         );
+        // a key or ID stored as such a number has already lost its last digits, and two
+        // different keys could read the same: it must be text in the sheet
+        const lostKey =
+          !isCsv && unsafeCells.find(([, k]) => textKeys.includes(k));
+        if (lostKey) {
+          throw new Error(
+            `Column "${lostKey[1]}" has a number too long to read exactly; format the column as text and enter it again.`,
+          );
+        }
         const keepWholeNumberText = (texts) =>
           unsafeCells.forEach(([i, k]) => {
             const text = texts[i]?.[k];
@@ -150,7 +170,9 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
           });
           allJsonDataRaw.forEach((row, i) =>
             boxKeys.forEach((k) => {
-              row[k] = shown[i][k];
+              row[k] = textKeys.includes(k)
+                ? keyText(row[k], shown[i][k])
+                : shown[i][k];
             }),
           );
           if (!isCsv) keepWholeNumberText(shown);
