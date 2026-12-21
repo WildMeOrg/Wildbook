@@ -618,7 +618,7 @@ try{
 	        	//System.out.println("Num tasks: "+tasks.size());
 	        	out.println("     <ul>");
 	        	//for(Task task:tasks){
-	        		out.println("          <li><a target=\"_blank\" href=\"iaResults.jsp?taskId="+tasks.get(0).getId()+"\" >"+annotTypesByTask.get(tasks.get(0).getId())+": "+getOverallStatus(tasks.get(0),myShepherd,idStatusMap,request)+"</a>");
+	        		out.println("          <li><a target=\"_blank\" href=\"/react/match-results?taskId="+java.net.URLEncoder.encode(tasks.get(0).getId(), java.nio.charset.StandardCharsets.UTF_8)+"\" >"+annotTypesByTask.get(tasks.get(0).getId())+": "+getOverallStatus(tasks.get(0),myShepherd,idStatusMap,request)+"</a>");
 	        	//}
 	        	out.println("     </ul>");
 	        	numMatchTasks++;
