@@ -12,7 +12,7 @@ import static org.mockito.Mockito.*;
 
 class BulkImporterSightingCoordinatesTest {
     // Encounter.id must be a UUID, otherwise validation drops it and the row gets a new encounter
-    private static final String REUSED = "3f6a1c2e-0b7d-4e5f-9a8b-1c2d3e4f5a6b", REPEATED = "7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e";
+    private static final String REPEATED = "7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e";
     private static Encounter located(String id, double lat, double lon) {
         Encounter enc = new Encounter(); enc.setId(id); enc.setDecimalLatitude(lat); enc.setDecimalLongitude(lon);
         return enc;
@@ -38,7 +38,6 @@ class BulkImporterSightingCoordinatesTest {
             if (id == null) return new Occurrence(Util.generateUUID());
             return existing.containsKey(id) ? existing.get(id) : new Occurrence(id);
         });
-        when(sh.getEncounter(REUSED)).thenReturn(located(REUSED, 30.0, 40.0));
         Map<String, List<Double>> persisted = new HashMap<>();
         org.mockito.stubbing.Answer<Object> record = inv -> {
             Object obj = inv.getArgument(0);
@@ -62,7 +61,6 @@ class BulkImporterSightingCoordinatesTest {
 
     @Test void everyRowOfASightingCountsAndExistingCoordinatesAreKept() throws Exception {
         JSONObject unnamed = row(null, 18.0, 28.0);
-        JSONObject reused = row("reuse", null, null).put("Encounter.id", REUSED); // only the loaded encounter has coordinates
         Map<String, List<Double>> got = importRows(false,
             row("solo", 10.0, 20.0),
             row("last-only", null, null), row("last-only", 11.0, 21.0),
@@ -73,7 +71,7 @@ class BulkImporterSightingCoordinatesTest {
             row("repeat", 50.0, 60.0).put("Encounter.id", REPEATED), row("repeat", 51.0, 61.0).put("Encounter.id", REPEATED),
             row("existing-coords", 15.0, 25.0),
             row("existing-encounter", 17.0, 27.0),
-            unnamed, reused);
+            unnamed);
         assertEquals(Arrays.asList(10.0, 20.0), got.get("solo"), "a one-row sighting gets its row's coordinates");
         assertEquals(Arrays.asList(11.0, 21.0), got.get("last-only"), "the last row is considered");
         assertEquals(Arrays.asList(12.0, 22.0), got.get("pair"), "the first row with coordinates wins");
@@ -83,7 +81,6 @@ class BulkImporterSightingCoordinatesTest {
         assertEquals(Arrays.asList(51.0, 61.0), got.get("repeat"), "an encounter repeated across rows contributes its last row's values");
         assertEquals(Arrays.asList(1.0, 2.0), got.get("existing-coords"), "existing sighting coordinates are never overwritten");
         assertEquals(Arrays.asList(16.0, 26.0), got.get("existing-encounter"), "an existing encounter comes before imported rows");
-        assertEquals(Arrays.asList(30.0, 40.0), got.get("reuse"), "an existing encounter loaded by ID contributes its coordinates");
         List<List<Double>> unnamedSightings = new ArrayList<>();
         for (Map.Entry<String, List<Double>> entry : got.entrySet()) if (Util.isUUID(entry.getKey())) unnamedSightings.add(entry.getValue());
         assertEquals(Arrays.asList(Arrays.asList(18.0, 28.0)), unnamedSightings, "a row without a sighting ID gets its own located sighting");

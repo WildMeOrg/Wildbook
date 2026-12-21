@@ -1702,6 +1702,80 @@ class GroupCollapseTest {
             org.mockito.ArgumentMatchers.eq(new LinkedHashSet<String>(List.of(ID_B))), any()));
     }
 
+    // an ungrouped row's merged-map error for one cell
+    static BulkValidatorException ungroupedError(GroupedRows g, int row, String field) {
+        Object o = g.mergedRows().get(g.mergedIndexOf(row)).get(field);
+        assertTrue(o instanceof BulkValidatorException, field + " -> " + o);
+        return (BulkValidatorException)o;
+    }
+
+    static JSONObject single(Object... kv) {
+        JSONObject row = obj("Encounter.genus", "Genus", "Encounter.specificEpithet", "species",
+            "Encounter.year", 2020, "Encounter.mediaAsset0", "u.jpg");
+        for (int i = 0; i < kv.length; i += 2) row.put((String)kv[i], kv[i + 1]);
+        return row;
+    }
+
+    @Test void ungroupedIdInUseIsThatCellsError() {
+        bulkUtil.when(() -> BulkImportUtil.encounterIdsInUse(anyCollection(), any())).thenReturn(
+            new HashSet<String>(List.of(ID_A)));
+        GroupedRows g = collapse(single("Encounter.id", ID_A),
+            single("Encounter.catalogNumber", ID_A.toUpperCase()), single("Encounter.id", ID_B));
+        // reported (and tolerated) as any other ungrouped field error, never as an Issue
+        assertTrue(g.issues().isEmpty(), g.issues().toString());
+        for (Object[] c : new Object[][] { { 0, "Encounter.id" }, { 1, "Encounter.catalogNumber" } }) {
+            BulkValidatorException ex = ungroupedError(g, (Integer)c[0], (String)c[1]);
+            assertTrue(ex.isType(BulkValidatorException.TYPE_ID_UNAVAILABLE), ex.toString());
+            assertEquals("Encounter ID unavailable", ex.getMessage());
+        }
+        assertEquals(ID_B, mergedValue(g, 2, "Encounter.id"));
+        bulkUtil.verify(() -> BulkImportUtil.encounterIdsInUse(
+            org.mockito.ArgumentMatchers.eq(new LinkedHashSet<String>(List.of(ID_A, ID_B))), any()));
+    }
+
+    @Test void ungroupedIdInUseAlongsideGroups() {
+        bulkUtil.when(() -> BulkImportUtil.encounterIdsInUse(anyCollection(), any())).thenReturn(
+            new HashSet<String>(List.of(ID_B)));
+        GroupedRows g = collapse(full("G", "a.jpg", "Encounter.id", ID_A), single("Encounter.id",
+            ID_B));
+        assertTrue(g.issues().isEmpty(), g.issues().toString());
+        assertTrue(ungroupedError(g, 1, "Encounter.id").isType(
+            BulkValidatorException.TYPE_ID_UNAVAILABLE));
+        bulkUtil.verify(() -> BulkImportUtil.encounterIdsInUse(
+            org.mockito.ArgumentMatchers.eq(new LinkedHashSet<String>(List.of(ID_A, ID_B))), any()));
+    }
+
+    @Test void ungroupedIdLookupFailureIsThatCellsError() {
+        bulkUtil.when(() -> BulkImportUtil.encounterIdsInUse(anyCollection(), any())).thenThrow(
+            new RuntimeException("db down"));
+        GroupedRows g = collapse(single("Encounter.id", ID_A));
+        BulkValidatorException ex = ungroupedError(g, 0, "Encounter.id");
+        assertTrue(ex.isType(BulkValidatorException.TYPE_INVALID_VALUE), ex.toString());
+        assertEquals("Could not check whether this Encounter ID is available", ex.getMessage());
+    }
+
+    @Test void ungroupedConflictWithAGroupIsNotLookedUpAgain() {
+        GroupedRows g = collapse(full("G", "a.jpg", "Encounter.id", ID_A),
+            single("Encounter.id", ID_A));
+        assertEquals(List.of(cell(0, "Encounter.id"), cell(1, "Encounter.id")),
+            issueCells(g, BulkValidatorException.TYPE_GROUP_CONFLICT));
+        bulkUtil.verify(() -> BulkImportUtil.encounterIdsInUse(anyCollection(), any()), never());
+    }
+
+    @Test void noLookupWithoutIds() {
+        GroupedRows g = collapse(single(), single("Encounter.id", "  "));
+        bulkUtil.verify(() -> BulkImportUtil.encounterIdsInUse(anyCollection(), any()), never());
+    }
+
+    @Test void looselyFormedUuidInUseIsUnavailableToo() {
+        // UUID.fromString accepts "1-1-1-1-1", and the importer would use the value as typed
+        bulkUtil.when(() -> BulkImportUtil.encounterIdsInUse(anyCollection(), any())).thenReturn(
+            new HashSet<String>(List.of("1-1-1-1-1")));
+        GroupedRows g = collapse(single("Encounter.catalogNumber", "1-1-1-1-1"));
+        assertTrue(ungroupedError(g, 0, "Encounter.catalogNumber").isType(
+            BulkValidatorException.TYPE_ID_UNAVAILABLE));
+    }
+
     // Important 1 (final review): a conflict message is bounded whatever the group's size
     static final int MESSAGE_BOUND = 500;
 

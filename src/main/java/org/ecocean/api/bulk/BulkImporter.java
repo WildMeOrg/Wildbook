@@ -1156,17 +1156,17 @@ public class BulkImporter {
     private Encounter getOrCreateEncounter(Map<String, BulkValidator> fmap, MarkedIndividual indiv,
         Occurrence occ) {
         String encId = null;
-        Encounter enc = null;
 
         if (fmap.containsKey("Encounter.id")) encId = fmap.get("Encounter.id").getValueString();
         if ((encId == null) && fmap.containsKey("Encounter.catalogNumber"))
             encId = fmap.get("Encounter.catalogNumber").getValueString();
         if (encId != null) {
-            if (encounterCache.containsKey(encId)) {
-                return encounterCache.get(encId);
-            } else {
-                enc = myShepherd.getEncounter(encId);
-            }
+            if (encounterCache.containsKey(encId)) return encounterCache.get(encId);
+            // an import only creates encounters (the cache holds just this import's own): an ID
+            // that already names one is never reused. Validation refuses it; this catches one
+            // created since, or a caller that skipped validation
+            if (myShepherd.getEncounter(encId) != null)
+                throw new IllegalArgumentException("Encounter ID unavailable: " + encId);
 /*
    i have removed this block because it is giving bizarre behavior, especially with test data where we
    often have occ id and indiv id set to recycled values, causing this to be activated
@@ -1176,15 +1176,13 @@ public class BulkImporter {
             // this doesnt read from cache - not sure how much of a problem that will be, but likely some
  */
         }
-        if (enc == null) {
-            enc = new Encounter();
-            if (encId == null) encId = Util.generateUUID();
-            enc.setId(encId);
-            enc.setDWCDateAdded();
-            enc.setDWCDateLastModified();
-        }
+        Encounter enc = new Encounter();
+        if (encId == null) encId = Util.generateUUID();
+        enc.setId(encId);
+        enc.setDWCDateAdded();
+        enc.setDWCDateLastModified();
         enc.setSkipAutoIndexing(true);
-        if (encId != null) encounterCache.put(encId, enc);
+        encounterCache.put(encId, enc);
         return enc;
     }
 

@@ -75,6 +75,7 @@ class BulkApiOtherTest {
     @Test void apiGetNonSuccess()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
 
         when(user.isAdmin(any(Shepherd.class))).thenReturn(false);
 
@@ -164,6 +165,7 @@ class BulkApiOtherTest {
     @Test void apiGetSuccess()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
 
         when(user.isAdmin(any(Shepherd.class))).thenReturn(false);
         List<ImportTask> fakeTaskList = new ArrayList<ImportTask>();
@@ -270,6 +272,7 @@ class BulkApiOtherTest {
     @Test void apiDeleteSuccess()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         Encounter testEnc = mock(Encounter.class);
         List<Encounter> testEncounters = new ArrayList<Encounter>();
 
@@ -328,6 +331,7 @@ class BulkApiOtherTest {
     @Test void apiDeleteFailNoAccess()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
 
         when(user.getUsername()).thenReturn("it-is-me");
         Encounter testEnc = mock(Encounter.class);

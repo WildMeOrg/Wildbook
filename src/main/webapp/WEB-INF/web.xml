@@ -119,6 +119,7 @@
 				/api/v3/submissions = submissionAuth
 				/api/v3/submissions/** = submissionAuth
 				/api/v3/can-user-access = authcBasicWildbook, roles[admin]
+				# bulk import checks roles (researcher or admin to start one) and task access in api.BulkImport
 				/api/v3/bulk-import = authc
 				/api/v3/bulk-import/** = authc
 

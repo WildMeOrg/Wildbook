@@ -116,6 +116,7 @@ class BulkApiPostTest {
     @Test void apiPostNoBulkImportId()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa"); // a persisted user always has one
         String requestBody = "{}";
 
@@ -140,6 +141,7 @@ class BulkApiPostTest {
     @Test void apiPostNoRowsError()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa"); // a persisted user always has one
         String requestBody = basePayload().toString();
 
@@ -317,6 +319,7 @@ class BulkApiPostTest {
     @Test void apiPostDuplicateSynonyms()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa"); // a persisted user always has one
         String requestBody = getInvalidPayloadArraysSynonyms();
 
@@ -351,6 +354,7 @@ class BulkApiPostTest {
     @Test void apiPostDuplicateSynonymsNonArrays()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa"); // a persisted user always has one
         Occurrence occ = mock(Occurrence.class);
         String requestBody = getInvalidPayloadNonArraysSynonyms();
@@ -391,6 +395,7 @@ class BulkApiPostTest {
     @Test void apiPostDuplicateActualDuplicates()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa"); // a persisted user always has one
         String requestBody = getInvalidPayloadArraysSynonyms();
         JSONObject tmp = new JSONObject(requestBody);
@@ -429,6 +434,7 @@ class BulkApiPostTest {
     @Test void apiPostBadMatchingLocations()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa"); // a persisted user always has one
         String requestBody = getValidPayloadArrays();
         JSONObject tmp = new JSONObject(requestBody);
@@ -470,6 +476,7 @@ class BulkApiPostTest {
     @Test void apiPostRowsBadFieldNames()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa"); // a persisted user always has one
         String requestBody = getBadFieldNamesPayload();
 
@@ -505,6 +512,7 @@ class BulkApiPostTest {
     @Test void defaultUnknownFieldPolicyRemainsWarningOnly()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa"); // a persisted user always has one
         when(user.getUsername()).thenReturn("test-user");
         JSONObject payload = new JSONObject(getValidPayloadNonArrays());
@@ -537,6 +545,7 @@ class BulkApiPostTest {
     @Test void explicitEncounterIdGroupsRowsAndRetainsYearOnlyPrecision()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa"); // a persisted user always has one
         Occurrence occurrence = mock(Occurrence.class);
         JSONObject payload = new JSONObject(getValidPayloadNonArrays());
@@ -555,7 +564,10 @@ class BulkApiPostTest {
                  when(mock.getOrCreateOccurrence(null)).thenReturn(occurrence);
              });
              MockedStatic<UploadedFiles> files = mockStatic(UploadedFiles.class);
-             MockedStatic<org.ecocean.media.MediaAsset> media = mockStatic(org.ecocean.media.MediaAsset.class)) {
+             MockedStatic<org.ecocean.media.MediaAsset> media = mockStatic(org.ecocean.media.MediaAsset.class);
+             MockedStatic<org.ecocean.api.bulk.BulkImportUtil> ids = mockStatic(org.ecocean.api.bulk.BulkImportUtil.class, CALLS_REAL_METHODS)) {
+            // the ID is new: not yet in use
+            ids.when(() -> org.ecocean.api.bulk.BulkImportUtil.encounterIdsInUse(org.mockito.ArgumentMatchers.anyCollection(), any())).thenReturn(new java.util.HashSet<String>());
             files.when(() -> UploadedFiles.findFiles(any(HttpServletRequest.class), anyString()))
                 .thenReturn(emptyFiles);
             apiServlet.doPost(mockRequest, mockResponse);
@@ -578,6 +590,7 @@ class BulkApiPostTest {
     @Test void apiPostValidNonArrays()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa"); // a persisted user always has one
         Occurrence occ = mock(Occurrence.class);
         String requestBody = getValidPayloadNonArrays();
@@ -613,6 +626,7 @@ class BulkApiPostTest {
     @Test void apiPostValidArrays()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa"); // a persisted user always has one
         Occurrence occ = mock(Occurrence.class);
         String requestBody = getValidPayloadArrays();
@@ -655,6 +669,7 @@ class BulkApiPostTest {
     @Test void apiPostValidArraysNullInt()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa"); // a persisted user always has one
         Occurrence occ = mock(Occurrence.class);
         String requestBody = getValidPayloadArrays();
@@ -692,6 +707,7 @@ class BulkApiPostTest {
     @Test void apiPostValidMeasurements()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa"); // a persisted user always has one
         String requestBody = getValidPayloadArrays();
 
@@ -734,6 +750,7 @@ class BulkApiPostTest {
     @Test void apiPostInvalidCountry()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa"); // a persisted user always has one
         String requestBody = getValidPayloadArrays();
 
@@ -767,6 +784,7 @@ class BulkApiPostTest {
     @Test void apiPostValidAdditionalFields()
     throws ServletException, IOException {
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa"); // a persisted user always has one
         Occurrence occ = new Occurrence();
         String requestBody = getValidPayloadArrays();

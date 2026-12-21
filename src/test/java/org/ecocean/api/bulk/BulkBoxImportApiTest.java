@@ -120,6 +120,7 @@ class BulkBoxImportApiTest {
         responseOut = new StringWriter();
         when(mockResponse.getWriter()).thenReturn(new PrintWriter(responseOut));
         user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa");
         when(user.getUsername()).thenReturn("fake-username");
         occ = mock(Occurrence.class);
@@ -255,7 +256,10 @@ class BulkBoxImportApiTest {
              MockedStatic<IA> ia = mockStatic(IA.class);
              MockedStatic<MediaAsset> media = mockStatic(MediaAsset.class, CALLS_REAL_METHODS);   // a full static mock would also stub the enhancer's dnGet* accessors
              MockedStatic<AssetStore> stores = mockStatic(AssetStore.class, CALLS_REAL_METHODS);
-             MockedStatic<org.ecocean.Util> util = mockStatic(org.ecocean.Util.class, CALLS_REAL_METHODS)) {
+             MockedStatic<org.ecocean.Util> util = mockStatic(org.ecocean.Util.class, CALLS_REAL_METHODS);
+             MockedStatic<org.ecocean.api.bulk.BulkImportUtil> ids = mockStatic(org.ecocean.api.bulk.BulkImportUtil.class, CALLS_REAL_METHODS)) {
+            // no encounter ID is in use yet (the lookup's own query is tested against a real database)
+            ids.when(() -> org.ecocean.api.bulk.BulkImportUtil.encounterIdsInUse(org.mockito.ArgumentMatchers.anyCollection(), any())).thenReturn(new java.util.HashSet<String>());
             lock.when(() -> AdvisoryLock.tryXact(any(), anyLong())).thenReturn(true);
             util.when(() -> org.ecocean.Util.fastFileValidation(any(File.class))).thenAnswer(inv -> { fastValidated.add(((File)inv.getArgument(0)).getName()); return inv.callRealMethod(); });
             util.when(() -> org.ecocean.Util.fastImageDimensions(any(File.class))).thenAnswer(inv -> { dimensionsRead.add(((File)inv.getArgument(0)).getName()); return inv.callRealMethod(); });
