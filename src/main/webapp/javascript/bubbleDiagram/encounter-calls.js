@@ -552,54 +552,32 @@ var goToWhaleURL = function(selectedWhale) {
     window.open(wildbookGlobals.baseUrl + "/individuals.jsp?number=" + selectedWhale, target);
 }
 
+// relationship rows by _id, kept by getRelationshipTableData for the edit form
+var relationshipsById = {};
+
 var getRelationshipData = function(relationshipID) {
-    d3.json(wildbookGlobals.baseUrl + "/api/org.ecocean.social.Relationship/" + relationshipID, function(error, json) {
-	if(error) {
-            console.log("error")
-	}
-	jsonData = json;
-	console.log("Relationship ID in getRelationshipData: " + relationshipID);
-	var type = jsonData.type;
-	var individual1 = jsonData.markedIndividualName1;
-	var individual2 = jsonData.markedIndividualName2;
-	var role1 = jsonData.markedIndividualRole1;
-	var role2 = jsonData.markedIndividualRole2;
-	var descriptor1 = jsonData.markedIndividual1DirectionalDescriptor;
-	var descriptor2 = jsonData.markedIndividual2DirectionalDescriptor
-	var socialUnit = jsonData.relatedSocialUnitName;
+    var rel = relationshipsById[relationshipID];
+    if (!rel) {
+	console.log("no relationship loaded for " + relationshipID);
+	return;
+    }
 
-	var startTime;
-	var endTime;
-	
-	if (jsonData.startTime == "-1") {
-    	    startTime = null;;
-	} else {
-    	    startTime = new Date(jsonData.startTime);
-	}
-	if (jsonData.endTime == "-1") {
-    	    endTime = null;
-	} else {
-    	    endTime = new Date(jsonData.endTime);
-	}
+    $("#addRelationshipForm").show();
+    $("#setRelationship").show();
 
-	var bidirectional = jsonData.bidirectional;
-
-	$("#addRelationshipForm").show();
-	$("#setRelationship").show();
-
-	$("#individual1set").hide();
-	$("#individual1").show();
-	$("#individual1").val(individual1);
-	$('#role1').val(role1);
-	$("#descriptor1").val(descriptor1);
-	$("#individual2").val(individual2);
-	$("#role2").val(role2);
-	$("#descriptor2").val(descriptor2);
-	$("#socialUnit").val(socialUnit);
-	$("#startTime").val(startTime.toISOString().substr(0,10));
-	$("#endTime").val(endTime.toISOString().substr(0,10));
-	$("#bidirectional").val(bidirectional);
-    });
+    $("#type").val(rel.type);
+    $("#individual1set").hide();
+    $("#individual1").show();
+    $("#individual1").val(rel.markedIndividualName1);
+    $('#role1').val(rel.markedIndividualRole1);
+    $("#descriptor1").val(rel.markedIndividual1DirectionalDescriptor);
+    $("#individual2").val(rel.markedIndividualName2);
+    $("#role2").val(rel.markedIndividualRole2);
+    $("#descriptor2").val(rel.markedIndividual2DirectionalDescriptor);
+    $("#relatedCommunityName").val(rel.relatedSocialUnitName);
+    $("#startTime").val(rel.startDate || "");
+    $("#endTime").val(rel.endDate || "");
+    $("#bidirectional").val(rel.bidirectional == null ? "" : String(rel.bidirectional));
 }
 
 var resetForm = function($form, markedIndividual) {
@@ -629,6 +607,7 @@ var getRelationshipTableData = function(individualID) {
         for (var i = 0; i < rels.length; i++) {
             var rel = rels[i];
             var relationshipID = rel._id;
+            relationshipsById[relationshipID] = rel;
             var markedIndividualRole, relationshipWithRole;
             if (rel.markedIndividualName1 != individualID) {
                 markedIndividualRole = rel.markedIndividualRole2;

@@ -4,10 +4,7 @@
          org.ecocean.servlet.ServletUtilities, java.io.File,
          java.io.FileOutputStream, java.io.OutputStreamWriter,
          java.util.*, org.datanucleus.api.rest.orgjson.JSONArray,
-         org.json.JSONObject, org.datanucleus.api.rest.RESTUtils,
-         org.datanucleus.api.jdo.JDOPersistenceManager,
-         java.nio.charset.StandardCharsets,
-         java.net.URLEncoder " %>
+         javax.jdo.Query" %>
 <%@ page import="org.ecocean.shepherd.core.Shepherd" %>
 <%@ page import="org.ecocean.shepherd.core.ShepherdProperties" %>
 
@@ -47,17 +44,6 @@ context=ServletUtilities.getContext(request);
       projectIdCount = projectIds.length;
     }
   }
-
-  String useProjectContext = "false";
-  if (Util.stringExists(request.getUserPrincipal().getName())) {
-	  User user = myShepherd.getUser(request.getUserPrincipal().getName());
-	  String projectUUID = user.getProjectIdForPreferredContext();
-	  if (Util.stringExists(projectUUID)) {
-		  useProjectContext = "true";
-	  }
-  }
-
-
 
   //Vector rEncounters = new Vector();
 
@@ -138,19 +124,28 @@ if(request.getQueryString()!=null){queryString=request.getQueryString();}
 	var needIAStatus = false;
 
 <%
-	String encsJson = "false";
-
-
 StringBuffer prettyPrint=new StringBuffer("");
 
 Map<String,Object> paramMap = new HashMap<String, Object>();
 
 String filter=EncounterQueryProcessor.queryStringBuilder(request, prettyPrint, paramMap);
 
+// run the search here and print one fixed-field row per encounter
+myShepherd.beginDBTransaction();
+myShepherd.getPM().getFetchPlan().setGroup("searchResults");
+Query encQuery = myShepherd.getPM().newQuery(filter);
+JSONArray rows = null;
+try {
+	rows = Encounter.searchResultsJson(myShepherd.getAllEncounters(encQuery, paramMap), request, myShepherd);
+} finally {
+	encQuery.closeAll();
+}
+// "<" is escaped so that no value can end this script block
+String encsJson = rows.toString().replace("<", "\\u003c");
+
 %>
 
 var searchResults = <%=encsJson%>;
-var jdoql = '<%= URLEncoder.encode(filter,StandardCharsets.UTF_8.toString()) %>';
 
 $(document).keydown(function(k) {
 	if ((k.which == 38) || (k.which == 40) || (k.which == 33) || (k.which == 34)) k.preventDefault();
@@ -181,7 +176,8 @@ var colDefn = [
 // 	},
   {
     key: 'otherCatalogNumbers',
-    label: '<%=encprops.getProperty("alternateID")%>'//'Alternate ID',
+    label: '<%=encprops.getProperty("alternateID")%>',//'Alternate ID',
+    value: _notUndefined('otherCatalogNumbers'),
   },
 	{
 		key: 'date',
@@ -528,44 +524,13 @@ function tableUp() {
 
 
 ////////
-var encs;
 $(document).ready( function() {
-
 	wildbook.init(function() {
-		let useProjectContext = "<%=useProjectContext%>";
-		encs = new wildbook.Collection.Encounters();
-		encs.fetch({
-/*
-			// h/t http://stackoverflow.com/questions/9797970/backbone-js-progress-bar-while-fetching-collection
-			xhr: function() {
-				var xhr = $.ajaxSettings.xhr();
-				xhr.onprogress = fetchProgress;
-				return xhr;
-			},
-*/
-			useProjectContext: useProjectContext,
-			fetch: "searchResults",
-			noDecorate: true,
-			jdoql: jdoql,
-			success: function() {
-        searchResults = encs.models;
-		//populateWithProjectIds();
+		searchResults = new wildbook.Collection.Encounters(searchResults).models;
 		doTable();
-      },
-		});
 	});
-  // $('#results-table').change(function(){
-  //   console.log("results table changed");
-  //   _projectId();
-  // });
 });
 
-
-function fetchProgress(ev) {
-	if (!ev.lengthComputable) return;
-	var percent = ev.loaded / ev.total;
-console.info(percent);
-}
 
 // a functor!
 function _notUndefined(fieldName) {
@@ -756,59 +721,6 @@ function _textExtraction(n) {
 
 
 
-
-
-var tableContents = document.createDocumentFragment();
-
-function xdoTable() {
-	resultsTable = new pageableTable({
-		columns: colDefn,
-		tableElement: $('#results-table'),
-		sliderElement: $('#results-slider'),
-		tablesorterOpts: {
-			headers: { 0: {sorter: false} },
-			textExtraction: _textExtraction,
-		},
-	});
-
-	resultsTable.tableInit();
-
-	encs = new wildbook.Collection.Encounters();
-	var addedCount = 0;
-	encs.on('add', function(o) {
-		var row = resultsTable.tableCreateRow(o);
-		row.click(function() { var w = window.open('encounter.jsp?number=' + row.data('id'), '_blank'); w.focus(); });
-		row.addClass('clickable');
-		row.appendTo(tableContents);
-		addedCount++;
-/*
-		var percentage = Math.floor(addedCount / searchResults.length * 100);
-console.log(percentage);
-$('#progress').html(percentage);
-*/
-		if (addedCount >= searchResults.length) {
-			$('#results-table').append(tableContents);
-		}
-	});
-
-	_.each(searchResults, function(o) {
-//console.log(o);
-		encs.add(new wildbook.Model.Encounter(o));
-	});
-	$('#progress').remove();
-	resultsTable.tableShow();
-
-/*
-	encs.fetch({
-		//fields: { individualID: 'newMatch' },
-		success: function() {
-			$('#progress').remove();
-			resultsTable.tableShow();
-		}
-	});
-*/
-
-}
 
 
 function _colIndLink(o) {
@@ -1129,7 +1041,6 @@ console.log(t);
         %>
       </p>
       <%
-        myShepherd.beginDBTransaction();
       %>
       <p><strong><%=encprops.getProperty("totalEncounters")%>
       </strong>: <%=(myShepherd.getNumEncounters() + (myShepherd.getNumUnidentifiableEncounters()))%>

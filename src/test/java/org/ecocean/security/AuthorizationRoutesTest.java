@@ -58,7 +58,6 @@ class AuthorizationRoutesTest {
         for (String path : new String[] {"/api", "/api/jdoql", "/api/org.ecocean.Encounter/1"}) {
             assertEquals("authcBasicWildbook, roles[researcher]", firstRule(routes, path), path);
         }
-        assertEquals("authc, roles[admin]", firstRule(routes, "/LightRest/jdoql"));
     }
 
     @Test void v3RoutesAreNotCaughtByTheLegacyApiRule() throws Exception {

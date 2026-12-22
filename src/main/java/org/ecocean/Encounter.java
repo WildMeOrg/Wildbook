@@ -3591,6 +3591,68 @@ public class Encounter extends Base implements java.io.Serializable {
         return jobj;
     }
 
+    /**
+     * Rows of the encounter search results table (encounters/searchResults.jsp). Access is decided
+     * once per owner and location, which is all canUserAccess() looks at. Individuals are named by
+     * the user's preferred project when there is one.
+     */
+    public static JSONArray searchResultsJson(Iterator<Encounter> encounters,
+        HttpServletRequest request, Shepherd myShepherd)
+    throws JSONException {
+        String nameKey = null;
+        User user = myShepherd.getUser(request);
+        String projectId = (user == null) ? null : user.getProjectIdForPreferredContext();
+        if (Util.stringExists(projectId)) {
+            Project project = myShepherd.getProject(projectId);
+            if (project != null) nameKey = project.getProjectIdPrefix();
+        }
+        Map<List<String>, Boolean> access = new HashMap<List<String>, Boolean>();
+        JSONArray rows = new JSONArray();
+        while ((encounters != null) && encounters.hasNext()) {
+            Encounter enc = encounters.next();
+            List<String> key = Arrays.asList(enc.getSubmitterID(), enc.getLocationID());
+            Boolean allowed = access.get(key);
+            if (allowed == null) {
+                allowed = enc.canUserAccess(request);
+                access.put(key, allowed);
+            }
+            rows.put(enc.searchResultJson(allowed, nameKey));
+        }
+        return rows;
+    }
+
+    // a fixed set of scalar fields; without access the row leaves out location, taxonomy and
+    // individual, and is marked _sanitized (same visibility as sanitizeJson)
+    private JSONObject searchResultJson(boolean allowed, String nameKey)
+    throws JSONException {
+        JSONObject jobj = new JSONObject();
+
+        jobj.put("catalogNumber", this.getCatalogNumber());
+        jobj.put("occurrenceID", this.getOccurrenceID());
+        jobj.put("otherCatalogNumbers", this.getOtherCatalogNumbers());
+        jobj.put("year", this.getYear());
+        jobj.put("month", this.getMonth());
+        jobj.put("day", this.getDay());
+        jobj.put("hour", this.getHour());
+        jobj.put("minutes", this.getMinutes());
+        jobj.put("submitterID", this.getSubmitterID());
+        jobj.put("dwcDateAdded", this.getDWCDateAdded());
+        jobj.put("dwcDateAddedLong", this.getDWCDateAddedLong());
+        jobj.put("modified", this.getModified());
+        if (!allowed) {
+            jobj.put("_sanitized", true);
+            return jobj;
+        }
+        jobj.put("locationID", this.getLocationID());
+        jobj.put("genus", this.getGenus());
+        jobj.put("specificEpithet", this.getSpecificEpithet());
+        if (this.individual != null) {
+            jobj.put("individualID", this.individual.getIndividualID());
+            jobj.put("displayName", this.individual.getDisplayName(nameKey));
+        }
+        return jobj;
+    }
+
     public String getUrl(HttpServletRequest request) {
         return request.getScheme() + "://" + CommonConfiguration.getURLLocation(request) +
                    "/encounters/encounter.jsp?number=" + this.getCatalogNumber();

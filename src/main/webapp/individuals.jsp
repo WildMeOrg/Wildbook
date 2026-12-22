@@ -2286,7 +2286,6 @@ if (sharky.getNames() != null) {
 
                 getRelationshipData(relationshipID);
 		$("#inputPersistenceID").val(relationshipID);
-		$("#individual1").val("<%=individualID%>");
               });
 
               $(document).on('click', '.deleteRelationshipBtn', function () {
