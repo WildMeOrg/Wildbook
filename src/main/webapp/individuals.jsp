@@ -2285,7 +2285,6 @@ if (sharky.getNames() != null) {
                 var persistenceID = relationshipID + "[OID]org.ecocean.social.Relationship";
 
                 getRelationshipData(relationshipID);
-		$("#inputPersistenceID").val(relationshipID);
               });
 
               $(document).on('click', '.deleteRelationshipBtn', function () {

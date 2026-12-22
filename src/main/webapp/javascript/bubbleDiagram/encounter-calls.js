@@ -552,32 +552,46 @@ var goToWhaleURL = function(selectedWhale) {
     window.open(wildbookGlobals.baseUrl + "/individuals.jsp?number=" + selectedWhale, target);
 }
 
-// relationship rows by _id, kept by getRelationshipTableData for the edit form
-var relationshipsById = {};
+// the individual whose relationships the page lists, set by getRelationshipTableData
+var relationshipsOf = null;
 
-var getRelationshipData = function(relationshipID) {
-    var rel = relationshipsById[relationshipID];
-    if (!rel) {
-	console.log("no relationship loaded for " + relationshipID);
-	return;
+// set a select, adding the stored value when it is not one of the configured choices
+var setSelectValue = function(selector, value) {
+    var $select = $(selector);
+    $select.val(value);
+    if (value && $select.val() !== value) {
+	$select.append($("<option>").text(value).val(value)).val(value);
     }
+}
 
-    $("#addRelationshipForm").show();
-    $("#setRelationship").show();
+// fill the edit form from the current data, so that saving does not bring back older values
+var getRelationshipData = function(relationshipID) {
+    $("#addRelationshipForm").hide();
+    d3.json(wildbookGlobals.baseUrl + "/api/v3/individuals/info/social-data?id=" + encodeURIComponent(relationshipsOf), function(error, json) {
+        var rel = ((json && json.relationships) || []).filter(function(r) { return r._id == relationshipID; })[0];
+        if (error || !rel) {
+            console.log("could not load relationship " + relationshipID);
+            return;
+        }
 
-    $("#type").val(rel.type);
-    $("#individual1set").hide();
-    $("#individual1").show();
-    $("#individual1").val(rel.markedIndividualName1);
-    $('#role1').val(rel.markedIndividualRole1);
-    $("#descriptor1").val(rel.markedIndividual1DirectionalDescriptor);
-    $("#individual2").val(rel.markedIndividualName2);
-    $("#role2").val(rel.markedIndividualRole2);
-    $("#descriptor2").val(rel.markedIndividual2DirectionalDescriptor);
-    $("#relatedCommunityName").val(rel.relatedSocialUnitName);
-    $("#startTime").val(rel.startDate || "");
-    $("#endTime").val(rel.endDate || "");
-    $("#bidirectional").val(rel.bidirectional == null ? "" : String(rel.bidirectional));
+        $("#addRelationshipForm").show();
+        $("#setRelationship").show();
+
+        $("#inputPersistenceID").val(relationshipID);
+        setSelectValue("#type", rel.type);
+        $("#individual1set").hide();
+        $("#individual1").show();
+        $("#individual1").val(rel.markedIndividualName1);
+        setSelectValue("#role1", rel.markedIndividualRole1);
+        $("#descriptor1").val(rel.markedIndividual1DirectionalDescriptor);
+        $("#individual2").val(rel.markedIndividualName2);
+        setSelectValue("#role2", rel.markedIndividualRole2);
+        $("#descriptor2").val(rel.markedIndividual2DirectionalDescriptor);
+        $("#relatedCommunityName").val(rel.relatedSocialUnitName);
+        $("#startTime").val(rel.startDate || "");
+        $("#endTime").val(rel.endDate || "");
+        $("#bidirectional").val(rel.bidirectional == null ? "" : String(rel.bidirectional));
+    });
 }
 
 var resetForm = function($form, markedIndividual) {
@@ -585,6 +599,7 @@ var resetForm = function($form, markedIndividual) {
 
     $form.show();
     $form.find('input:text, select').val('');
+    $("#inputPersistenceID").val(''); // a new relationship, not the one edited last
 
     $("#type option:selected").prop("selected", false);
     $("#type option:first").prop("selected", "selected");
@@ -600,6 +615,7 @@ var resetForm = function($form, markedIndividual) {
 }
 
 var getRelationshipTableData = function(individualID) {
+    relationshipsOf = individualID;
     d3.json(wildbookGlobals.baseUrl + "/api/v3/individuals/info/social-data?id=" + encodeURIComponent(individualID), function(error, json) {
         if (error) { console.log("error"); return; }
         var relationshipTableData = [];
@@ -607,7 +623,6 @@ var getRelationshipTableData = function(individualID) {
         for (var i = 0; i < rels.length; i++) {
             var rel = rels[i];
             var relationshipID = rel._id;
-            relationshipsById[relationshipID] = rel;
             var markedIndividualRole, relationshipWithRole;
             if (rel.markedIndividualName1 != individualID) {
                 markedIndividualRole = rel.markedIndividualRole2;

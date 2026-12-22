@@ -3600,7 +3600,7 @@ public class Encounter extends Base implements java.io.Serializable {
         HttpServletRequest request, Shepherd myShepherd)
     throws JSONException {
         String nameKey = null;
-        User user = myShepherd.getUser(request);
+        User user = AccessControl.getUser(request, myShepherd);
         String projectId = (user == null) ? null : user.getProjectIdForPreferredContext();
         if (Util.stringExists(projectId)) {
             Project project = myShepherd.getProject(projectId);
@@ -3608,7 +3608,7 @@ public class Encounter extends Base implements java.io.Serializable {
         }
         Map<List<String>, Boolean> access = new HashMap<List<String>, Boolean>();
         JSONArray rows = new JSONArray();
-        while ((encounters != null) && encounters.hasNext()) {
+        while (encounters.hasNext()) {
             Encounter enc = encounters.next();
             List<String> key = Arrays.asList(enc.getSubmitterID(), enc.getLocationID());
             Boolean allowed = access.get(key);

@@ -73,7 +73,8 @@ class EncounterSearchResultJsonTest {
         when(user.getProjectIdForPreferredContext()).thenReturn("project-1");
         Project project = mock(Project.class);
         when(project.getProjectIdPrefix()).thenReturn("PRJ-");
-        when(shepherd.getUser(request)).thenReturn(user);
+        when(request.getUserPrincipal()).thenReturn(() -> "someone");
+        when(shepherd.getUser("someone")).thenReturn(user);
         when(shepherd.getProject("project-1")).thenReturn(project);
         assertEquals("Project", rows(encounter(true)).getJSONObject(0).getString("displayName"));
     }
@@ -99,6 +100,6 @@ class EncounterSearchResultJsonTest {
     }
 
     @Test void noResultsGivesNoRows() throws Exception {
-        assertEquals(0, Encounter.searchResultsJson(null, request, shepherd).length());
+        assertEquals(0, rows().length());
     }
 }
