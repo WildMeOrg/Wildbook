@@ -540,16 +540,6 @@ function _notUndefinedValue(obj, fieldName) {
 }
 
 
-function _colIndividual(o) {
-	//var i = '<b><a target="_new" href="individuals.jsp?number=' + o.individualID + '">' + o.individualID + '</a></b> ';
-	var i = '<b>' + o.individualID + '</b> ';
-	if (!extra[o.individualID]) return i;
-	i += (extra[o.individualID].firstIdent || '') + ' <i>';
-	i += (extra[o.individualID].genusSpecies || '') + '</i>';
-	return i;
-}
-
-
 function _colNumberEncounters(o) {
 	if (!extra[o.individualID]) return '';
 	var n = extra[o.individualID].numberEncounters;
@@ -625,7 +615,7 @@ function _textExtraction(n) {
 function _colIndividual(o) {
 	var iid = o.get('individualID');
 	if (!iid || (iid == 'Unknown') || (iid == 'Unassigned')) return 'Unassigned';
-	return o.get('displayName') + ' ' + iid;
+	return (o.get('displayName') || '') + ' ' + iid;
 }
 
 function _colIndLink(o) {
@@ -634,7 +624,7 @@ function _colIndLink(o) {
 	//if (!iid || (iid == 'Unknown') || (iid == 'Unassigned')) return '<a onClick="return justA(event);" class="pt-vm-button" target="_blank" href="encounterVM.jsp?number=' + o.id + '">Visual Matcher</a><span class="unassigned">Unassigned</span>';
 //
 //
-	return '<a target="_blank" onClick="return justA(event);" title="Individual ID: ' + _.escape(iid) + '" href="../individuals.jsp?number=' + encodeURIComponent(iid) + '">' + _.escape(o.get("displayName")) + '</a>';
+	return '<a target="_blank" onClick="return justA(event);" title="Individual ID: ' + _.escape(iid) + '" href="../individuals.jsp?number=' + encodeURIComponent(iid) + '">' + _.escape(o.get("displayName") || iid) + '</a>';
 }
 
 
