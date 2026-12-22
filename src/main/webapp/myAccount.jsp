@@ -47,7 +47,7 @@ java.io.*" %>
 	localUser = myShepherd.getUser(request);
 	if(localUser != null){
 		localUsername = localUser.getUsername();
-		localEmail = localUser.getEmailAddress();
+		if(localUser.getEmailAddress()!=null) localEmail = localUser.getEmailAddress();
 	}
 
 
@@ -166,7 +166,7 @@ java.io.*" %>
 					error: function(a,x,b) {
 						p.removeClass('throbbing').html('error');
 					},
-					type: 'GET'
+					type: 'POST'
 				});
 			}
 
@@ -208,6 +208,7 @@ java.io.*" %>
 						<td style="border-bottom: 0px white;" colspan="2"><%=props.getProperty("confirm") %> <%=props.getProperty("newPassword") %> <input name="password2" type="password" size="15" maxlength="90" ></input></td>
 					</tr>
 					<tr><td colspan="3" style="border-top: 0px white;font-style:italic;"><%=props.getProperty("leaveBlankNoChangePassword") %></td></tr>
+					<tr><td colspan="3"><%=props.getProperty("currentPassword") %> <input name="currentPassword" type="password" size="15" maxlength="90" autocomplete="current-password"></input></td></tr>
 					<tr><td colspan="3"><%=props.getProperty("fullname") %> <input name="fullName" type="text" size="15" maxlength="90" value="<%=localFullName %>"></input></td></tr>
 					<tr><td colspan="2"><%=props.getProperty("emailAddress") %> <input id="emailAddress_input" name="emailAddress" type="text" size="15" maxlength="90" value="<%=localEmail %>"></input></td><td colspan="1"><%=props.getProperty("receiveEmails") %> <input type="checkbox" name="receiveEmails" value="receiveEmails" <%=receiveEmails %>/></td></tr>
 					<tr><td colspan="3"><%=props.getProperty("affiliation") %> <input name="affiliation" type="text" size="15" maxlength="90" value="<%=localAffiliation %>"></input></td></tr>

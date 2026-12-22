@@ -144,6 +144,15 @@ public class UserCreate extends HttpServlet {
                         myShepherd.rollbackDBTransaction();
                         return;
                     }
+                    // one's own password and email change on My Account, which asks for the current password
+                    if (existingUser && newUser.equals(reqUser) &&
+                        UserSelfUpdate.needsCurrentPassword(newUser, password,
+                        request.getParameter("emailAddress"))) {
+                        response.sendError(HttpServletResponse.SC_FORBIDDEN,
+                            "Please change your own password or email address on your My Account page.");
+                        myShepherd.rollbackDBTransaction();
+                        return;
+                    }
                     // requested organizations are checked before anything is persisted
                     List<Organization> selectedOrgs = parseOrganizations(myShepherd,
                         request.getParameterValues("organization"));
@@ -425,7 +434,7 @@ public class UserCreate extends HttpServlet {
         User target) {
         if (requesterIsSiteAdmin) return true;
         if (requester == null || target == null) return false;
-        if (requester.getId() != null && requester.getId().equals(target.getId())) return true;
+        if (target.equals(requester)) return true;
         if (holdsPrivilegedRole(sh, target.getUsername())) return false;
         List<String> requesterOrgIds = organizationIds(sh.getAllOrganizationsForUser(requester));
         for (Organization org : sh.getAllOrganizationsForUser(target)) {

@@ -67,6 +67,7 @@ class UserCreateMethodTest {
         return mockConstruction(Shepherd.class, (sh, c) -> {
             when(sh.getPM()).thenReturn(pm);
             when(sh.getUser(any(HttpServletRequest.class))).thenReturn(requester);
+            when(sh.getUserByUUID(requester.getId())).thenReturn(requester);
             when(sh.getUserByUUID(outsider.getId())).thenReturn(outsider);
             when(sh.getOrganization(ownOrg.getId())).thenReturn(ownOrg);
             when(sh.getOrganization(foreignOrg.getId())).thenReturn(foreignOrg);
@@ -101,6 +102,25 @@ class UserCreateMethodTest {
             assertRefusedBeforePersisting(sh, resp);
         }
         assertEquals("outsider", outsider.getUsername(), "target left unchanged");
+    }
+
+    @Test void ownPasswordAndEmailAreNotChangedHere() throws Exception {
+        requester.setEmailAddress("me@example.org");
+        for (String[] change : new String[][] { { "password", "new-pass" },
+            { "emailAddress", "other@example.org" }, { "emailAddress", "" } }) {
+            HttpServletRequest req = sameOriginPost(requester.getId());
+            when(req.getParameter(change[0])).thenReturn(change[1]);
+            if (change[0].equals("password"))
+                when(req.getParameter("password2")).thenReturn(change[1]);
+            HttpServletResponse resp = response();
+            try (MockedConstruction<Shepherd> sh = shepherds()) {
+                servlet().doPost(req, resp);
+                verify(resp).sendError(eq(HttpServletResponse.SC_FORBIDDEN), anyString());
+                verify(sh.constructed().get(0), never()).commitDBTransaction();
+            }
+            assertEquals("x", requester.getPassword());
+            assertEquals("me@example.org", requester.getEmailAddress());
+        }
     }
 
     @Test void doPostRefusesForeignOrgAddition() throws Exception {

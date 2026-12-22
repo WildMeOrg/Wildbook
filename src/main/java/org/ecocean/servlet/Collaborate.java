@@ -2,6 +2,7 @@ package org.ecocean.servlet;
 
 import org.ecocean.*;
 import org.ecocean.security.Collaboration;
+import org.ecocean.security.SameOriginCheck;
 
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
@@ -19,6 +20,25 @@ import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.shepherd.core.ShepherdProperties;
 
 public class Collaborate extends HttpServlet {
+    // only the two people in a collaboration may change it
+    static boolean isParticipant(Collaboration collab, String username) {
+        return collab.getOtherUsername(username) != null;
+    }
+
+    // approving moves a collaboration to view access: either side may step down from edit access,
+    // and a pending invite is approved by the person who did not send it
+    static boolean canApprove(Collaboration collab, String username) {
+        if (!isParticipant(collab, username)) return false;
+        if (Collaboration.STATE_EDIT_PRIV.equals(collab.getState())) return true;
+        return Collaboration.STATE_INITIALIZED.equals(collab.getState()) &&
+                   !username.equals(collab.getEditInitiator());
+    }
+
+    // edit access is asked for on top of view access that both sides already agreed to
+    static boolean canInviteToEdit(Collaboration collab) {
+        return Collaboration.STATE_APPROVED.equals(collab.getState());
+    }
+
     public void init(ServletConfig config)
     throws ServletException {
         super.init(config);
@@ -26,10 +46,26 @@ public class Collaborate extends HttpServlet {
 
     public void doGet(HttpServletRequest request, HttpServletResponse response)
     throws ServletException, IOException {
-        doPost(request, response);
+        // GET only reads notifications; everything that changes a collaboration is a POST
+        if (request.getParameter("getNotifications") == null &&
+            request.getParameter("getNotificationsWidget") == null) {
+            response.setHeader("Allow", "POST");
+            response.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+            return;
+        }
+        respond(request, response);
     }
 
     public void doPost(HttpServletRequest request, HttpServletResponse response)
+    throws ServletException, IOException {
+        if (!SameOriginCheck.allows(request)) {
+            response.sendError(HttpServletResponse.SC_FORBIDDEN);
+            return;
+        }
+        respond(request, response);
+    }
+
+    private void respond(HttpServletRequest request, HttpServletResponse response)
     throws ServletException, IOException {
         String context = ServletUtilities.getContext(request);
         Shepherd myShepherd = new Shepherd(context);
@@ -142,9 +178,7 @@ public class Collaborate extends HttpServlet {
                 System.out.println("Changing state of existing collaboration...");
                 useJson = true;
                 Collaboration collab = myShepherd.getCollaboration(collabId);
-                // boolean isRecipient = request.getUserPrincipal().getName().equals(collab.getUsername2());
-                // if (collab!=null&&isRecipient) {
-                if (collab != null) {
+                if (collab != null && isParticipant(collab, currentUsername)) {
                     try {
                         if ("revoke".equals(actionForExisting)) {
                             // if we're revoking edit permissions, kick them down to view
@@ -183,7 +217,8 @@ public class Collaborate extends HttpServlet {
 
                             myShepherd.updateDBTransaction();
                         }
-                        if ("invite_edit".equals(actionForExisting)) {
+                        if ("invite_edit".equals(actionForExisting) &&
+                            canInviteToEdit(collab)) {
                             currentUsername = request.getUserPrincipal().getName();
                             if (currentUsername.equals(collab.getUsername1())) {
                                 username = collab.getUsername2();
@@ -224,6 +259,8 @@ public class Collaborate extends HttpServlet {
                 System.out.println("/Collaborate: inside approve: approve = " + approve +
                     " and collab = " + collab);
                 if (collab == null) {
+                    rtn.put("message", props.getProperty("approvalResponseMessageBad"));
+                } else if (approve.equals("yes") && !canApprove(collab, currentUsername)) {
                     rtn.put("message", props.getProperty("approvalResponseMessageBad"));
                 } else {
                     if (approve.equals("yes")) {
