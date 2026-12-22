@@ -70,6 +70,12 @@ class AuthorizationRoutesTest {
         assertEquals("authc", firstRule(routes, "/api/v3/bulk-import/1"));
         assertEquals("submissionAuth", firstRule(routes, "/api/v3/submissions/1"));
         assertEquals("tokenAuthSearch", firstRule(routes, "/api/v3/search/encounter"));
+        assertEquals("tokenAuthSearch", firstRule(routes, "/api/v3/media/resolve"));
+        assertEquals("authc, roles[researcher]", firstRule(routes, "/api/v3/bulk-export/1"));
+        assertEquals("authc", firstRule(routes, "/api/v3/match-inspection/1"));
+        assertEquals("authc", firstRule(routes, "/api/v3/organizations"));
+        assertEquals("authc", firstRule(routes, "/api/v3/organizations/1"));
+        assertEquals("anon", firstRule(routes, "/api/v3/organizations/1/service-keys/2"));
         assertEquals("authcBasicWildbook, roles[admin]",
             firstRule(routes, "/api/v3/can-user-access"));
     }
