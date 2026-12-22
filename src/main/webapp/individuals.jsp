@@ -1914,6 +1914,7 @@ if (sharky.getNames() != null) {
           });
 
           $("#closeRelationshipForm").click(function() {
+              relationshipFormUse++;
               $("#addRelationshipForm").hide();
           });
 

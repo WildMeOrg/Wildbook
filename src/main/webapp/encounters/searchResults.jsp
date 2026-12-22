@@ -149,8 +149,8 @@ var colDefn = [
 	{
 		key: 'individualID',
 		label: '<%=encprops.getProperty("ID")%>',
-		value: _colIndLink,
-		html: true,
+		value: _colIndividual,  // plain text, which the filter searches
+		html: _colIndLink,
 		sortValue: function(o) { return o.get("displayName"); },
 	},
 	{
@@ -416,8 +416,8 @@ function show() {
 		$('#results-table tbody tr')[i].title = title;
 		$('#results-table tbody tr')[i].setAttribute('data-id', searchResults[results[i]].id);
 		for (var c = 0 ; c < colDefn.length ; c++) {
-			var val = sTable.values[results[i]][c];
-			$('#results-table tbody tr')[i].children[c].innerHTML = '<div>' + (colDefn[c].html ? val : _esc(val)) + '</div>';
+			var html = colDefn[c].html ? colDefn[c].html(searchResults[results[i]]) : _.escape(sTable.values[results[i]][c]);
+			$('#results-table tbody tr')[i].children[c].innerHTML = '<div>' + html + '</div>';
 		}
 	}
 	if (results.length < howMany) {
@@ -622,8 +622,10 @@ function _textExtraction(n) {
 
 
 
-function _esc(s) {
-	return String(s).replace(/[&<>"']/g, function(ch) { return '&#' + ch.charCodeAt(0) + ';'; });
+function _colIndividual(o) {
+	var iid = o.get('individualID');
+	if (!iid || (iid == 'Unknown') || (iid == 'Unassigned')) return 'Unassigned';
+	return o.get('displayName') + ' ' + iid;
 }
 
 function _colIndLink(o) {
@@ -632,7 +634,7 @@ function _colIndLink(o) {
 	//if (!iid || (iid == 'Unknown') || (iid == 'Unassigned')) return '<a onClick="return justA(event);" class="pt-vm-button" target="_blank" href="encounterVM.jsp?number=' + o.id + '">Visual Matcher</a><span class="unassigned">Unassigned</span>';
 //
 //
-	return '<a target="_blank" onClick="return justA(event);" title="Individual ID: ' + _esc(iid) + '" href="../individuals.jsp?number=' + encodeURIComponent(iid) + '">' + _esc(o.get("displayName")) + '</a>';
+	return '<a target="_blank" onClick="return justA(event);" title="Individual ID: ' + _.escape(iid) + '" href="../individuals.jsp?number=' + encodeURIComponent(iid) + '">' + _.escape(o.get("displayName")) + '</a>';
 }
 
 

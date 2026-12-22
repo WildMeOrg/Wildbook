@@ -555,6 +555,9 @@ var goToWhaleURL = function(selectedWhale) {
 // the individual whose relationships the page lists, set by getRelationshipTableData
 var relationshipsOf = null;
 
+// raised by Edit, Add and Close, so that an answer still on its way does not fill the form
+var relationshipFormUse = 0;
+
 // set a select, adding the stored value when it is not one of the configured choices
 var setSelectValue = function(selector, value) {
     var $select = $(selector);
@@ -567,7 +570,9 @@ var setSelectValue = function(selector, value) {
 // fill the edit form from the current data, so that saving does not bring back older values
 var getRelationshipData = function(relationshipID) {
     $("#addRelationshipForm").hide();
+    var use = ++relationshipFormUse;
     d3.json(wildbookGlobals.baseUrl + "/api/v3/individuals/info/social-data?id=" + encodeURIComponent(relationshipsOf), function(error, json) {
+        if (use !== relationshipFormUse) return;
         var rel = ((json && json.relationships) || []).filter(function(r) { return r._id == relationshipID; })[0];
         if (error || !rel) {
             console.log("could not load relationship " + relationshipID);
@@ -595,6 +600,7 @@ var getRelationshipData = function(relationshipID) {
 }
 
 var resetForm = function($form, markedIndividual) {
+    relationshipFormUse++;
     $("#addRelationshipForm").show();
 
     $form.show();
