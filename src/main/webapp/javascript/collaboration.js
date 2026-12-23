@@ -159,7 +159,7 @@ function collaborateCall(uid, callback) {
 		dataType: 'json',
 		success: function(d) { collaborateCallDone(d, callback); },
 		error: function(a,x,b) { collaborateCallDone({ success: false, message: 'Error: ' + a + '/' + b }, callback); },
-		type: 'GET'
+		type: 'POST'
 	});
 }
 
@@ -177,7 +177,7 @@ function collaborateCallMulti() {
 			dataType: 'json',
 			success: function(d) { collaborateCallMultiDone(d); },
 			error: function(a,x,b) { collaborateCallMultiDone({ success: false, message: 'Error: ' + a + '/' + b }); },
-			type: 'GET'
+			type: 'POST'
 		});
 	});
 }
@@ -244,7 +244,7 @@ function clickApproveDeny(ev) {
 		error: function(a,x,b) {
 			p.removeClass('throbbing').html('error');
 		},
-		type: 'GET'
+		type: 'POST'
 	});
 }
 

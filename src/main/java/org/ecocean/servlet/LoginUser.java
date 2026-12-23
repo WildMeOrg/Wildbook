@@ -56,11 +56,8 @@ public class LoginUser extends javax.servlet.http.HttpServlet implements javax.s
         try {
             User user = myShepherd.getUser(username);
             salt = user.getSalt();
-            user.setAcceptedUserAgreement(true);
-            myShepherd.commitDBTransaction();
-        } catch (Exception e) {
-            myShepherd.rollbackDBTransaction();
-        }
+        } catch (Exception e) {}
+        myShepherd.rollbackDBTransaction();
         String hashedPassword = ServletUtilities.hashAndSaltPassword(password, salt);
         UsernamePasswordToken token = new UsernamePasswordToken(username, hashedPassword);
         boolean redirectUser = false;
@@ -73,6 +70,8 @@ public class LoginUser extends javax.servlet.http.HttpServlet implements javax.s
             myShepherd.beginDBTransaction();
             if (myShepherd.getUser(username) != null) {
                 User user = myShepherd.getUser(username);
+                // logging in accepts the agreement; only after the password checked out
+                user.setAcceptedUserAgreement(true);
                 // if we need to show the user agreement
                 if ((CommonConfiguration.getProperty("showUserAgreement",
                     context) != null) && (CommonConfiguration.getProperty("userAgreementURL",

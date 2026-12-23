@@ -180,7 +180,7 @@ class EncounterStore {
 
   async requestCollaboration({ message }) {
     try {
-      await axios.get("/Collaborate", {
+      await axios.post("/Collaborate", null, {
         params: {
           json: 1,
           username: this._encounterData.assignedUsername,
