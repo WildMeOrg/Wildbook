@@ -328,6 +328,28 @@ class AgentSkillContentTest {
         assertFalse(md.contains("who left may still show"));
     }
 
+    // each rule here answers a problem found by running the guide against real data
+    @Test void year_in_review_handles_real_data() {
+        String md = flat(load("/agent-skills/year-in-review.md"));
+        for (String rule : new String[] {
+                "even if they say partial numbers are fine",
+                "An orgAdmin's own pasted token is fine for an organization report",
+                "cannot be turned on for an existing key",
+                "this token cannot see that account's sightings",
+                "before 1900 or after today",
+                "Work out days, months and years in UTC",
+                "365 days or more",
+                "If more than three tie",
+                "Count animals by `individualId`, never by name",
+                "first year of data",
+                "one photo for each highlighted animal",
+                "Offer these after the report",
+                "plain words for the audience",
+                "whether to name the organization" })
+            assertTrue(md.contains(rule), "guide must state: " + rule);
+        assertFalse(md.contains("Show ties."), "an unlimited tie can name over a thousand animals");
+    }
+
     @Test void submission_skill_examples_match_the_runtime_input_contract() {
         String md = load("/agent-skills/submit-sightings.md");
         assertEquals("submit-sightings.md", AgentSkill.SKILL_RESOURCES.get("submit-sightings"));

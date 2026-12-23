@@ -32,7 +32,8 @@ Authorization: Bearer <token>
 Using a service key instead of a pasted token? See "Using an organization service key" below.
 The token response includes `expiresInSeconds`. An admin user's token sees all data; a normal user's
 token is filtered to their own accessible records. The server also enforces internal access-control
-fields, which are never returned to you.
+fields, which are never returned to you. A result's `access` value only says how much of that record you
+were given.
 
 ## Using an organization service key
 There are two ways in. A person can paste a short-lived token, as described above. Or the operator can

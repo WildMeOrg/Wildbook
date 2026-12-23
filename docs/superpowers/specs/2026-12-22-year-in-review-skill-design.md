@@ -242,6 +242,20 @@ The guide is read-only: it makes no changes to the catalog. The assistant never 
 One pull request. No database, index or access-control changes. Each install gets the guide when it
 is next deployed.
 
+## Changes after testing on real data
+
+Fresh assistants followed the guide on a test Wildbook. Every number checked matched SQL. The guide was
+then changed to:
+
+- limit ties: name up to three animals, give a count for more, leave the highlight out if all tie
+- find sightings dated before 1900 or after today, report them for correction, and never use them for
+  gaps or first years
+- say that zero sightings can mean the token cannot see that account
+- refuse an organization report to an ordinary member even if they accept partial numbers
+- work in UTC, count a gap from 365 days, and count animals by ID
+- explain an "everything is new" result, weak busiest months and overlapping sites
+- use one reduced photo per highlighted animal, and offer the extras after the report
+
 ## Checks before release
 
 1. Unit tests above.

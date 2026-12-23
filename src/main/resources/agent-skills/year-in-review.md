@@ -41,15 +41,18 @@ administrator. Otherwise ask for that person's own Read data token.
 
 Before an organization report, ask whether the person is an orgAdmin of that organization or a site
 administrator, or is running the report for one. Wildbook does not tell you. Anyone else would get
-partial numbers that look complete, so offer a personal report instead.
+partial numbers that look complete. Do not make it for them, even if they say partial numbers are
+fine: offer a personal report of their own account, and suggest they ask an orgAdmin for the
+organization's. An orgAdmin's own pasted token is fine for an organization report. If the person is
+running it for an orgAdmin, the token must still be the orgAdmin's or a site administrator's.
 
 With a service key, also ask whether an orgAdmin of that organization, or a site administrator,
 created it with **Read data with my access**. If not, or if nobody knows, do not make an
 organization report: the key may see only public data and its own submissions. Suggest a new key
-made with that option, or the orgAdmin's own token. For a once-a-year report, suggest the token,
-because anyone holding such a key can see everything its creator can. Follow *Using an organization
-service key* in **api-reference**. The key stays in your secret store; never ask the person to paste
-a service key into the chat.
+made with that option, or the orgAdmin's own token. The option cannot be turned on for an existing
+key. For a once-a-year report, suggest the token, because anyone holding such a key can see
+everything its creator can. Follow *Using an organization service key* in **api-reference**. The key
+stays in your secret store; never ask the person to paste a service key into the chat.
 
 ### 2. Find the year's sightings
 For each account, send this to `POST /api/v3/search/encounter?from=0&size=200&sort=id`:
@@ -74,9 +77,15 @@ and if so use that exact spelling.
 
 ### 3. Check the accounts with the person
 Show the number of sightings for each account and ask whether it looks right before going on. For an
-organization, list the accounts alphabetically, including those with zero sightings. Zero often means
-a display name or email address was given instead of a username, so ask. Also ask who joined or left
-recently.
+organization, list the accounts alphabetically, including those with zero sightings. Zero often
+means a display name or email address was given instead of a username, so ask. It can also mean this
+token cannot see that account's sightings, so never report it as "no sightings recorded". Also ask
+who joined or left recently.
+
+Look for sightings that the year's search misses, and show how many there are for each account:
+undated ones, and ones dated before 1900 or after today, which are usually typing mistakes such as
+year 24 for 2024. Give the person their web links or IDs so they can be corrected. Leave them out of
+the year's totals.
 
 If there are no sightings in that year, say so and offer another year. Do not make an empty report.
 
@@ -91,9 +100,10 @@ If there are no sightings in that year, say so and offer another year. Do not ma
   and `dateMillis` before it.
 
 ### 5. Collect every page
-Page with `from` and `size`, and remove duplicates by `id`. If `X-Wildbook-Total-Hits` is larger than
-`X-Wildbook-Max-Result-Window`, split the search by date, plus one search for undated sightings, or
-use fewer animals at a time. Never cut a search short without saying so.
+Page every search with `from`, `size` and `sort=id`, and remove duplicates by `id`. If
+`X-Wildbook-Total-Hits` is larger than `X-Wildbook-Max-Result-Window`, split the search by date,
+plus one search for undated sightings, or use fewer animals at a time. Never cut a search short
+without saying so.
 
 For every search, compare the number of different `id`s with the total, before keeping only exact
 usernames. If they differ, retry once. If they still differ, or a search cannot be split small
@@ -103,6 +113,11 @@ If the token expires partway, get a new one and carry on from the same page. Wit
 trade it again; otherwise ask the person for a fresh token.
 
 ### 6. Handle dates with care
+- **Reading dates.** Work out days, months and years in UTC. `date` comes in more than one form, such as
+  `2024-05-01T10:30Z` or `2024-05-01T10:30:00`. Use the day as written; do not shift it to another time
+  zone.
+- **Impossible dates.** Never use a sighting dated before 1900 or after today to work out a gap or a
+  first year. Its animal is "can't tell" for new vs. seen before if it has no other earlier sighting.
 - **Partial dates.** A year-only or month-only sighting normally has `dateMillis` but no `date`.
   Trust only its year. It counts in the year's totals and in new vs. seen before, but not in distinct
   sighting days, busiest month or part-year comparisons. If one falls in any year touched by a gap,
@@ -116,34 +131,43 @@ trade it again; otherwise ask the person for a fresh token.
   tell" for new vs. seen before, cannot win longest gap or known the longest, and is left out of the
   running total.
 - **Placeholder dates.** Before naming a longest gap or longest-known animal, look for many sightings
-  sharing one old date, such as 2000-01-01. Show the winning dates and ask the person to confirm.
+  sharing the first day of a year or month, such as 2000-01-01. Many sightings on another day may
+  just be a busy field day. Show the winning dates and ask the person to confirm.
 - Work out history only from the sightings you collected, never from ready-made lifetime counts or
   dates.
 
 ## How to report results
 Speak plainly, and show when the data was collected. Make one self-contained web page (HTML) on the
-person's computer, with the highlights, a chart by month and photos of the highlighted animals. Use photos only from the year's sightings
-assigned to the report's accounts. Treat all text from Wildbook as plain text, never as code. Send the token only to Wildbook's API, never to a
-photo address on another site. Do not publish or send the report yourself.
+person's computer, with the highlights, a chart by month and one photo for each highlighted animal,
+meaning an animal named in the highlights. If none is named, use up to three of the year's photos.
+Embed copies no wider than about 1200 pixels, with hidden details removed if you can. Use photos
+only from the year's sightings assigned to the report's accounts. Treat all text from Wildbook as
+plain text, never as code. Send the token only to Wildbook's API, never to a photo address on
+another site. Do not publish or send the report yourself.
 
-**Highlights.** Leave out any the data cannot support. Show ties.
+**Highlights.** Leave out any the data cannot support, and say why. If up to three animals tie, name
+them. If more than three tie, give the number of animals and the value, with no names or photos. If
+every animal ties, leave the highlight out.
+
+Count animals by `individualId`, never by name, because different animals can share a name.
 
 | Highlight | What to count |
 |---|---|
 | Sightings and photos | The year's sightings, and different images in them (non-blank `uuid`, `mimeTypeMajor` of `image`). Say how many files had no recorded type and were not counted. Compare with last year only if it has data. If this year is unfinished, compare the same dates and leave out partial dates. |
 | Individual animals | Different `individualId`s in the year's sightings. Sightings with no named animal never count as animals. |
-| New vs. seen before | Seen before: at least one accessible sighting dated before the year. New: none, and no undated ones. Otherwise "can't tell", with its own count. |
-| Longest gap | Longest time between one of the year's sightings and the same animal's previous accessible sighting. Both need a full `date`. Only a year or more, and only if the animal has no undated sightings. |
+| New vs. seen before | Seen before: at least one accessible sighting dated before the year. New: none, and no undated ones. Otherwise "can't tell", with its own count. If everything is new, explain that this may simply be the first year of data. |
+| Longest gap | Longest time between one of the year's sightings and the same animal's previous accessible sighting. Both need a full `date`. Only 365 days or more, and only if the animal has no undated sightings. |
 | Known the longest | The year's animal with the earliest dated accessible sighting. Compare and give years only; every animal from the earliest year ties. |
-| Most often recorded | Most distinct sighting days in the year, so one busy day does not win |
-| Species labels and sites | Different `taxonomy` and `locationId` values, ignoring blanks. Say "species labels recorded", because a label can be a genus alone. |
-| Busiest month | Month with the most sightings, from full dates only |
+| Most often recorded | Most distinct sighting days in the year, so one busy day does not win. Leave it out if no named animal has a full `date`, or if the winner has only one day. |
+| Species labels and sites | Different `taxonomy` and `locationId` values, ignoring blanks. Say "species labels recorded", because a label can be a genus alone. One site can be inside another, and both count. |
+| Busiest month | Month with the most sightings, from full dates only. Say how many sighting days are behind it, and how many sightings were left out for partial dates. If more were left out than counted, leave this out. |
 
-**Extras to offer researchers**
+**Extras for researchers.** Offer these after the report, and add only the ones the person wants.
 - Share of the year's sightings with a named animal, and how many have none.
 - Running total of the year's animals by the year each was first recorded. Say that it depends on
   effort, covers only animals seen this year, and how many were left out for conflicting dates.
-- Sex and life stage, counted per sighting, with "unknown" shown.
+- Sex and life stage, counted per sighting from `sex` and `lifeStage`. Count blanks as "unknown" and
+  show other values as written.
 - How many of the year's animals also have sightings assigned to accounts outside the report, as a
   count only. Ignore sightings with no account, a blank one, `public` or `N/A`.
 - How many animals were recorded at more than one site, using only the year's sightings.
@@ -156,10 +180,13 @@ columns can add up to more than the organization's total.
 **A version to share.** Make this only when asked, from values and photos the person approves one by
 one. Copy nothing else into it from Wildbook. Keep the notes that explain the numbers: the date the data
 was collected, "so far", "new to the records you can access" and "based on the records this token can
-see".
+see". You may put them in plain words for the audience if the meaning stays the same.
 - For an organization, first ask the orgAdmin to confirm they may share figures drawn from members'
   records, some of which may be private. Without that, do not make it.
-- Start with sightings, photos, individual animals and most often recorded.
+  Also ask whether to name the organization.
+- Start with sightings, photos, individual animals and, if the private report has it, most often
+  recorded. Species labels, sites, busiest month and the comparison with last year can be added if
+  approved.
 - New vs. seen before, longest gap, known the longest, the running total and the count shared with
   other accounts can reveal other people's private sightings. For each, say how many of the sightings
   behind it are assigned to accounts outside the report. Include it only if the person can confirm
