@@ -1632,14 +1632,18 @@ public class Annotation extends Base implements java.io.Serializable {
     // placeholder deletes its feature while enc.removeAnnotation() silently
     // no-ops, stranding a featureless annotation on that encounter and
     // dropping the image from it. With no encounter given, falls back to the
-    // historical asset-wide search. Package-visible for testing.
+    // historical asset-wide search. Only a true placeholder is consumed: a
+    // whole-image annotation that is a match candidate, or that carries an
+    // iaClass or acmId (e.g. a spot crop, even with matching switched off),
+    // is real data. Package-visible for testing.
     static Annotation findTrivialPlaceholder(Encounter enc, MediaAsset ma) {
         if (ma == null) return null;
         List<Annotation> candidates = (enc == null) ? ma.getAnnotations() : enc.getAnnotations(ma);
         if (candidates == null) return null;
         Annotation foundTrivial = null;
         for (Annotation a : candidates) {
-            if (a.isTrivial()) foundTrivial = a;
+            if (a.isTrivial() && !a.getMatchAgainst() && !Util.stringExists(a.getIAClass()) &&
+                (a.getAcmId() == null)) foundTrivial = a;
         }
         return foundTrivial;
     }
@@ -1780,9 +1784,9 @@ public class Annotation extends Base implements java.io.Serializable {
                 // we see if we have a non-part annot, which would force us to clone (parts we ignore)
                 for (Annotation eann : encAnnots) {
                     if (eann.isPart()) continue;
-                    // trivial *should* be replaced below (see foundTrivial) ... i guess there is a weird
-                    // chance of more than one trivial being on this asset, but thats probably bad news anyway
-                    // we dont clone encounter since we will drop this trivial annot (then add new one to enc)
+                    // a trivial placeholder is dropped below (see foundTrivial) and the new annot added
+                    // to enc; a trivial annot that is real data (e.g. a spot crop) is kept alongside it.
+                    // neither one forces a clone
                     if (eann.isTrivial()) continue;
                     System.out.println(
                         "DEBUG Annotation.createFromApi(): cloneEncounter [5] forcing cloneEncounter due to "
@@ -1798,9 +1802,9 @@ public class Annotation extends Base implements java.io.Serializable {
                 // we see if we have a non-part annot, which would force us to clone (parts we ignore)
                 for (Annotation eann : encAnnots) {
                     if (!eann.isPart()) continue;
-                    // trivial *should* be replaced below (see foundTrivial) ... i guess there is a weird
-                    // chance of more than one trivial being on this asset, but thats probably bad news anyway
-                    // we dont clone encounter since we will drop this trivial annot (then add new one to enc)
+                    // a trivial placeholder is dropped below (see foundTrivial) and the new annot added
+                    // to enc; a trivial annot that is real data (e.g. a spot crop) is kept alongside it.
+                    // neither one forces a clone
                     if (eann.isTrivial()) continue;
                     System.out.println(
                         "DEBUG Annotation.createFromApi(): cloneEncounter [5] forcing multiple partscloneEncounter due to "

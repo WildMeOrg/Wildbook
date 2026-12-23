@@ -108,13 +108,15 @@
 				# ===== REST =====
 				/rest/** = authcBasicWildbook,roles[researcher]
 				#/xxxapi/** = authcBasicWildbook,roles[rest-readonly]
-				/LightRest/** = authcBasicWildbook,roles[researcher]
+				/LightRest/** = authc, roles[admin]
 
 				# ===== v3 API Security =====
 				/api/v3/auth/token = anon
 				# service key management: the servlet checks a fresh Basic credential itself
 				/api/v3/organizations/*/service-keys = anon
 				/api/v3/organizations/*/service-keys/* = anon
+				/api/v3/organizations = authc
+				/api/v3/organizations/*/** = authc
 				/api/v3/service-keys/** = anon
 				/api/v3/submissions = submissionAuth
 				/api/v3/submissions/** = submissionAuth
@@ -131,6 +133,11 @@
 				/api/v3/media/resolve = tokenAuthSearch
 				/api/v3/agent-skill = anon
 				/api/v3/agent-skill/** = anon
+				# every other v3 endpoint does its own checks; this must stay above the /api/** rule
+				/api/v3/** = anon
+
+				# ===== Legacy REST API =====
+				/api/** = authcBasicWildbook, roles[researcher]
 
 
 				# ===== Appadmin =====
@@ -283,6 +290,8 @@
 				/EncounterAddSpotFile = authc, roles[identifier]
 				/EncounterRemoveSpots = authc, roles[researcher]
 				/GrothMatch = authc, roles[researcher]
+				/encounters/scanEndApplet.jsp = authc, roles[researcher]
+				/encounters/i3sScanEndApplet.jsp = authc, roles[researcher]
 				# legacy grid scan endpoints (every mapped alias): scans now run in-server via GrothMatch
 				/ScanWorkItemResultsHandler2 = authc, roles[admin]
 				/scanWorkItemResultsHandler2 = authc, roles[admin]

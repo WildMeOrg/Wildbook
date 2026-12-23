@@ -149,6 +149,49 @@ describe("BulkImportTask", () => {
     expect(screen.getByText("Something went wrong")).toBeInTheDocument();
   });
 
+  test("a failed import shows as failed, with the errors saved on the task", async () => {
+    mockUseGetBulkImportTask.mockReturnValue({
+      isLoading: false,
+      task: {
+        id: "12345",
+        status: "failed",
+        importPercent: 1,
+        encounters: [],
+        errors: [{ type: "IMPORT_FAILED", details: "value is too long" }],
+      },
+      error: null,
+      refetch: jest.fn(),
+    });
+
+    renderWithProviders(<BulkImportTask />);
+    expect(await screen.findByText("BULK_IMPORT_FAILED")).toBeInTheDocument();
+    expect(screen.getByText("value is too long")).toBeInTheDocument();
+    expect(
+      screen.getByText("BULK_IMPORT_TASK_STATUS_failed"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("BULK_IMPORT_TASK_STATUS_complete"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("BULK_IMPORT_TASK_STATUS_in_progress"),
+    ).not.toBeInTheDocument();
+  });
+
+  test("a failed import without saved errors still opens the failure modal", async () => {
+    mockUseGetBulkImportTask.mockReturnValue({
+      isLoading: false,
+      task: { id: "12345", status: "failed", importPercent: 0.45 },
+      error: null,
+      refetch: jest.fn(),
+    });
+
+    renderWithProviders(<BulkImportTask />);
+    expect(await screen.findByText("BULK_IMPORT_FAILED")).toBeInTheDocument();
+    expect(
+      screen.getByText("BULK_IMPORT_TASK_STATUS_failed"),
+    ).toBeInTheDocument();
+  });
+
   test("retry button calls refetch", async () => {
     const refetchMock = jest.fn();
     mockUseGetBulkImportTask.mockReturnValue({

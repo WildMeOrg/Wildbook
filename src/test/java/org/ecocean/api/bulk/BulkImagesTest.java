@@ -376,7 +376,7 @@ class BulkImagesTest {
                     MediaAsset ma = UploadedFiles.makeMediaAsset(
                     "00000000-0000-0000-0000-000000000000", testFile, mockShepherd);
                 });
-                assertEquals(ex.getMessage(), "test-file.jpg is not a valid image file");
+                assertEquals(ex.getMessage(), "test-file.jpg is not a valid image file, or is over 150 megapixels");
             }
         }
 

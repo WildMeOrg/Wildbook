@@ -2,9 +2,11 @@ package org.ecocean.api.patch;
 
 import javax.jdo.PersistenceManager;
 
+import org.ecocean.Annotation;
 import org.ecocean.api.ApiException;
 import org.ecocean.Encounter;
 import org.ecocean.MarkedIndividual;
+import org.ecocean.media.MediaAsset;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.User;
 
@@ -233,5 +235,60 @@ class EncounterPatchValidatorTest {
             });
             verify(mockPM, never()).makePersistent(any(MarkedIndividual.class));
         }
+    }
+
+    private JSONObject removeAnnotationPatch(String annId) {
+        JSONObject patch = new JSONObject();
+
+        patch.put("op", "remove");
+        patch.put("path", "annotations");
+        patch.put("value", annId);
+        return patch;
+    }
+
+    // mockEnc holds onAsset on ma; removing an annotation takes it out of that list, as the
+    // real prepareForDeletion() does, so a check made before the removal sees the wrong state
+    private Annotation annotationToRemove(String annId, MediaAsset ma, List<Annotation> onAsset) {
+        Annotation removed = mock(Annotation.class);
+
+        onAsset.add(removed);
+        when(mockEnc.getAnnotation(annId)).thenReturn(removed);
+        when(removed.getMediaAsset()).thenReturn(ma);
+        when(mockEnc.getAnnotations(ma)).thenAnswer(inv -> new ArrayList<Annotation>(onAsset));
+        doAnswer(inv -> {
+            onAsset.remove(removed);
+            return null;
+        }).when(removed).prepareForDeletion(mockShepherd, mockEnc);
+        return removed;
+    }
+
+    // the photo still has another annotation on this encounter, so it stays attached
+    // without a whole-image placeholder
+    @Test void removingOneOfSeveralAnnotationsOnAPhotoAddsNoPlaceholder()
+    throws Exception {
+        MediaAsset ma = mock(MediaAsset.class);
+        List<Annotation> onAsset = new ArrayList<Annotation>();
+
+        onAsset.add(mock(Annotation.class));
+        Annotation removed = annotationToRemove("ann-1", ma, onAsset);
+
+        EncounterPatchValidator.applyPatch(mockEnc, removeAnnotationPatch("ann-1"), mockUser,
+            mockShepherd);
+
+        verify(mockEnc, never()).addAnnotation(any(Annotation.class));
+        verify(mockPM).deletePersistent(removed);
+    }
+
+    // the last annotation linking the photo to the encounter: the placeholder keeps the photo
+    @Test void removingTheLastAnnotationOnAPhotoAddsAPlaceholder()
+    throws Exception {
+        MediaAsset ma = mock(MediaAsset.class);
+        Annotation removed = annotationToRemove("ann-1", ma, new ArrayList<Annotation>());
+
+        EncounterPatchValidator.applyPatch(mockEnc, removeAnnotationPatch("ann-1"), mockUser,
+            mockShepherd);
+
+        verify(mockEnc).addAnnotation(any(Annotation.class));
+        verify(mockPM).deletePersistent(removed);
     }
 }
