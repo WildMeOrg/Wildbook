@@ -48,6 +48,8 @@ import org.ecocean.Util;
  */
 public abstract class AssetStore implements java.io.Serializable {
     private static final Logger log = LogManager.getLogger(AssetStore.class);
+    // largest image (width x height) accepted as valid
+    public static final long MAX_IMAGE_PIXELS = 150_000_000L;
 
     private static Map<Integer, AssetStore> stores;
 
@@ -605,14 +607,11 @@ public abstract class AssetStore implements java.io.Serializable {
         j.put("contentType", Files.probeContentType(file.toPath())); // hopefully we can always/atleast get this
         j.put("length", file.length());
 
-        // we only kinda care about bimg failure -- see: non-images
-        BufferedImage bimg = null;
-        try {
-            bimg = ImageIO.read(file);
-        } catch (javax.imageio.IIOException ex) {}
-        if (bimg != null) {
-            j.put("width", (double)bimg.getWidth());
-            j.put("height", (double)bimg.getHeight());
+        // header only; null (thus no width/height) for non-images
+        int[] dimensions = Util.fastImageDimensions(file);
+        if (dimensions != null) {
+            j.put("width", (double)dimensions[0]);
+            j.put("height", (double)dimensions[1]);
         }
         return j;
     }
@@ -655,6 +654,12 @@ public abstract class AssetStore implements java.io.Serializable {
             }
             final ImageReader imageReader = imageReaders.next();
             imageReader.setInput(imageInputStream);
+            final long pixels = (long)imageReader.getWidth(0) * imageReader.getHeight(0);
+            if (pixels > MAX_IMAGE_PIXELS) {
+                System.out.println("WARNING: isValidImage(" + file + ") has " + pixels +
+                    " pixels, over the limit of " + MAX_IMAGE_PIXELS);
+                return false;
+            }
             final BufferedImage image = imageReader.read(0);
             if (image == null) {
                 System.out.println("WARNING: isValidImage(" + file + ") has null image");

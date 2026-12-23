@@ -1,5 +1,6 @@
 package org.ecocean.media;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -9,6 +10,7 @@ import java.io.File;
 import java.nio.file.Files;
 import javax.imageio.ImageIO;
 
+import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
 
 public class AssetStoreIsValidImageTest {
@@ -56,5 +58,38 @@ public class AssetStoreIsValidImageTest {
         assertFalse(AssetStore.isValidImage(f),
             "a JPEG whose decode throws a non-EOF IIOException must be rejected as invalid");
 */
+    }
+
+    /** A complete, decodable PNG; one bit per pixel keeps the test's own memory use small. */
+    private static File blankPng(int width, int height) throws Exception {
+        File f = File.createTempFile("isvalidimg", ".png");
+        f.deleteOnExit();
+        ImageIO.write(new BufferedImage(width, height, BufferedImage.TYPE_BYTE_BINARY), "png", f);
+        return f;
+    }
+
+    @Test
+    public void imageAtThePixelLimitIsValid() throws Exception {
+        assertEquals(AssetStore.MAX_IMAGE_PIXELS, 15000L * 10000L);
+        assertTrue(AssetStore.isValidImage(blankPng(15000, 10000)));
+    }
+
+    @Test
+    public void imageOverThePixelLimitIsInvalid() throws Exception {
+        assertFalse(AssetStore.isValidImage(blankPng(15000, 10001)));
+    }
+
+    @Test
+    public void metadataDimensionsComeFromTheHeader() throws Exception {
+        // cut short, so only a header read can supply the dimensions
+        byte[] png = Files.readAllBytes(blankPng(300, 200).toPath());
+        File f = writeTemp(java.util.Arrays.copyOf(png, 45), ".png");
+        JSONObject attr = AssetStore.extractMetadataAttributes(f);
+        assertEquals(300, attr.getInt("width"));
+        assertEquals(200, attr.getInt("height"));
+        assertFalse(AssetStore.isValidImage(f));
+
+        JSONObject text = AssetStore.extractMetadataAttributes(writeTemp("not an image".getBytes(), ".txt"));
+        assertFalse(text.has("width"));
     }
 }
