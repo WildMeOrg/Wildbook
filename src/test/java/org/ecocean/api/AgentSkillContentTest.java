@@ -196,6 +196,23 @@ class AgentSkillContentTest {
         assertNoJargon(end < 0 ? api.substring(start) : api.substring(start, end));
     }
 
+    // collapses line wrapping, so a rule can be checked as one sentence
+    static String flat(String md) { return md.replaceAll("\\s+", " "); }
+
+    @Test void apiReferenceDocumentsReportFieldsAndUsernameRule() {
+        String md = flat(load("/agent-skills/api-reference.md"));
+        assertTrue(md.contains("Never ask for, accept, or store the user's Wildbook password."),
+            "passwords stay off limits");
+        assertTrue(md.contains(
+            "Ask for a username only when a skill needs it to find that person's sightings"),
+            "a username may be used to find sightings");
+        for (String field : new String[] {
+                "`assignedUsername`", "`dateSubmitted`", "`individualDisplayName`",
+                "`mediaAssets[].uuid`", "`mediaAssets[].mimeTypeMajor`" })
+            assertTrue(md.contains(field), "documents " + field);
+        assertTrue(md.contains("`dateMillis` but no `date`"), "explains partial dates");
+    }
+
     @Test void catalog_files_and_index_do_not_drift() {
         // (a) every mapped name resolves to a non-empty resource whose frontmatter name == the key
         for (Map.Entry<String, String> e : AgentSkill.SKILL_RESOURCES.entrySet()) {
@@ -222,8 +239,120 @@ class AgentSkillContentTest {
         keys.remove("inat-to-wildbook-import");
         keys.remove("submit-sightings");
         keys.remove("import-your-own-detections");
+        assertTrue(keys.remove("year-in-review"), "the reporting guide must be registered");
         assertEquals(new java.util.HashSet<>(java.util.Arrays.asList(analytical)), keys,
             "the analytical skills in the map must be exactly the four listed in the index");
+    }
+
+    @Test void index_lists_year_in_review() {
+        String index = flat(load("/agent-skills/index.md"));
+        assertTrue(index.contains("## Tell your story"));
+        assertTrue(index.contains("/api/v3/agent-skill/year-in-review"));
+        assertTrue(index.contains("never your password"));
+        assertFalse(index.contains("never your username or password"));
+    }
+
+    @Test void year_in_review_states_its_rules() {
+        assertSkillStructure("year-in-review");
+        String md = flat(load("/agent-skills/year-in-review.md"));
+        for (String rule : new String[] {
+                "new to the records you can access",
+                "exact match",
+                "distinct sighting days",
+                "can't tell",
+                "Read data with my access",
+                "direct members",
+                "based on the records this token can see",
+                "same page",
+                "X-Wildbook-Max-Result-Window",
+                "zero sightings",
+                "no sightings in that year",
+                "confirm they may share",
+                "never ask the person to paste a service key",
+                "Never include coordinates" })
+            assertTrue(md.contains(rule), "guide must state: " + rule);
+        assertFalse(md.contains("new to the catalog"));
+    }
+
+    @Test void year_in_review_search_example_is_valid() {
+        String md = load("/agent-skills/year-in-review.md");
+        int start = md.indexOf("```json") + 7;
+        org.json.JSONObject body = new org.json.JSONObject(md.substring(start, md.indexOf("```", start)));
+        assertFalse(body.has("sort"), "sort is a URL parameter");
+        assertTrue(md.contains("sort=id"));
+        assertFalse(body.getJSONObject("_source").has("includes"));
+        java.util.List<Object> excludes = body.getJSONObject("_source").getJSONArray("excludes").toList();
+        for (String f : new String[] { "locationGeoPoint", "occurrenceLocationGeoPoint", "verbatimLocality",
+                "individual*Encounter*", "mediaAssets.annotations", "importTaskCreatorId", "dynamicProperties" })
+            assertTrue(excludes.contains(f), "excludes " + f);
+        org.json.JSONArray filter = body.getJSONObject("query").getJSONObject("bool").getJSONArray("filter");
+        assertTrue(filter.getJSONObject(0).getJSONObject("term").has("assignedUsername"));
+        org.json.JSONObject dates = filter.getJSONObject(1).getJSONObject("range")
+            .getJSONObject("dateMillis");
+        assertEquals(java.time.Instant.parse("2026-01-01T00:00:00Z").toEpochMilli(),
+            dates.getLong("gte"));
+        assertEquals(java.time.Instant.parse("2027-01-01T00:00:00Z").toEpochMilli(),
+            dates.getLong("lt"));
+        // an exclusion must not remove a field the statistics or the server's access check need
+        java.util.List<String> needed = new java.util.ArrayList<>(java.util.Arrays.asList(
+            "id", "individualId", "individualDisplayName", "assignedUsername", "date", "dateMillis",
+            "dateSubmitted", "taxonomy", "locationId", "sex", "lifeStage", "mediaAssets.uuid",
+            "mediaAssets.mimeTypeMajor", "mediaAssets.url"));
+        needed.addAll(java.util.Arrays.asList(ACL_FIELDS));
+        for (Object pattern : excludes)
+            for (String field : needed)
+                assertFalse(field.matches(pattern.toString().replace(".", "\\.").replace("*", ".*")),
+                    pattern + " must not exclude " + field);
+    }
+
+    @Test void year_in_review_avoids_misleading_reports() {
+        String md = flat(load("/agent-skills/year-in-review.md"));
+        for (String rule : new String[] {
+                "Read **api-reference** first",
+                "In January, ask whether they mean the year that just ended",
+                "Use a service key for a personal report only if",
+                "or a site administrator",
+                "do not make an organization report: the key may see only public data",
+                "Do not replace it with a list of wanted fields",
+                "ask whether one of those is the right account",
+                "For dates other than a calendar year, leave out partial dates",
+                "It still counts in the year's totals",
+                "every animal from the earliest year ties",
+                "no recorded type",
+                "Use photos only from the year's sightings assigned to the report's accounts",
+                "which account each photo came from",
+                "Keep the notes that explain the numbers",
+                "hidden details such as GPS removed",
+                "Recent membership changes can take time to appear" })
+            assertTrue(md.contains(rule), "guide must state: " + rule);
+        assertFalse(md.contains("who left may still show"));
+    }
+
+    // each rule here answers a problem found by running the guide against real data
+    @Test void year_in_review_handles_real_data() {
+        String md = flat(load("/agent-skills/year-in-review.md"));
+        for (String rule : new String[] {
+                "even if they say partial numbers are fine",
+                "An orgAdmin's own pasted token is fine for an organization report",
+                "cannot be turned on for an existing key",
+                "this token cannot see that account's sightings",
+                "before 1900 or after today",
+                "Work out days, months and years in UTC",
+                "365 days or more",
+                "If more than three tie",
+                "Count animals by `individualId`, never by name",
+                "first year of data",
+                "one photo for each highlighted animal",
+                "Offer these after the report",
+                "plain words for the audience",
+                "whether to name the organization",
+                "Look at every photo before using it, in both versions",
+                "all metadata and comments",
+                "put a warning beside the year's totals",
+                "Do not make one for someone else's account",
+                "every animal that can be compared" })
+            assertTrue(md.contains(rule), "guide must state: " + rule);
+        assertFalse(md.contains("Show ties."), "an unlimited tie can name over a thousand animals");
     }
 
     @Test void submission_skill_examples_match_the_runtime_input_contract() {

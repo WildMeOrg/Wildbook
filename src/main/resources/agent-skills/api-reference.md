@@ -13,7 +13,9 @@ For creating new sightings through the separate enrolled submissions pilot, fetc
 draft/upload/validate/commit lifecycle; the read-only token described here cannot submit data.
 
 ## Security — read first
-- **Never ask for, accept, or store the user's Wildbook username or password.** You do not need them.
+- **Never ask for, accept, or store the user's Wildbook password.** You do not need it. Ask for a
+  username only when a skill needs it to find that person's sightings, and use it only for that and to
+  label their private results.
 - The user generates a short-lived **bearer token** in Wildbook's UI (Account menu → **API Access** → **Read data**)
   and pastes **only the token** to you.
 - Treat the token as a secret: never log or persist it, never send it anywhere except Wildbook over
@@ -30,7 +32,8 @@ Authorization: Bearer <token>
 Using a service key instead of a pasted token? See "Using an organization service key" below.
 The token response includes `expiresInSeconds`. An admin user's token sees all data; a normal user's
 token is filtered to their own accessible records. The server also enforces internal access-control
-fields, which are never returned to you.
+fields, which are never returned to you. A result's `access` value only says how much of that record you
+were given.
 
 ## Using an organization service key
 There are two ways in. A person can paste a short-lived token, as described above. Or the operator can
@@ -217,8 +220,15 @@ for an encounter's complete photo list.
 ## OpenSearch schema (token-exposed fields)
 Key indices and fields:
 - **encounter** — `id`, `taxonomy`, `locationId`/`locationName`, `date`/`dateMillis`, `individualId`,
-  `sex`, `lifeStage`, `livingStatus`, `country`, `behavior`, `version` (last recorded edit
-  stamp — see *Knowing when a record changed* below), ...
+  `individualDisplayName`, `sex`, `lifeStage`, `livingStatus`, `country`, `behavior`,
+  `assignedUsername`, `dateSubmitted`, `mediaAssets[].uuid`, `mediaAssets[].mimeTypeMajor`
+  (`image`, `video`, ...), `mediaAssets[].url`, `version` (last recorded edit stamp — see *Knowing
+  when a record changed* below), ...
+  - `assignedUsername` is the account the sighting is assigned to. Searches on it ignore case and
+    accents, so check the returned values for an exact match.
+  - `dateSubmitted` is when the sighting was added to Wildbook, not when the animal was seen.
+  - A year-only or month-only sighting normally has `dateMillis` but no `date`. Only its year can be
+    trusted.
 - **individual** — `id`, `displayName`, `names`/`nameMap`, `sex`, `taxonomy`, `timeOfBirth`/`timeOfDeath`.
 - **annotation** — `id`, `encounterId`, `viewpoint`, `iaClass`, `matchAgainst`, `mediaAssetId`, and
   `embeddings` (a **nested** field with one entry per model, each holding `method`, `methodVersion`,

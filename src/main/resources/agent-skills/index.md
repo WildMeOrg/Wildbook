@@ -1,15 +1,16 @@
 # Wildbook Helper — Toolbox
 
-These tools help you work with your animal photo-ID catalog in two ways: **check and tidy** the
-catalog you already have, and **get new sightings into** it. Each tool's page tells your assistant
-exactly what to do; you review and make the final decisions in Wildbook.
+These tools help you work with your animal photo-ID catalog in three ways: **check and tidy** the
+catalog you already have, **get new sightings into** it, and **tell your story** with a year-end
+report. Each tool's page tells your assistant exactly what to do; you review and make the final
+decisions in Wildbook.
 
 ## What you'll need
 
 Most tools here need a short-lived access token from Wildbook. In Wildbook, open your account menu
 and choose **API Access → Read data** to create one, then paste **only that token** to your assistant — never
-your username or password. The token has an expiration date that may vary by Wildbook; create a
-fresh one when it stops working. If your organization has been given a **service key** instead, your assistant can use it to get
+your password. A tool may ask for your username so it can find your sightings. The token has an
+expiration date that may vary by Wildbook; create a fresh one when it stops working. If your organization has been given a **service key** instead, your assistant can use it to get
 these tokens itself; the api-reference page explains how. Full technical detail is in the **api-reference** page (fetch
 `/api/v3/agent-skill/api-reference`). The import-prep tools below are the exception — preparing a
 spreadsheet needs no token, because you upload it yourself; sending detector boxes directly uses
@@ -34,6 +35,12 @@ and the **Data import** token does not work with the general read API.
 |---|---|---|
 | inat-to-wildbook-import | pull recent iNaturalist sightings of your species and prepare them for bulk import | `/api/v3/agent-skill/inat-to-wildbook-import` |
 | import-your-own-detections | bring in your own detector's animal boxes (camera traps, BRUVs, drones) so Wildbook matches them without detecting again; sends them directly (submissions pilot) or prepares a spreadsheet | `/api/v3/agent-skill/import-your-own-detections` |
+
+## Tell your story (read-only)
+
+| Tool | Use this when you want to… | Fetch |
+|---|---|---|
+| year-in-review | get a year-end report on the animals you recorded, for yourself or, if you are an organization admin, for your organization | `/api/v3/agent-skill/year-in-review` |
 
 ## Submit sightings directly (enrolled pilot — creates records when committed)
 
