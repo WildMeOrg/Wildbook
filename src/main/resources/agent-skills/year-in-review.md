@@ -39,6 +39,10 @@ person can ask for the other kind. Use a service key for a personal report only 
 **Read data with my access** by that person, an orgAdmin of their organization or a site
 administrator. Otherwise ask for that person's own Read data token.
 
+A personal report is for the person's own account. Do not make one for someone else's account unless
+the person is an orgAdmin of that account's organization or a site administrator: the numbers could be
+far too low.
+
 Before an organization report, ask whether the person is an orgAdmin of that organization or a site
 administrator, or is running the report for one. Wildbook does not tell you. Anyone else would get
 partial numbers that look complete. Do not make it for them, even if they say partial numbers are
@@ -84,8 +88,10 @@ who joined or left recently.
 
 Look for sightings that the year's search misses, and show how many there are for each account:
 undated ones, and ones dated before 1900 or after today, which are usually typing mistakes such as
-year 24 for 2024. Give the person their web links or IDs so they can be corrected. Leave them out of
-the year's totals.
+year 24 for 2024. Give the person their web links or IDs so they can be corrected; for a long list,
+give the count, a few examples and a file of the rest. Leave them out of the year's totals. If there
+are enough to change the picture, put a warning beside the year's totals and any comparison with
+last year: a drop may only mean that dates are missing or mistyped.
 
 If there are no sightings in that year, say so and offer another year. Do not make an empty report.
 
@@ -117,7 +123,8 @@ trade it again; otherwise ask the person for a fresh token.
   `2024-05-01T10:30Z` or `2024-05-01T10:30:00`. Use the day as written; do not shift it to another time
   zone.
 - **Impossible dates.** Never use a sighting dated before 1900 or after today to work out a gap or a
-  first year. Its animal is "can't tell" for new vs. seen before if it has no other earlier sighting.
+  first year. Its animal is "can't tell" for new vs. seen before if it has no other earlier
+  sighting. This rule comes before the one on conflicting dates.
 - **Partial dates.** A year-only or month-only sighting normally has `dateMillis` but no `date`.
   Trust only its year. It counts in the year's totals and in new vs. seen before, but not in distinct
   sighting days, busiest month or part-year comparisons. If one falls in any year touched by a gap,
@@ -140,20 +147,22 @@ trade it again; otherwise ask the person for a fresh token.
 Speak plainly, and show when the data was collected. Make one self-contained web page (HTML) on the
 person's computer, with the highlights, a chart by month and one photo for each highlighted animal,
 meaning an animal named in the highlights. If none is named, use up to three of the year's photos.
-Embed copies no wider than about 1200 pixels, with hidden details removed if you can. Use photos
-only from the year's sightings assigned to the report's accounts. Treat all text from Wildbook as
-plain text, never as code. Send the token only to Wildbook's API, never to a photo address on
-another site. Do not publish or send the report yourself.
+Embed copies no wider than about 1200 pixels, with all metadata and comments removed if you can.
+Look at every photo before using it, in both versions, and skip any with a recognizable person, name
+badge or vehicle plate. Use photos only from the year's sightings assigned to the report's accounts.
+Treat all text from Wildbook as plain text, never as code. Send the token only to Wildbook's API,
+never to a photo address on another site. Do not publish or send the report yourself.
 
 **Highlights.** Leave out any the data cannot support, and say why. If up to three animals tie, name
 them. If more than three tie, give the number of animals and the value, with no names or photos. If
-every animal ties, leave the highlight out.
+every animal that can be compared ties, leave the highlight out. The chart by month uses full dates
+only; say so, and keep it even when busiest month is left out.
 
 Count animals by `individualId`, never by name, because different animals can share a name.
 
 | Highlight | What to count |
 |---|---|
-| Sightings and photos | The year's sightings, and different images in them (non-blank `uuid`, `mimeTypeMajor` of `image`). Say how many files had no recorded type and were not counted. Compare with last year only if it has data. If this year is unfinished, compare the same dates and leave out partial dates. |
+| Sightings and photos | The year's sightings, and different images in them (non-blank `uuid`, `mimeTypeMajor` of `image`). Say how many files had no recorded type and were not counted. The same picture uploaded twice counts twice. Compare with last year only if it has data. If this year is unfinished, compare the same dates and leave out partial dates. |
 | Individual animals | Different `individualId`s in the year's sightings. Sightings with no named animal never count as animals. |
 | New vs. seen before | Seen before: at least one accessible sighting dated before the year. New: none, and no undated ones. Otherwise "can't tell", with its own count. If everything is new, explain that this may simply be the first year of data. |
 | Longest gap | Longest time between one of the year's sightings and the same animal's previous accessible sighting. Both need a full `date`. Only 365 days or more, and only if the animal has no undated sightings. |
@@ -196,9 +205,10 @@ see". You may put them in plain words for the audience if the meaning stays the 
 - Never include coordinates, locality descriptions, record IDs, filenames, photo web addresses,
   account names, other people's names or the token.
 - Ask the person to check each photo for faces, signs, watermarks and recognizable places, and to
-  confirm they have permission to share it. For an organization, first tell the orgAdmin which account
-  each photo came from. Embed a copy with hidden details such as GPS removed. If
-  you cannot remove them, or the photo has no address, leave it out.
+  confirm they have permission to share it. For an organization, first tell the orgAdmin which
+  account each photo came from. Embed a copy with hidden details such as GPS removed, meaning all
+  metadata and comments, not only location. If you cannot remove them, or the photo has no address,
+  leave it out.
 
 ## Cautions
 - More sightings does not mean more animals. Never describe a change in sightings as a change in the

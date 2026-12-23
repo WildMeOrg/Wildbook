@@ -255,6 +255,9 @@ then changed to:
 - work in UTC, count a gap from 365 days, and count animals by ID
 - explain an "everything is new" result, weak busiest months and overlapping sites
 - use one reduced photo per highlighted animal, and offer the extras after the report
+- check every photo for people before using it, in private reports too, and remove all photo metadata
+- warn beside the totals when many sightings are undated or mistyped
+- refuse a personal report on someone else's account to an ordinary member
 
 ## Checks before release
 

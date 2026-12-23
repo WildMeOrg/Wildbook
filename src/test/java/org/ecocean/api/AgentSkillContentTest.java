@@ -345,7 +345,12 @@ class AgentSkillContentTest {
                 "one photo for each highlighted animal",
                 "Offer these after the report",
                 "plain words for the audience",
-                "whether to name the organization" })
+                "whether to name the organization",
+                "Look at every photo before using it, in both versions",
+                "all metadata and comments",
+                "put a warning beside the year's totals",
+                "Do not make one for someone else's account",
+                "every animal that can be compared" })
             assertTrue(md.contains(rule), "guide must state: " + rule);
         assertFalse(md.contains("Show ties."), "an unlimited tie can name over a thousand animals");
     }
