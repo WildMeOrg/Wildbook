@@ -1426,7 +1426,10 @@ public class Util {
         java.awt.Dimension dim = new java.awt.Dimension();
         JSONObject attr = AssetStore.extractMetadataAttributes(file);
         // optInt will truncate values that are floats
-        dim.setSize(attr.optInt("width"), attr.optInt("height"));
+        int width = attr.optInt("width");
+        int height = attr.optInt("height");
+        // the callers size a canvas from this; 0x0 when there is no usable image
+        if ((long)width * height <= AssetStore.MAX_IMAGE_PIXELS) dim.setSize(width, height);
         return dim;
     }
 

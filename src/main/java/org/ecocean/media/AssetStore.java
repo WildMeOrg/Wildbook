@@ -654,7 +654,9 @@ public abstract class AssetStore implements java.io.Serializable {
             }
             final ImageReader imageReader = imageReaders.next();
             imageReader.setInput(imageInputStream);
-            final long pixels = (long)imageReader.getWidth(0) * imageReader.getHeight(0);
+            // a TIFF tile may be declared larger than the image, and is decoded whole
+            final long pixels = Math.max((long)imageReader.getWidth(0) * imageReader.getHeight(0),
+                (long)imageReader.getTileWidth(0) * imageReader.getTileHeight(0));
             if (pixels > MAX_IMAGE_PIXELS) {
                 System.out.println("WARNING: isValidImage(" + file + ") has " + pixels +
                     " pixels, over the limit of " + MAX_IMAGE_PIXELS);
