@@ -109,6 +109,11 @@ const BulkImportTask = observer(() => {
         method: "DELETE",
       });
 
+      if (res.status === 409) {
+        throw new Error(
+          intl.formatMessage({ id: "BULK_IMPORT_TASK_DELETE_RUNNING" }),
+        );
+      }
       if (!res.ok) {
         const text = await res.text();
         throw new Error(text || `HTTP ${res.status}`);

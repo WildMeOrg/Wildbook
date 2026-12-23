@@ -278,6 +278,37 @@ describe("BulkImportTask", () => {
     });
   });
 
+  test("deleting a running import says it is still running", async () => {
+    window.confirm = jest.fn(() => true);
+    const logged = jest.spyOn(console, "error").mockImplementation(() => {});
+    window.alert = jest.fn();
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: false,
+        status: 409,
+        text: () => Promise.resolve('{"success":false,"statusCode":409}'),
+      }),
+    );
+    mockUseGetBulkImportTask.mockReturnValue({
+      isLoading: false,
+      task: mockTask,
+      error: null,
+    });
+
+    renderWithProviders(<BulkImportTask />);
+    fireEvent.click(screen.getByText("BULK_IMPORT_DELETE_TASK"));
+
+    await waitFor(() => expect(window.alert).toHaveBeenCalledTimes(1));
+    // the mocked intl leaves {error} as is, so read the message from the logged error
+    expect(logged).toHaveBeenCalledWith(
+      "Failed to delete import task:",
+      expect.objectContaining({
+        message: "the import is still running. You can delete it once it ends.",
+      }),
+    );
+    logged.mockRestore();
+  });
+
   test("renders table column headers", () => {
     mockUseGetBulkImportTask.mockReturnValue({
       isLoading: false,
