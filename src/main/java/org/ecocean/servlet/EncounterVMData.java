@@ -85,6 +85,9 @@ public class EncounterVMData extends HttpServlet {
                                 indiv.addEncounter(candEnc);
                             }
                         } else {
+                            if (ServletUtilities.denyUnless(indiv.canUserView(myShepherd.getUser(
+                                request), myShepherd), response, myShepherd))
+                                return;
                             enc.setIndividual(indiv);
                         }
                         enc.addComments("<p><em>" + request.getRemoteUser() + " on " +

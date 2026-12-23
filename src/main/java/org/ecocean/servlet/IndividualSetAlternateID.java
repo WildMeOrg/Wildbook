@@ -41,6 +41,8 @@ public class IndividualSetAlternateID extends HttpServlet {
         myShepherd.beginDBTransaction();
         if (myShepherd.isMarkedIndividual(sharky)) {
             MarkedIndividual myShark = myShepherd.getMarkedIndividual(sharky);
+            if (ServletUtilities.denyUnlessEditable(myShark, request, response, myShepherd))
+                return;
             alternateID = request.getParameter("alternateid");
             try {
                 // FIXME  how should we actually set "alternate id" in world of .names MultiValue now.

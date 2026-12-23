@@ -87,6 +87,7 @@ class EncounterPatchValidatorTest {
         MarkedIndividual existing = mock(MarkedIndividual.class);
 
         when(existing.getId()).thenReturn("11111111-2222-3333-4444-555555555555");
+        when(existing.canUserView(mockUser, mockShepherd)).thenReturn(true);
         // no PK match for the human-readable name
         when(mockShepherd.getMarkedIndividual("GNS-2620")).thenReturn(null);
         try (MockedStatic<MarkedIndividual> mockedIndiv = mockStatic(MarkedIndividual.class, CALLS_REAL_METHODS)) {
@@ -157,6 +158,7 @@ class EncounterPatchValidatorTest {
         MarkedIndividual existing = mock(MarkedIndividual.class);
 
         when(existing.getId()).thenReturn("aaaa1111-2222-3333-4444-555555555555");
+        when(existing.canUserView(mockUser, mockShepherd)).thenReturn(true);
         when(mockShepherd.getMarkedIndividual("aaaa1111-2222-3333-4444-555555555555")).thenReturn(
             existing);
         try (MockedStatic<MarkedIndividual> mockedIndiv = mockStatic(MarkedIndividual.class, CALLS_REAL_METHODS)) {
@@ -290,5 +292,38 @@ class EncounterPatchValidatorTest {
 
         verify(mockEnc).addAnnotation(any(Annotation.class));
         verify(mockPM).deletePersistent(removed);
+    }
+
+    @Test void existingIndividualTheUserCannotSeeIsRefused()
+    throws ApiException {
+        MarkedIndividual hidden = mock(MarkedIndividual.class);
+
+        when(mockShepherd.getMarkedIndividual("hidden-id")).thenReturn(hidden);
+        when(hidden.canUserView(mockUser, mockShepherd)).thenReturn(false);
+        ApiException ex = assertThrows(ApiException.class, () -> {
+            EncounterPatchValidator.applyPatch(mockEnc, individualIdPatch("hidden-id"), mockUser,
+                mockShepherd);
+        });
+        assertEquals(ApiException.ERROR_RETURN_CODE_FORBIDDEN,
+            ex.getErrors().getJSONObject(0).getString("code"));
+        verify(mockEnc, never()).applyPatchOp(eq("individualId"), any(), anyString());
+    }
+
+    @Test void existingIndividualFoundByNameTheUserCannotSeeIsRefused()
+    throws ApiException {
+        MarkedIndividual hidden = mock(MarkedIndividual.class);
+
+        when(mockShepherd.getMarkedIndividual("GNS-2620")).thenReturn(null);
+        when(hidden.canUserView(mockUser, mockShepherd)).thenReturn(false);
+        try (MockedStatic<MarkedIndividual> mockedIndiv = mockStatic(MarkedIndividual.class,
+            CALLS_REAL_METHODS)) {
+            mockedIndiv.when(() -> MarkedIndividual.findByExactName(mockShepherd, "GNS-2620",
+                "Carcharodon", "carcharias")).thenReturn(new ArrayList<>(Arrays.asList(hidden)));
+            assertThrows(ApiException.class, () -> {
+                EncounterPatchValidator.applyPatch(mockEnc, individualIdPatch("GNS-2620"),
+                    mockUser, mockShepherd);
+            });
+            verify(mockEnc, never()).applyPatchOp(eq("individualId"), any(), anyString());
+        }
     }
 }

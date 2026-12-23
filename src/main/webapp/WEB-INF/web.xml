@@ -210,10 +210,8 @@
 				/occurrenceSearchResults.jsp = authc, roles[researcher]
 
 				# ===== Individual Management =====
-				/IndividualSetNickName = authc, roles[researcher]
 				/IndividualSetName = authc, roles[researcher]
 				/IndividualSetAlternateID = authc, roles[researcher]
-				/IndividualRemoveEncounter = authc, roles[researcher]
 				/IndividualAddEncounter = authc, roles[researcher]
 				/IndividualAddFile = authc, roles[researcher]
 				/IndividualRemoveDataFile = authc, roles[researcher]
@@ -234,43 +232,16 @@
 				/pictureBook.jsp = authc, roles[researcher]
 
 				# ===== Encounter Management =====
-				/EncounterSetAlternateID = authc, roles[researcher]
-				/EncounterSetState = authc, roles[researcher]
-				/EncounterSetScarring = authc, roles[researcher]
-				/EncounterSetGPS = authc, roles[researcher]
-				/EncounterSetVerbatimEventDate = authc, roles[researcher]
-				/EncounterSetLifeStage = authc, roles[researcher]
-				/EncounterSetCountry = authc, roles[researcher]
 				/EncounterSetTissueSample = authc, roles[researcher]
 				/EncounterSetSubmitterID = authc, roles[researcher]
 				/EncounterRemoveTissueSample = authc, roles[researcher]
-				/EncounterRemoveImage = authc, roles[researcher]
-				/EncounterSetGenusSpecies = authc, roles[researcher]
 				#/EncounterSetInformOthers = authc, roles[researcher]
-				/EncounterResetDate = authc, roles[researcher]
-				/EncounterSetLocation = authc, roles[researcher]
 				/EncounterSetLocationID = authc, roles[researcher]
-				/EncounterSetSex = authc, roles[researcher]
-				/EncounterSetMaximumDepth = authc, roles[researcher]
-				/EncounterSetMaximumElevation = authc, roles[researcher]
-				/EncounterSetOccurrenceRemarks = authc, roles[researcher]
-				/EncounterSetPatterningCode = authc, roles[researcher]
-				/EncounterSetReleaseDate = authc, roles[researcher]
-				/EncounterSetMeasurements = authc, roles[researcher]
-				/EncounterSetTags = authc, roles[researcher]
-				/EncounterSetDynamicProperty = authc, roles[researcher]
-				/EncounterSetMatchedBy = authc, roles[researcher]
-				/EncounterSetLivingStatus = authc, roles[researcher]
-				/EncounterSetSurveyAndTrack = authc, roles[researcher]
 				/EncounterDelete = authc, roles[researcher]
-				/EncounterSetObservation = authc, roles[researcher]
 				/EncounterVMData = authc, roles[researcher]
-				/EncounterRemoveUser = authc, roles[researcher]
 				/EncounterAddUser = authc, roles[researcher]
-				/EncounterSetString = authc
 				/EncounterRemoveAnnotation = authc, roles[researcher]
 				/GetEncounterSearchGoogleMapsPoints = authc, roles[researcher]
-				/RemoveDynamicProperty = authc, roles[researcher]
 				/ResurrectDeletedEncounter = authc, roles[admin]
 
 				#/encounters/encounter.jsp = authc
@@ -303,9 +274,6 @@
 				/scanAppletSupport = authc, roles[admin]
 
 				# ===== Occurrence Management =====
-				/OccurrenceCreate = authc, roles[researcher]
-				/OccurrenceRemoveEncounter = authc, roles[researcher]
-				/OccurrenceAddEncounter = authc, roles[researcher]
 				/OccurrenceSetMetadataField = authc, roles[researcher]
 				/OccurrenceSetIndividualCount = authc, roles[researcher]
 				/OccurrenceSetGroupBehavior = authc, roles[researcher]
@@ -377,10 +345,6 @@
 				/MediaAssetCreate = authc, roles[researcher]
 				/MediaAssetsForUser = authc
 				/MediaAssetAttach = authc, roles[researcher]
-				/MediaAssetModify = authc, roles[researcher]
-				/EncounterSetBehavior = authc, roles[researcher]
-				/OccurrenceAddComment = authc, roles[researcher]
-				/EncounterAddComment = authc, roles[researcher]
 
 				# ===== Workspace Management =====
 				/WorkspaceServer = authc, roles[researcher]
@@ -699,14 +663,6 @@
 	</servlet-mapping>
 
 	<servlet>
-		<servlet-name>EncounterRemoveUser</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterRemoveUser</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterRemoveUser</servlet-name>
-		<url-pattern>/EncounterRemoveUser</url-pattern>
-	</servlet-mapping>
-	<servlet>
 		<servlet-name>EncounterAddUser</servlet-name>
 		<servlet-class>org.ecocean.servlet.EncounterAddUser</servlet-class>
 	</servlet>
@@ -778,41 +734,12 @@
 	</servlet-mapping>
 
 	<servlet>
-		<servlet-name>EncounterCreateSurvey</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterCreateSurvey</servlet-class>
-	</servlet>
-
-	<servlet>
 		<servlet-name>OccurrenceSetMetadataField</servlet-name>
 		<servlet-class>org.ecocean.servlet.OccurrenceSetMetadataField</servlet-class>
 	</servlet>
 	<servlet-mapping>
 		<servlet-name>OccurrenceSetMetadataField</servlet-name>
 		<url-pattern>/OccurrenceSetMetadataField</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>OccurrenceCreate</servlet-name>
-		<servlet-class>org.ecocean.servlet.OccurrenceCreate</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>OccurrenceCreate</servlet-name>
-		<url-pattern>/OccurrenceCreate</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>OccurrenceRemoveEncounter</servlet-name>
-		<servlet-class>org.ecocean.servlet.OccurrenceRemoveEncounter</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>OccurrenceRemoveEncounter</servlet-name>
-		<url-pattern>/OccurrenceRemoveEncounter</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>OccurrenceAddEncounter</servlet-name>
-		<servlet-class>org.ecocean.servlet.OccurrenceAddEncounter</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>OccurrenceAddEncounter</servlet-name>
-		<url-pattern>/OccurrenceAddEncounter</url-pattern>
 	</servlet-mapping>
 	<servlet>
 		<servlet-name>OccurrenceSetIndividualCount</servlet-name>
@@ -837,14 +764,6 @@
 	<servlet-mapping>
 		<servlet-name>OccurrenceSetLatitudeLongitude</servlet-name>
 		<url-pattern>/OccurrenceSetLatitudeLongitude</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>OccurrenceAddComment</servlet-name>
-		<servlet-class>org.ecocean.servlet.OccurrenceAddComment</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>OccurrenceAddComment</servlet-name>
-		<url-pattern>/OccurrenceAddComment</url-pattern>
 	</servlet-mapping>
 	<servlet>
 		<servlet-name>OccurrenceSetObservation</servlet-name>
@@ -889,23 +808,6 @@
 	</servlet-mapping>
 
 	<servlet>
-		<servlet-name>RemoveDynamicProperty</servlet-name>
-		<servlet-class>org.ecocean.servlet.RemoveDynamicProperty</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>RemoveDynamicProperty</servlet-name>
-		<url-pattern>/RemoveDynamicProperty</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetDynamicProperty</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetDynamicProperty</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetDynamicProperty</servlet-name>
-		<url-pattern>/EncounterSetDynamicProperty</url-pattern>
-	</servlet-mapping>
-
-	<servlet>
 		<servlet-name>WriteOutScanTask</servlet-name>
 		<servlet-class>org.ecocean.servlet.WriteOutScanTask</servlet-class>
 	</servlet>
@@ -922,14 +824,6 @@
 		<url-pattern>/GrothMatch</url-pattern>
 	</servlet-mapping>
 
-	<servlet>
-		<servlet-name>IndividualSetNickName</servlet-name>
-		<servlet-class>org.ecocean.servlet.IndividualSetNickName</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>IndividualSetNickName</servlet-name>
-		<url-pattern>/IndividualSetNickName</url-pattern>
-	</servlet-mapping>
 	<servlet>
 		<servlet-name>IndividualAddIncrementalProjectId</servlet-name>
 		<servlet-class>org.ecocean.servlet.IndividualAddIncrementalProjectId</servlet-class>
@@ -977,14 +871,6 @@
 	<servlet-mapping>
 		<servlet-name>IndividualAddComment</servlet-name>
 		<url-pattern>/IndividualAddComment</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>IndividualRemoveEncounter</servlet-name>
-		<servlet-class>org.ecocean.servlet.IndividualRemoveEncounter</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>IndividualRemoveEncounter</servlet-name>
-		<url-pattern>/IndividualRemoveEncounter</url-pattern>
 	</servlet-mapping>
 	<servlet>
 		<servlet-name>IndividualAddEncounter</servlet-name>
@@ -1060,38 +946,6 @@
 	</servlet-mapping>
 
 	<servlet>
-		<servlet-name>EncounterSetSurveyAndTrack</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetSurveyAndTrack</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetSurveyAndTrack</servlet-name>
-		<url-pattern>/EncounterSetSurveyAndTrack</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetAlternateID</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetAlternateID</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetAlternateID</servlet-name>
-		<url-pattern>/EncounterSetAlternateID</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetGenusSpecies</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetGenusSpecies</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetGenusSpecies</servlet-name>
-		<url-pattern>/EncounterSetGenusSpecies</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetVerbatimEventDate</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetVerbatimEventDate</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetVerbatimEventDate</servlet-name>
-		<url-pattern>/EncounterSetVerbatimEventDate</url-pattern>
-	</servlet-mapping>
-	<servlet>
 		<servlet-name>EncounterForm</servlet-name>
 		<servlet-class>org.ecocean.servlet.EncounterForm</servlet-class>
 	</servlet>
@@ -1100,28 +954,12 @@
 		<url-pattern>/EncounterForm</url-pattern>
 	</servlet-mapping>
 	<servlet>
-		<servlet-name>EncounterSetBehavior</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetBehavior</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetBehavior</servlet-name>
-		<url-pattern>/EncounterSetBehavior</url-pattern>
-	</servlet-mapping>
-	<servlet>
 		<servlet-name>EncounterAddSpotFile</servlet-name>
 		<servlet-class>org.ecocean.servlet.EncounterAddSpotFile</servlet-class>
 	</servlet>
 	<servlet-mapping>
 		<servlet-name>EncounterAddSpotFile</servlet-name>
 		<url-pattern>/EncounterAddSpotFile</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterResetDate</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterResetDate</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterResetDate</servlet-name>
-		<url-pattern>/EncounterResetDate</url-pattern>
 	</servlet-mapping>
 	<servlet>
 		<servlet-name>EncounterSetTissueSample</servlet-name>
@@ -1140,84 +978,12 @@
 		<url-pattern>/EncounterRemoveTissueSample</url-pattern>
 	</servlet-mapping>
 	<servlet>
-		<servlet-name>EncounterSetLocation</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetLocation</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetLocation</servlet-name>
-		<url-pattern>/EncounterSetLocation</url-pattern>
-	</servlet-mapping>
-	<servlet>
 		<servlet-name>EncounterSetLocationID</servlet-name>
 		<servlet-class>org.ecocean.servlet.EncounterSetLocationID</servlet-class>
 	</servlet>
 	<servlet-mapping>
 		<servlet-name>EncounterSetLocationID</servlet-name>
 		<url-pattern>/EncounterSetLocationID</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterRemoveImage</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterRemoveImage</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterRemoveImage</servlet-name>
-		<url-pattern>/EncounterRemoveImage</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetSex</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetSex</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetSex</servlet-name>
-		<url-pattern>/EncounterSetSex</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetString</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetString</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetString</servlet-name>
-		<url-pattern>/EncounterSetString</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetMaximumDepth</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetMaximumDepth</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetMaximumDepth</servlet-name>
-		<url-pattern>/EncounterSetMaximumDepth</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetMaximumElevation</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetMaximumElevation</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetMaximumElevation</servlet-name>
-		<url-pattern>/EncounterSetMaximumElevation</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetOccurrenceRemarks</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetOccurrenceRemarks</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetOccurrenceRemarks</servlet-name>
-		<url-pattern>/EncounterSetOccurrenceRemarks</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetScarring</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetScarring</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetScarring</servlet-name>
-		<url-pattern>/EncounterSetScarring</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetState</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetState</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetState</servlet-name>
-		<url-pattern>/EncounterSetState</url-pattern>
 	</servlet-mapping>
 	<servlet>
 		<servlet-name>EncounterRemoveSpots</servlet-name>
@@ -1228,68 +994,12 @@
 		<url-pattern>/EncounterRemoveSpots</url-pattern>
 	</servlet-mapping>
 	<servlet>
-		<servlet-name>EncounterSetGPS</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetGPS</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetGPS</servlet-name>
-		<url-pattern>/EncounterSetGPS</url-pattern>
-	</servlet-mapping>
-	<servlet>
 		<servlet-name>EncounterDelete</servlet-name>
 		<servlet-class>org.ecocean.servlet.EncounterDelete</servlet-class>
 	</servlet>
 	<servlet-mapping>
 		<servlet-name>EncounterDelete</servlet-name>
 		<url-pattern>/EncounterDelete</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterAddComment</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterAddComment</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterAddComment</servlet-name>
-		<url-pattern>/EncounterAddComment</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetPatterningCode</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetPatterningCode</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetPatterningCode</servlet-name>
-		<url-pattern>/EncounterSetPatterningCode</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetLifeStage</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetLifeStage</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetLifeStage</servlet-name>
-		<url-pattern>/EncounterSetLifeStage</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetCountry</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetCountry</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetCountry</servlet-name>
-		<url-pattern>/EncounterSetCountry</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetReleaseDate</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetReleaseDate</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetReleaseDate</servlet-name>
-		<url-pattern>/EncounterSetReleaseDate</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetMeasurements</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetMeasurements</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetMeasurements</servlet-name>
-		<url-pattern>/EncounterSetMeasurements</url-pattern>
 	</servlet-mapping>
 	<servlet>
 		<servlet-name>GetEncounterSearchGoogleMapsPoints</servlet-name>
@@ -1300,44 +1010,12 @@
 		<url-pattern>/GetEncounterSearchGoogleMapsPoints</url-pattern>
 	</servlet-mapping>
 	<servlet>
-		<servlet-name>EncounterSetTags</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetTags</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetTags</servlet-name>
-		<url-pattern>/EncounterSetTags</url-pattern>
-	</servlet-mapping>
-	<servlet>
 		<servlet-name>EncounterSetSubmitterID</servlet-name>
 		<servlet-class>org.ecocean.servlet.EncounterSetSubmitterID</servlet-class>
 	</servlet>
 	<servlet-mapping>
 		<servlet-name>EncounterSetSubmitterID</servlet-name>
 		<url-pattern>/EncounterSetSubmitterID</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetMatchedBy</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetMatchedBy</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetMatchedBy</servlet-name>
-		<url-pattern>/EncounterSetMatchedBy</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetLivingStatus</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetLivingStatus</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetLivingStatus</servlet-name>
-		<url-pattern>/EncounterSetLivingStatus</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetObservation</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetObservation</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetObservation</servlet-name>
-		<url-pattern>/EncounterSetObservation</url-pattern>
 	</servlet-mapping>
 	<servlet>
 		<servlet-name>EncounterVMData</servlet-name>
@@ -1596,15 +1274,6 @@
 		<servlet-name>MediaAssetContext</servlet-name>
 		<url-pattern>/MediaAssetContext</url-pattern>
 	</servlet-mapping>
-	<servlet>
-		<servlet-name>MediaAssetModify</servlet-name>
-		<servlet-class>org.ecocean.servlet.MediaAssetModify</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>MediaAssetModify</servlet-name>
-		<url-pattern>/MediaAssetModify</url-pattern>
-	</servlet-mapping>
-
 	<servlet>
 		<servlet-name>TissueSampleRemoveHaplotype</servlet-name>
 		<servlet-class>org.ecocean.servlet.TissueSampleRemoveHaplotype</servlet-class>

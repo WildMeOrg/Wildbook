@@ -60,6 +60,9 @@ public class GenericObject extends ApiBase {
                     if (ma == null) {
                         rtn.put("statusCode", 404);
                         rtn.put("error", "not found");
+                    } else if (!canUserViewMediaAsset(ma, currentUser, myShepherd)) {
+                        rtn.put("statusCode", 401);
+                        rtn.put("error", "access denied");
                     } else {
                         rtn.put("success", true);
                         rtn.put("statusCode", 200);
@@ -161,5 +164,15 @@ public class GenericObject extends ApiBase {
     protected void doPost(HttpServletRequest request, HttpServletResponse response)
     throws ServletException, IOException {
         throw new ServletException("not yet supported");
+    }
+
+    // a media asset is visible to admins and to users who can see one of its encounters
+    static boolean canUserViewMediaAsset(MediaAsset ma, User user, Shepherd myShepherd) {
+        if (user.isAdmin(myShepherd)) return true;
+        for (Annotation ann : ma.getAnnotations()) {
+            Encounter enc = ann.findEncounter(myShepherd);
+            if ((enc != null) && enc.canUserView(user, myShepherd)) return true;
+        }
+        return false;
     }
 }

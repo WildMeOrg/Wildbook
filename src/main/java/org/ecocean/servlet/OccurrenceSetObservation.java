@@ -61,6 +61,8 @@ public class OccurrenceSetObservation extends HttpServlet {
             String id = request.getParameter("number");
             // String value = request.getParameter("value");
             Occurrence occ = myShepherd.getOccurrence(id);
+            if (ServletUtilities.denyUnlessEditable(occ, request, response, myShepherd))
+                return;
             Observation obs = null;
             String newValue = "null";
             String oldValue = "null";

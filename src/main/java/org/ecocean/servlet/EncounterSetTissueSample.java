@@ -44,6 +44,8 @@ public class EncounterSetTissueSample extends HttpServlet {
             (!request.getParameter("sampleID").equals(""))) {
             String sampleID = request.getParameter("sampleID").trim();
             Encounter enc = myShepherd.getEncounter(sharky);
+            if (ServletUtilities.denyUnlessEditable(enc, request, response, myShepherd))
+                return;
             try {
                 TissueSample genSample = new TissueSample();
                 if (myShepherd.isTissueSample(sampleID, sharky)) {

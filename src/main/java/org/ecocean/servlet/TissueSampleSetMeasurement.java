@@ -45,6 +45,8 @@ public class TissueSampleSetMeasurement extends HttpServlet {
             String analysisID = request.getParameter("analysisID");
             TissueSample enc = myShepherd.getTissueSample(sampleID, encNum);
             Encounter myEnc = myShepherd.getEncounter(encNum);
+            if (ServletUtilities.denyUnlessEditable(myEnc, request, response, myShepherd))
+                return;
             try {
                 BiologicalMeasurement measurement = new BiologicalMeasurement();
                 if ((request.getParameter("measurementType") != null) &&
@@ -103,8 +105,8 @@ public class TissueSampleSetMeasurement extends HttpServlet {
                             request.getParameter("value") + " " + units + " (" +
                             request.getParameter("samplingProtocol") + ")</i></p>");
                     } else {
-                        measurement = myShepherd.findGeneticAnalysis(BiologicalMeasurement.class,
-                            request.getParameter("analysisID"));
+                        measurement = myShepherd.getBiologicalMeasurement(sampleID, encNum,
+                            analysisID);
 
                         // let's determine the units
                         String units = "";

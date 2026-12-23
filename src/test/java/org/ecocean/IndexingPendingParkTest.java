@@ -511,7 +511,7 @@ class IndexingPendingParkTest {
     }
 
     // A caller that has already committed (transaction no longer active) must NOT be deferred:
-    // there is no completion coming to release it. This is the IndividualRemoveEncounter shape.
+    // there is no completion coming to release it.
     @Test void addPendingEntry_inactiveTransaction_enqueuesImmediately() {
         PersistenceManagerFactory pmf = mock(PersistenceManagerFactory.class);
         Transaction tx = mock(Transaction.class);

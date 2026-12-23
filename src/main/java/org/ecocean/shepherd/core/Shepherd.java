@@ -1818,13 +1818,13 @@ public class Shepherd {
 
         try {
             if (!Util.stringExists(orderBy)) {
-                query = pm.newQuery("SELECT FROM org.ecocean.Project WHERE ownerId=='" + userId +
-                    "'");
+                query = pm.newQuery("SELECT FROM org.ecocean.Project WHERE ownerId == owner");
             } else {
-                query = pm.newQuery("SELECT FROM org.ecocean.Project WHERE ownerId=='" + userId +
-                    "' ORDER BY " + orderBy);
+                query = pm.newQuery("SELECT FROM org.ecocean.Project WHERE ownerId == owner ORDER BY " +
+                    orderBy);
             }
-            Collection c = (Collection)(query.execute());
+            query.declareParameters("String owner");
+            Collection c = (Collection)(query.execute(userId));
             Iterator it = c.iterator();
             while (it.hasNext()) {
                 if (projects == null) {
@@ -1887,52 +1887,13 @@ public class Shepherd {
     }
 
     public boolean isTissueSample(String sampleID, String encounterNumber) {
-        TissueSample tempEnc = null;
-        String filter = "this.sampleID == \"" + sampleID +
-            "\" && this.correspondingEncounterNumber == \"" + encounterNumber + "\"";
-        Extent encClass = pm.getExtent(TissueSample.class, true);
-        Query acceptedEncounters = pm.newQuery(encClass, filter);
-
-        try {
-            Collection c = (Collection)(acceptedEncounters.execute());
-            Iterator it = c.iterator();
-            while (it.hasNext()) {
-                acceptedEncounters.closeAll();
-                return true;
-            }
-            acceptedEncounters.closeAll();
-        } catch (Exception nsoe) {
-            nsoe.printStackTrace();
-            acceptedEncounters.closeAll();
-            return false;
-        }
-        return false;
+        return getTissueSample(sampleID, encounterNumber) != null;
     }
 
     // TBD - need separate for haplotype and ms markers
     public boolean isGeneticAnalysis(String sampleID, String encounterNumber, String analysisID,
         String type) {
-        TissueSample tempEnc = null;
-        String filter = "this.analysisType == \"" + type + "\" && this.analysisID == \"" +
-            analysisID + "\" && this.sampleID == \"" + sampleID +
-            "\" && this.correspondingEncounterNumber == \"" + encounterNumber + "\"";
-        Extent encClass = pm.getExtent(GeneticAnalysis.class, true);
-        Query acceptedEncounters = pm.newQuery(encClass, filter);
-
-        try {
-            Collection c = (Collection)(acceptedEncounters.execute());
-            Iterator it = c.iterator();
-            while (it.hasNext()) {
-                acceptedEncounters.closeAll();
-                return true;
-            }
-            acceptedEncounters.closeAll();
-        } catch (Exception nsoe) {
-            nsoe.printStackTrace();
-            acceptedEncounters.closeAll();
-            return false;
-        }
-        return false;
+        return getGeneticAnalysis(sampleID, encounterNumber, analysisID, type) != null;
     }
 
     public boolean isGeneticAnalysis(String analysisID) {
@@ -1986,27 +1947,21 @@ public class Shepherd {
 
     public GeneticAnalysis getGeneticAnalysis(String sampleID, String encounterNumber,
         String analysisID, String type) {
-        String filter = "this.analysisType == \"" + type + "\" && this.analysisID == \"" +
-            analysisID + "\" && this.sampleID == \"" + sampleID +
-            "\" && this.correspondingEncounterNumber == \"" + encounterNumber + "\"";
-        Extent encClass = pm.getExtent(GeneticAnalysis.class, true);
-        Query acceptedEncounters = pm.newQuery(encClass, filter);
-
+        Query query = pm.newQuery("SELECT FROM org.ecocean.genetics.GeneticAnalysis WHERE " +
+            "analysisType == type && analysisID == aid && sampleID == sid && " +
+            "correspondingEncounterNumber == encNum " +
+            "PARAMETERS String type, String aid, String sid, String encNum");
         try {
-            Collection c = (Collection)(acceptedEncounters.execute());
-            Iterator it = c.iterator();
-            while (it.hasNext()) {
-                GeneticAnalysis gen = (GeneticAnalysis)it.next();
-                acceptedEncounters.closeAll();
-                return gen;
-            }
+            Iterator it = ((Collection)query.executeWithArray(String.valueOf(type),
+                String.valueOf(analysisID), String.valueOf(sampleID),
+                String.valueOf(encounterNumber))).iterator();
+            return it.hasNext() ? (GeneticAnalysis)it.next() : null;
         } catch (Exception nsoe) {
             nsoe.printStackTrace();
-            acceptedEncounters.closeAll();
             return null;
+        } finally {
+            query.closeAll();
         }
-        acceptedEncounters.closeAll();
-        return null;
     }
 
     public boolean isKeyword(String keywordDescription) {

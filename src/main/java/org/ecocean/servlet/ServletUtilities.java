@@ -39,6 +39,7 @@ import org.apache.shiro.crypto.*;
 import org.apache.shiro.crypto.hash.*;
 import org.apache.shiro.util.*;
 import org.ecocean.*;
+import org.ecocean.media.MediaAsset;
 import org.ecocean.security.Collaboration;
 import org.ecocean.servlet.importer.ImportTask;
 
@@ -537,6 +538,10 @@ public class ServletUtilities {
                 if (!isOwner && Collaboration.canEditEncounter(enc, request)) {
                     return true;
                 }
+                // whatever the API and the React pages let this user edit
+                if (!isOwner && enc.canUserEdit(myShepherd.getUser(request), myShepherd)) {
+                    return true;
+                }
                 // allow WDP edit stenella frontalis cit sci encounters
                 if (!isOwner && "wdp".equals(request.getUserPrincipal().getName())) {
                     List<User> users = enc.getSubmitters();
@@ -556,6 +561,56 @@ public class ServletUtilities {
             e.printStackTrace();
         }
         return isOwner;
+    }
+
+    // an asset shown by encounters needs edit access to one of them; an asset not yet in any
+    // encounter (e.g. just uploaded) has nobody else's data to protect
+    public static boolean isUserAuthorizedForMediaAsset(MediaAsset ma, HttpServletRequest request,
+        Shepherd myShepherd) {
+        List<Encounter> encounters = Encounter.findAllShowing(ma, myShepherd);
+        if (encounters.isEmpty()) return true;
+        for (Encounter enc : encounters) {
+            if (isUserAuthorizedForEncounter(enc, request, myShepherd)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Ends the request with a 403 unless the user may edit the record: returns true when it did,
+     * and the servlet must then return at once. The transaction is rolled back and closed. A null
+     * record is not refused here, so that each servlet keeps its own "not found" reply.
+     */
+    public static boolean denyUnlessEditable(Encounter enc, HttpServletRequest request,
+        HttpServletResponse response, Shepherd myShepherd)
+    throws IOException {
+        return denyUnless((enc == null) || isUserAuthorizedForEncounter(enc, request, myShepherd),
+                response, myShepherd);
+    }
+
+    public static boolean denyUnlessEditable(MarkedIndividual indiv, HttpServletRequest request,
+        HttpServletResponse response, Shepherd myShepherd)
+    throws IOException {
+        return denyUnless((indiv == null) || isUserAuthorizedForIndividual(indiv, request,
+                myShepherd), response, myShepherd);
+    }
+
+    public static boolean denyUnlessEditable(Occurrence occ, HttpServletRequest request,
+        HttpServletResponse response, Shepherd myShepherd)
+    throws IOException {
+        return denyUnless((occ == null) || isUserAuthorizedForOccurrence(occ, request, myShepherd),
+                response, myShepherd);
+    }
+
+    public static boolean denyUnless(boolean allowed, HttpServletResponse response,
+        Shepherd myShepherd)
+    throws IOException {
+        if (allowed) return false;
+        myShepherd.rollbackAndClose();
+        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        response.setContentType("application/json");
+        response.getWriter().println(new JSONObject().put("success", false).put("error",
+            "You are not authorized to edit this record."));
+        return true;
     }
 
     public static boolean isEncounterOwnedByPublic(Encounter enc) {
@@ -591,6 +646,7 @@ public class ServletUtilities {
             if (request.isUserInRole("admin")) {
                 return true;
             }
+            if (indy == null) return false;
             Vector encounters = indy.getEncounters();
             int numEncs = encounters.size();
             for (int y = 0; y < numEncs; y++) {

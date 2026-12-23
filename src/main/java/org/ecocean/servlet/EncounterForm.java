@@ -786,7 +786,7 @@ public class EncounterForm extends HttpServlet {
                     enc.setDWCDecimalLongitude(position2);
                     llSet = true;
                 } catch (Exception e) {
-                    System.out.println("EncounterSetGPS: problem!");
+                    System.out.println("EncounterForm: problem reading the GPS values");
                     e.printStackTrace();
                 }
             }

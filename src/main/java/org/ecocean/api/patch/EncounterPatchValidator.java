@@ -80,7 +80,7 @@ public class EncounterPatchValidator {
             if (path.equals("individualId") && (value != null)) {
                 MarkedIndividual currentIndiv = enc.getIndividual();
                 if (currentIndiv != null) mayNeedPruning.put(currentIndiv);
-                value = getOrCreateMarkedIndividual(value, enc, myShepherd);
+                value = getOrCreateMarkedIndividual(value, enc, user, myShepherd);
                 // expose the resolved uuid so clients can reference this individual
                 // (e.g. to patch further encounters) without another name lookup
                 rtn.put("individualId", ((MarkedIndividual)value).getId());
@@ -349,7 +349,7 @@ public class EncounterPatchValidator {
 
     // should never get called here with null value
     private static MarkedIndividual getOrCreateMarkedIndividual(Object value, Encounter enc,
-        Shepherd myShepherd)
+        User user, Shepherd myShepherd)
     throws ApiException {
         String idOrName = null;
         MarkedIndividual indiv = null;
@@ -395,7 +395,7 @@ public class EncounterPatchValidator {
         } else { // not json, so must have a name to find/create
             idOrName = value.toString();
             indiv = myShepherd.getMarkedIndividual(idOrName);
-            if (indiv != null) return indiv;
+            if (indiv != null) return checkCanUseIndividual(indiv, user, myShepherd);
             // the names cache is ';'-delimited, so a name containing ';' could
             // never be reliably found again; reject rather than create an
             // unfindable individual
@@ -412,7 +412,7 @@ public class EncounterPatchValidator {
                 throw new ApiException("multiple existing individuals are named '" + idOrName +
                         "'; use the individual uuid instead",
                         ApiException.ERROR_RETURN_CODE_INVALID);
-            if (byName.size() == 1) return byName.get(0);
+            if (byName.size() == 1) return checkCanUseIndividual(byName.get(0), user, myShepherd);
         }
         indiv = new MarkedIndividual(); // will get assigned id
         indiv.addName(idOrName);
@@ -422,6 +422,16 @@ public class EncounterPatchValidator {
         // now that we persisted; without this the new individual cannot be found
         // by name until a full cache rebuild (restart)
         indiv.refreshNamesCache();
+        return indiv;
+    }
+
+    // an existing individual may only be joined by a user who can see it, as with occurrences below
+    private static MarkedIndividual checkCanUseIndividual(MarkedIndividual indiv, User user,
+        Shepherd myShepherd)
+    throws ApiException {
+        if (!indiv.canUserView(user, myShepherd))
+            throw new ApiException("user cannot modify " + indiv,
+                    ApiException.ERROR_RETURN_CODE_FORBIDDEN);
         return indiv;
     }
 

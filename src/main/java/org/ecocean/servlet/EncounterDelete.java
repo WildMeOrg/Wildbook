@@ -85,11 +85,20 @@ public class EncounterDelete extends HttpServlet {
         myShepherd.beginDBTransaction();
         if ((request.getParameter("number") != null) &&
             (myShepherd.isEncounter(request.getParameter("number")))) {
+            Encounter enc2trash = myShepherd.getEncounter(request.getParameter("number"));
+            // only someone who may edit the persisted encounter may delete it
+            if (!ServletUtilities.isUserAuthorizedForEncounter(enc2trash, request, myShepherd)) {
+                myShepherd.rollbackDBTransaction();
+                myShepherd.closeDBTransaction();
+                response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                out.println("<strong>Error:</strong> You are not authorized to delete this encounter.");
+                out.close();
+                return;
+            }
             String message = "Encounter " + request.getParameter("number") +
                 " was deleted from the database.";
             ServletUtilities.informInterestedParties(request, request.getParameter("number"),
                 message, context);
-            Encounter enc2trash = myShepherd.getEncounter(request.getParameter("number"));
             setDateLastModified(enc2trash);
             enc2trash.setSkipAutoIndexing(true);
             if (enc2trash.getIndividualID() == null) {

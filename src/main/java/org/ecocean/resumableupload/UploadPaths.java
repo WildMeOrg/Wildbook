@@ -124,6 +124,16 @@ public final class UploadPaths {
     }
 
     /**
+     * Whether a subdir from uploadSubdir() is one the caller may write to without a submissionId:
+     * the upload root, or their own username folder. Anything else is another user's folder.
+     */
+    public static boolean isOwnSubdir(String safeSubdir, String username) {
+        if (safeSubdir.isEmpty()) return true;
+        if ((username == null) || username.isEmpty()) return false;
+        return safeSubdir.equals(username) || safeSubdir.startsWith(username + "/");
+    }
+
+    /**
      * The per-request upload cap in bytes, from a configured megabyte value. Anything absent,
      * unparseable or non-positive falls back rather than leaving the parser unbounded.
      */

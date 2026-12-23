@@ -64,6 +64,8 @@ public class SubmitSpotsAndImage extends HttpServlet {
 	            throw new IOException("invalid encId");
 	        }
 	        Encounter enc = myShepherd.getEncounter(encId);
+	        if (ServletUtilities.denyUnlessEditable(enc, request, response, myShepherd))
+	            return;
 	        if (enc == null) {
 	            throw new IOException("invalid encId");
 	        }

@@ -57,6 +57,13 @@ public class RelationshipCreate extends HttpServlet {
                         request.getParameter("markedIndividualName1"));
                     MarkedIndividual individual2 = myShepherd.getMarkedIndividual(
                         request.getParameter("markedIndividualName2"));
+                    if (ServletUtilities.denyUnless(
+                        ServletUtilities.isUserAuthorizedForIndividual(individual1, request,
+                            myShepherd) ||
+                        ServletUtilities.isUserAuthorizedForIndividual(individual2, request,
+                            myShepherd),
+                        response, myShepherd))
+                        return;
                     if ((request.getParameter("persistenceID") != null) &&
                         (!request.getParameter("persistenceID").equals(""))) {
                         rel = myShepherd.getRelationship(request.getParameter("persistenceID"));
@@ -75,6 +82,9 @@ public class RelationshipCreate extends HttpServlet {
                             out.close();
                             return;
                         }
+                        if (ServletUtilities.denyUnless(RelationshipDelete.canEdit(rel, request,
+                            myShepherd), response, myShepherd))
+                            return;
                     } else {
                         rel = new Relationship(request.getParameter("type"), individual1,
                             individual2);

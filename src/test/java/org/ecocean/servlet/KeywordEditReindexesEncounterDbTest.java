@@ -445,4 +445,23 @@ class KeywordEditReindexesEncounterDbTest {
         assertEquals(Set.of(), assetKeywords(assetId), "the keyword edit rolled back");
         assertEquals(OLD_MODIFIED, modified(encId));
     }
+
+    @Test void findAllShowingFindsTheEncountersOfAnAsset() throws Exception {
+        World w = seed((sh, world) -> {
+            ownerOf(sh, world, asset(sh, world));
+            asset(sh, world); // in no encounter
+        });
+        Shepherd sh = new Shepherd(CTX);
+        try {
+            sh.beginDBTransaction();
+            List<Encounter> found = Encounter.findAllShowing(
+                org.ecocean.media.MediaAssetFactory.load(w.assetIds.get(0), sh), sh);
+            assertEquals(1, found.size());
+            assertEquals(w.encIds.get(0), found.get(0).getCatalogNumber());
+            assertTrue(Encounter.findAllShowing(
+                org.ecocean.media.MediaAssetFactory.load(w.assetIds.get(1), sh), sh).isEmpty());
+        } finally {
+            sh.rollbackAndClose();
+        }
+    }
 }

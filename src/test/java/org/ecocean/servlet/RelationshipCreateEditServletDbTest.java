@@ -107,6 +107,8 @@ class RelationshipCreateEditServletDbTest {
         HttpServletRequest request = mock(HttpServletRequest.class);
 
         when(request.getParameter("context")).thenReturn("context0");
+        when(request.getUserPrincipal()).thenReturn(() -> "admin");
+        when(request.isUserInRole("admin")).thenReturn(true);
         when(request.getParameter("persistenceID")).thenReturn(persistenceID);
         when(request.getParameter("type")).thenReturn(newType);
         when(request.getParameter("markedIndividualName1")).thenReturn(ind1Id);

@@ -93,6 +93,8 @@ public class TissueSampleSetMicrosatelliteMarkers extends HttpServlet {
 
             try {
                 Encounter enc = myShepherd.getEncounter(encounterNumber);
+                if (ServletUtilities.denyUnlessEditable(enc, request, response, myShepherd))
+                    return;
                 TissueSample sample = myShepherd.getTissueSample(sampleID, encounterNumber);
                 // TBD
                 if (myShepherd.isGeneticAnalysis(sampleID, encounterNumber, analysisID,
