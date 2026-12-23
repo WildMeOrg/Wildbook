@@ -7,7 +7,6 @@ import org.ecocean.ia.Task;
 import org.ecocean.MarkedIndividual;
 import org.ecocean.Occurrence;
 import org.ecocean.Project;
-import org.ecocean.security.Collaboration;
 import org.ecocean.servlet.ServletUtilities;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.social.SocialUnit;
@@ -56,8 +55,8 @@ public class DeleteImportTask extends HttpServlet {
         boolean running = RunningImports.isRunning(context, request.getParameter("taskID"));
         boolean canDelete = request.getParameter("taskID") != null &&
             myShepherd.getImportTask(request.getParameter("taskID")) != null &&
-            Collaboration.canUserAccessImportTask(myShepherd.getImportTask(request.getParameter(
-                "taskID")), request);
+            myShepherd.getImportTask(request.getParameter("taskID")).canUserDelete(
+            myShepherd.getUser(request), myShepherd);
         if (canDelete && running) {
             myShepherd.rollbackDBTransaction();
             myShepherd.closeDBTransaction();

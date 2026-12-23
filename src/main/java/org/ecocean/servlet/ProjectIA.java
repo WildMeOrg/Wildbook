@@ -66,6 +66,11 @@ public class ProjectIA extends HttpServlet {
             JSONObject j = ServletUtilities.jsonFromHttpServletRequest(request);
             projectIdPrefix = j.optString("projectIdPrefix", null);
             queryEncounterId = j.optString("queryEncounterId", null);
+            if (!canMatch(projectIdPrefix, queryEncounterId, request, myShepherd)) {
+                addErrorMessage(res, "not authorized");
+                response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                return;
+            }
             res = initiateProjectMatch(myShepherd, projectIdPrefix, queryEncounterId);
             // a well-formed outcome stays 200 even when nothing matched: project.jsp drives its
             // UI off `success`, and its ajax error handler leaves the "starting" spinner up
@@ -91,6 +96,19 @@ public class ProjectIA extends HttpServlet {
             out.println(res);
             out.close();
         }
+    }
+
+    // for participants of the project, with an encounter that is in it or that they may edit;
+    // a missing project or encounter is left to initiateProjectMatch()
+    static boolean canMatch(String projectIdPrefix, String encounterId, HttpServletRequest request,
+        Shepherd myShepherd) {
+        if (!Util.stringExists(encounterId) || !Util.stringExists(projectIdPrefix)) return true;
+        Project project = myShepherd.getProjectByProjectIdPrefix(projectIdPrefix);
+        Encounter enc = myShepherd.getEncounter(encounterId);
+        if ((project == null) || (enc == null)) return true;
+        return ProjectGet.canUserViewProject(project, myShepherd.getUser(request),
+                request.isUserInRole("admin")) && (project.getEncounters().contains(enc) ||
+                ServletUtilities.isUserAuthorizedForEncounter(enc, request, myShepherd));
     }
 
     static JSONObject initiateProjectMatch(Shepherd myShepherd, String projectIdPrefix,

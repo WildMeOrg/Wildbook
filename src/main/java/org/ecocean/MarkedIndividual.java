@@ -2372,6 +2372,26 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         return false;
     }
 
+    // the GET document summarizes every encounter; a non-admin who cannot see all of them gets only
+    // the encounter ids they can see, without the summaries built from the hidden ones
+    @Override public org.json.JSONObject jsonForApiGet(Shepherd myShepherd, User user)
+    throws IOException {
+        org.json.JSONObject rtn = super.jsonForApiGet(myShepherd, user);
+        if (!rtn.optBoolean("success", false) || user.isAdmin(myShepherd)) return rtn;
+        JSONArray visible = new JSONArray();
+        for (Encounter enc : this.getEncounters()) {
+            if (enc.canUserView(user, myShepherd)) visible.put(enc.getId());
+        }
+        if (visible.length() == this.getEncounters().size()) return rtn;
+        rtn.put("encounterIds", visible);
+        rtn.put("numberEncounters", visible.length());
+        for (String key : new String[] { "users", "locationGeoPoints", "cooccurrenceIndividualIds",
+            "cooccurrenceIndividualMap", "numberOccurrences", "numberMediaAssets" }) {
+            rtn.remove(key);
+        }
+        return rtn;
+    }
+
     // see note on Base class
     public List<String> userIdsWithViewAccess(Shepherd myShepherd) {
         List<String> ids = new ArrayList<String>();

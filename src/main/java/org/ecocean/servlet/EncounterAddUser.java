@@ -41,7 +41,7 @@ public class EncounterAddUser extends HttpServlet {
 
         context = ServletUtilities.getContext(request);
         Shepherd myShepherd = new Shepherd(context);
-        myShepherd.setAction("EncounterRemoveUser.class");
+        myShepherd.setAction("EncounterAddUser.class");
         // set up for response
         response.setContentType("application/json");
         PrintWriter out = response.getWriter();

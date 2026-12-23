@@ -379,6 +379,12 @@ public class UploadServlet extends HttpServlet {
         if (safeSubDir == null)
             throw new UploadRefusedException("unsafe subdir rejected: " + subDir,
                     "invalid upload destination");
+        // without a submission id this is the legacy /import flow, which writes under the caller's
+        // own username; another user's folder may not be chosen (admins excepted)
+        if (!Util.isUUID(submissionId) && !request.isUserInRole("admin") &&
+            !UploadPaths.isOwnSubdir(safeSubDir, request.getRemoteUser()))
+            throw new UploadRefusedException("subdir of another user rejected: " + subDir,
+                    "invalid upload destination");
         File uploadRoot = new File(
             CommonConfiguration.getUploadTmpDir(ServletUtilities.getContext(request)));
         File resolved = UploadPaths.resolveDirWithin(uploadRoot, safeSubDir);

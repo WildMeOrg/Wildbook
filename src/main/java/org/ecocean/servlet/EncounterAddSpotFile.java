@@ -40,6 +40,17 @@ public class EncounterAddSpotFile extends HttpServlet {
         doPost(request, response);
     }
 
+    // asked before each write: the form is read part by part, and the number is one of the parts
+    private static boolean mayEdit(String encounterNumber, HttpServletRequest request,
+        Shepherd myShepherd) {
+        myShepherd.beginDBTransaction();
+        Encounter enc = myShepherd.getEncounter(encounterNumber);
+        boolean ok = (enc != null) && ServletUtilities.isUserAuthorizedForEncounter(enc, request,
+            myShepherd);
+        myShepherd.rollbackDBTransaction();
+        return ok;
+    }
+
     public void doPost(HttpServletRequest request, HttpServletResponse response)
     throws ServletException, IOException {
         String context = "context0";
@@ -65,6 +76,9 @@ public class EncounterAddSpotFile extends HttpServlet {
         String imageContents = request.getParameter("imageContents");
         if (imageContents != null) {
             encounterNumber = request.getParameter("number");
+            if (ServletUtilities.denyUnless(mayEdit(encounterNumber, request, myShepherd),
+                response, myShepherd))
+                return;
             if ((request.getParameter("rightSide") != null) &&
                 request.getParameter("rightSide").equals("true")) side = "right";
             byte[] imgBytes = new byte[100];
@@ -139,6 +153,9 @@ public class EncounterAddSpotFile extends HttpServlet {
                     File thisEncounterDir = new File(Encounter.dir(shepherdDataDir,
                         encounterNumber));
                     if (part.isFile()) {
+                        if (ServletUtilities.denyUnless(mayEdit(encounterNumber, request,
+                            myShepherd), response, myShepherd))
+                            return;
                         FilePart filePart = (FilePart)part;
                         fileName = ServletUtilities.cleanFileName(filePart.getFileName());
                         if ((fileName != null) && (myShepherd.isAcceptableImageFile(fileName))) {
@@ -175,6 +192,9 @@ public class EncounterAddSpotFile extends HttpServlet {
                 }
                 // System.out.println(encounterNumber);
                 // System.out.println(fileName);
+                if (ServletUtilities.denyUnless(mayEdit(encounterNumber, request, myShepherd),
+                    response, myShepherd))
+                    return;
                 myShepherd.beginDBTransaction();
                 if ((myShepherd.isEncounter(encounterNumber)) && !locked) {
                     Encounter add2shark = myShepherd.getEncounter(encounterNumber);

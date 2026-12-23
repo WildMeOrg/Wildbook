@@ -1489,7 +1489,7 @@ public class Occurrence extends Base implements java.io.Serializable {
 
     // note this does not seem to cover *removing an encounter* as it seems the
     // encounters cling to the occurrence after it was removed. so for now this
-    // has to be handled at the point of removal, e.g. OccurrenceRemoveEncounter servlet
+    // has to be handled at the point of removal, by the caller that removes it
     public void opensearchIndexDeep()
     throws IOException {
         this.opensearchIndex();

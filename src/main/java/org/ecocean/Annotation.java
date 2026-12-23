@@ -1635,8 +1635,8 @@ public class Annotation extends Base implements java.io.Serializable {
     // historical asset-wide search. Only a true placeholder is consumed: a
     // whole-image annotation that is a match candidate, or that carries an
     // iaClass or acmId (e.g. a spot crop, even with matching switched off),
-    // is real data. Package-visible for testing.
-    static Annotation findTrivialPlaceholder(Encounter enc, MediaAsset ma) {
+    // is real data.
+    public static Annotation findTrivialPlaceholder(Encounter enc, MediaAsset ma) {
         if (ma == null) return null;
         List<Annotation> candidates = (enc == null) ? ma.getAnnotations() : enc.getAnnotations(ma);
         if (candidates == null) return null;
@@ -1646,6 +1646,14 @@ public class Annotation extends Base implements java.io.Serializable {
                 (a.getAcmId() == null)) foundTrivial = a;
         }
         return foundTrivial;
+    }
+
+    private static boolean canUserEditAsset(MediaAsset ma, User user, Shepherd myShepherd) {
+        List<Encounter> encounters = Encounter.findAllShowing(ma, myShepherd);
+        for (Encounter enc : encounters) {
+            if (enc.canUserEdit(user, myShepherd)) return true;
+        }
+        return encounters.isEmpty();
     }
 
     public static Base createFromApi(JSONObject payload, List<File> files, Shepherd myShepherd)
@@ -1682,8 +1690,11 @@ public class Annotation extends Base implements java.io.Serializable {
                 error.put("value", encId);
                 throw new ApiException("invalid Encounter id=" + maId, error);
             }
-            // TODO manualAnnotation.jsp did *not* restrict who can edit which encounter, as long as they had researcher role
-            // should this be locked down tighter as to who can add an annotation to an encounter?
+            // adding an annotation changes the encounter, so the caller must be able to edit it,
+            // and to edit an encounter that shows the asset (unless none does yet)
+            if (!enc.canUserEdit(user, myShepherd) || !canUserEditAsset(ma, user, myShepherd))
+                throw new ApiException("user cannot modify " + enc,
+                        ApiException.ERROR_RETURN_CODE_FORBIDDEN);
         }
         // as noted above, last-minute decision to make an encounter required:
         if (enc == null) {

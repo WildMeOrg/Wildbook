@@ -37,7 +37,7 @@ class AuthorizationRoutesTest {
 
     @Test void sensitiveWriteRoutesRequireAuthenticationBeforeHandlerChecks() throws Exception {
         Ini.Section routes = routes();
-        for (String path : new String[] {"/EncounterSetBehavior", "/OccurrenceAddComment", "/EncounterAddComment", "/MediaAssetModify"}) {
+        for (String path : new String[] {"/IndividualSetName", "/OccurrenceSetObservation", "/TissueSampleSetHaplotype", "/EncounterRemoveSpots"}) {
             assertEquals("authc, roles[researcher]", firstRule(routes, path), path);
         }
         assertEquals("authc", firstRule(routes, "/ProjectDelete"));

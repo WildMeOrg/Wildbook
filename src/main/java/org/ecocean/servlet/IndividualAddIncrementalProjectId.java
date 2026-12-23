@@ -54,6 +54,14 @@ public class IndividualAddIncrementalProjectId extends HttpServlet {
                 Project project = myShepherd.getProjectByProjectIdPrefix(projectIdPrefix);
                 MarkedIndividual individual = myShepherd.getMarkedIndividual(individualId);
                 if (individual != null) {
+                    User user = myShepherd.getUser(request);
+                    if (!ServletUtilities.isUserAuthorizedForIndividual(individual, request,
+                        myShepherd) || !ProjectGet.canUserViewProject(project, user,
+                        request.isUserInRole("admin"))) {
+                        addErrorMessage(res, "not authorized");
+                        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                        return;
+                    }
                     individual.addIncrementalProjectId(project);
                     if (individual.hasNameKey(projectIdPrefix)) {
                         String newProjectIdForIndividual = individual.getName(projectIdPrefix);

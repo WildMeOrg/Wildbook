@@ -78,11 +78,14 @@ public class ProjectGet extends HttpServlet {
             String getEditPermission = null;
             getEditPermission = j.optString("getEditPermission", null);
 
+            User currentUser = myShepherd.getUser(request);
+            boolean isAdmin = (currentUser != null) && currentUser.isAdmin(myShepherd);
+
             boolean complete = false;
             if (Util.stringExists(action) && "getNextIdForProject".equals(action)) {
                 Project project = myShepherd.getProjectByProjectIdPrefix(projectIdPrefix);
                 // we don't want to advance the counter until the next ID is added to an individual successfully
-                if (project != null) {
+                if (canUserViewProject(project, currentUser, isAdmin)) {
                     String nextId = project.getNextIncrementalIndividualId();
                     res.put("nextId", nextId);
                     res.put("success", true);
@@ -96,7 +99,7 @@ public class ProjectGet extends HttpServlet {
                     res.put("inProject", "false");
                     Project project = myShepherd.getProjectByProjectIdPrefix(
                         projectIdPrefix.trim());
-                    if (project != null) {
+                    if (canUserViewProject(project, currentUser, isAdmin)) {
                         ArrayList<Annotation> anns = myShepherd.getAnnotationsWithACMId(acmId);
                         List<Encounter> encs = project.getEncounters();
                         for (Annotation ann : anns) {
@@ -124,6 +127,7 @@ public class ProjectGet extends HttpServlet {
                         individualData.put("projectIdPrefix", projectIdPrefix);
                         successStatus = true;
                         Project project = myShepherd.getProjectByProjectIdPrefix(projectIdPrefix);
+                        if (!canUserViewProject(project, currentUser, isAdmin)) continue;
                         String projName = project.getResearchProjectName();
                         String projUuid = project.getId();
                         User projOwner = project.getOwner();
@@ -175,6 +179,7 @@ public class ProjectGet extends HttpServlet {
                     ArrayList<Project> userProjects = myShepherd.getProjectsForUser(user);
                     JSONArray autocompleteArr = new JSONArray();
                     for (Project project : userProjects) {
+                        if (!canUserViewProject(project, currentUser, isAdmin)) continue;
                         projectIdPrefix = project.getProjectIdPrefix();
 
                         // lets avoid the rest of the query chain if the current input doesn't match the projectIdPrefix
@@ -220,6 +225,7 @@ public class ProjectGet extends HttpServlet {
                     JSONArray projectArr = new JSONArray();
                     if (projects != null) {
                         for (Project project : projects) {
+                            if (!canUserViewProject(project, currentUser, isAdmin)) continue;
                             projectArr.put(project.asJSONObjectWithEncounterMetadata(myShepherd,
                                 request));
                         }
@@ -238,6 +244,7 @@ public class ProjectGet extends HttpServlet {
                     JSONArray projectArr = new JSONArray();
                     if (projects != null) {
                         for (Project project : projects) {
+                            if (!canUserViewProject(project, currentUser, isAdmin)) continue;
                             projectArr.put(project.asJSONObjectWithEncounterMetadata(myShepherd,
                                 request));
                         }
@@ -265,6 +272,7 @@ public class ProjectGet extends HttpServlet {
                                 // merge.jsp only reads project name and ID prefix; per-encounter
                                 // metadata scales with project size and stalled the merge page
                                 for (Project project : projects) {
+                                    if (!canUserViewProject(project, currentUser, isAdmin)) continue;
                                     projectArr.put(project.asJSONObject());
                                 }
                             }
@@ -292,6 +300,7 @@ public class ProjectGet extends HttpServlet {
                 JSONArray projectArr = new JSONArray();
                 if (allUserProjects != null) {
                     for (Project project : allUserProjects) {
+                        if (!canUserViewProject(project, currentUser, isAdmin)) continue;
                         projectArr.put(project.asJSONObject());
                     }
                 }
@@ -313,7 +322,7 @@ public class ProjectGet extends HttpServlet {
                     project = myShepherd.getProject(projectUUID);
                 }
                 JSONArray projectArr = new JSONArray();
-                if (project != null) {
+                if (canUserViewProject(project, currentUser, isAdmin)) {
                     if (getEncounterMetadata) {
                         projectArr.put(project.asJSONObjectWithEncounterMetadata(myShepherd,
                             request));
@@ -358,5 +367,12 @@ public class ProjectGet extends HttpServlet {
 
     private void addErrorMessage(JSONObject res, String error) {
         res.put("error", error);
+    }
+
+    // a project, and the encounters and names it holds, is visible to its participants (the
+    // owner is one of them) and to admins
+    public static boolean canUserViewProject(Project project, User user, boolean isAdmin) {
+        if ((project == null) || (user == null)) return false;
+        return isAdmin || ((project.getUsers() != null) && project.getUsers().contains(user));
     }
 }

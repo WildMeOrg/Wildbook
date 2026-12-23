@@ -171,6 +171,9 @@ function createMarkedIndividualAjax(projectIdPrefix, encounterId){
     },
     error: function(x,y,z) {
       console.warn('%o %o %o', x, y, z);
+      $('#adding-div_' + encounterId).hide();
+      $('#alert-div-warn_'+encounterId).show();
+      enableNewButton(encounterId);
     }
   });
 }
@@ -199,6 +202,9 @@ function addIncrementalProjectIdAjax(individualId, projectIdPrefix, encounterId)
     },
     error: function(x,y,z) {
       console.warn('%o %o %o', x, y, z);
+      $('#adding-div_' + encounterId).hide();
+      $('#alert-div-warn_'+encounterId).show();
+      enableNewButton(encounterId);
     }
   });
 }
@@ -471,16 +477,24 @@ function startMatchForEncounter(el, currentEncounterId) {
               populateAnnotIdTaskIdAdapter(d, currentEncounterId);
               enableMatchResultsButton(currentEncounterId);
             }else{
-              $('#match-start-adding-div_' + currentEncounterId).hide();
-              $('#match-start-alert-div-warn_'+currentEncounterId).show();
+              matchNotStarted(currentEncounterId);
             }
           }
         },
         error: function(x,y,z) {
             console.warn('%o %o %o', x, y, z);
+            matchNotStarted(currentEncounterId);
         }
     });
   }
+}
+
+function matchNotStarted(currentEncounterId){
+  $('#match-start-adding-div_' + currentEncounterId).hide();
+  $('#match-start-alert-div-warn_'+currentEncounterId).show();
+  $('#disabled-encId-' + currentEncounterId).hide();
+  $('#encId-' + currentEncounterId).show();
+  enableMatchResultsButton(currentEncounterId);
 }
 
 function enableMatchResultsButton(encId){

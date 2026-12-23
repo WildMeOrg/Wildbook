@@ -51,6 +51,8 @@ public class IndividualAddEncounter extends HttpServlet {
             (request.getParameter("matchType") != null)) {
             myShepherd.beginDBTransaction();
             Encounter enc2add = myShepherd.getEncounter(request.getParameter("number"));
+            if (ServletUtilities.denyUnlessEditable(enc2add, request, response, myShepherd))
+                return;
             try {
                 if (enc2add == null) {
                     failureMessage = new StringBuilder("<p>Invalid encounter id=" +
@@ -94,6 +96,9 @@ public class IndividualAddEncounter extends HttpServlet {
                                 indivID + "</p>");
                             throw new RuntimeException("invalid individual id=" + indivID);
                         }
+                        if (ServletUtilities.denyUnless(addToMe.canUserView(myShepherd.getUser(
+                            request), myShepherd), response, myShepherd))
+                            return;
                     }
                     boolean sexMismatch = false;
 

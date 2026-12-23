@@ -3829,6 +3829,16 @@ public class Encounter extends Base implements java.io.Serializable {
         }
     }
 
+    /** All encounters that show this asset; lookup failures propagate. */
+    public static List<Encounter> findAllShowing(MediaAsset ma, Shepherd myShepherd) {
+        List<Encounter> encounters = new ArrayList<Encounter>();
+        for (String catalogNumber : findCatalogNumbersByMediaAssetId(ma.getIdInt(), myShepherd)) {
+            Encounter enc = myShepherd.getPM().getObjectById(Encounter.class, catalogNumber);
+            if (enc.hasTopLevelMediaAsset(ma.getIdInt())) encounters.add(enc);
+        }
+        return encounters;
+    }
+
     // Candidates only: annotations reaching the asset through any feature, or through the
     // deprecated direct column. Native SQL for the reason given on findCatalogNumbersByAnnotationId.
     private static List<String> findCatalogNumbersByMediaAssetId(int assetId,
@@ -5037,6 +5047,13 @@ public class Encounter extends Base implements java.io.Serializable {
     throws ApiException {
         if (payload == null) throw new ApiException("empty payload");
         User user = (User)payload.opt("_currentUser");
+        // joining an existing occurrence needs access to it, as in the PATCH path
+        String occurrenceId = payload.optString("occurrenceId", null);
+        Occurrence existingOcc = (occurrenceId == null) ? null : myShepherd.getOccurrence(
+            occurrenceId);
+        if ((existingOcc != null) && !existingOcc.canUserAccess(user, myShepherd))
+            throw new ApiException("user cannot modify " + existingOcc,
+                    ApiException.ERROR_RETURN_CODE_FORBIDDEN);
 
         // these need validation (will throw ApiException if fail)
         String locationID = (String)validateFieldValue("locationId", payload);
@@ -5108,7 +5125,7 @@ public class Encounter extends Base implements java.io.Serializable {
             }
         }
         // this will get/make an Occurrence no matter what
-        Occurrence occ = myShepherd.getOrCreateOccurrence(payload.optString("occurrenceId", null));
+        Occurrence occ = myShepherd.getOrCreateOccurrence(occurrenceId);
         occ.addEncounterAndUpdateIt(enc);
         myShepherd.getPM().makePersistent(occ);
         return enc;

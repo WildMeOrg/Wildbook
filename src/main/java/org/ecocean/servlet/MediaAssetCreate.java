@@ -9,6 +9,7 @@ import javax.servlet.http.HttpServletResponse;
 import javax.servlet.ServletConfig;
 import javax.servlet.ServletException;
 import org.ecocean.media.*;
+import org.ecocean.resumableupload.UploadPaths;
 import org.ecocean.resumableupload.UploadServlet;
 import org.ecocean.shepherd.core.Shepherd;
 import org.json.JSONArray;
@@ -81,6 +82,8 @@ public class MediaAssetCreate extends HttpServlet {
         myShepherd.setAction("MediaAssetCreate.class_nonum");
         myShepherd.beginDBTransaction();
         try {
+            if (denyAttachments(j.optJSONArray("MediaAssetCreate"), request, response, myShepherd))
+                return;
             res = createMediaAssets(j.optJSONArray("MediaAssetCreate"), myShepherd, request);
             myShepherd.commitDBTransaction();
         } catch (IOException ioe) {
@@ -149,6 +152,24 @@ public class MediaAssetCreate extends HttpServlet {
         out.close();
     }
 
+    // checks every record the assets are to be attached to, before any asset is created
+    private boolean denyAttachments(JSONArray jarr, HttpServletRequest request,
+        HttpServletResponse response, Shepherd myShepherd)
+    throws IOException {
+        if (jarr == null) return false;
+        for (int i = 0; i < jarr.length(); i++) {
+            JSONObject st = jarr.optJSONObject(i);
+            if (st == null) continue;
+            JSONObject attEnc = st.optJSONObject("attachToEncounter");
+            JSONObject attOcc = st.optJSONObject("attachToOccurrence");
+            if ((attEnc != null) && ServletUtilities.denyUnlessEditable(myShepherd.getEncounter(
+                attEnc.optString("id", "__FAIL__")), request, response, myShepherd)) return true;
+            if ((attOcc != null) && ServletUtilities.denyUnlessEditable(myShepherd.getOccurrence(
+                attOcc.optString("id", "__FAIL__")), request, response, myShepherd)) return true;
+        }
+        return false;
+    }
+
     private JSONObject createMediaAssets(JSONArray jarr, Shepherd myShepherd,
         HttpServletRequest request)
     throws IOException {
@@ -205,8 +226,9 @@ public class MediaAssetCreate extends HttpServlet {
                 String url = params.optString("url", null);
                 String accessKey = params.optString("accessKey", null); // kinda specialty use to validate certain anon-uploaded cases (e.g. match.jsp)
                 if (fname != null) { // this is local
-                    if (fname.indexOf("..") > -1) continue; // no hax0ring plz
-                    File inFile = new File(uploadTmpDir, fname);
+                    if (!UploadPaths.isSingleComponentName(fname)) continue;
+                    File inFile = UploadPaths.resolveWithin(new File(uploadTmpDir), fname);
+                    if (inFile == null) continue;
                     params = targetStore.createParameters(inFile);
                     params.put("userFilename", userFilename);
                     if (accessKey != null) params.put("accessKey", accessKey);

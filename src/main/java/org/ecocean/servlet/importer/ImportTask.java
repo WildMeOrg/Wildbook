@@ -717,6 +717,18 @@ public class ImportTask implements java.io.Serializable {
     }
  */
 
+    // deleting an import deletes its encounters: for its creator, an admin, or someone who may
+    // edit every one of them
+    public boolean canUserDelete(User user, Shepherd myShepherd) {
+        if (user == null) return false;
+        if (user.isAdmin(myShepherd) || user.equals(this.getCreator())) return true;
+        if (Util.collectionIsEmptyOrNull(this.getEncounters())) return false; // e.g. still queued
+        for (Encounter enc : this.getEncounters()) {
+            if (!enc.canUserEdit(user, myShepherd)) return false;
+        }
+        return true;
+    }
+
 /*
     this is a slightly modified version of DeleteImportTask.java, but has all shepherd commits commented out,
     with the idea that a single commit outside (in the caller) should do the job. note also that in the servlet version,
@@ -736,8 +748,7 @@ public class ImportTask implements java.io.Serializable {
         boolean running = RunningImports.isRunning(myShepherd.getContext(), id);
         ImportTask itask = myShepherd.getImportTask(id);
         if (itask == null) throw new IOException("invalid ImportTask id=" + id);
-        if (!user.isAdmin(myShepherd) && !Collaboration.canUserAccessImportTask(itask,
-            myShepherd.getContext(), user.getUsername()))
+        if (!itask.canUserDelete(user, myShepherd))
             throw new IOException("user does not have privileges to delete task");
         if (running) throw new RunningImports.StillRunningException(id);
         Util.mark("ImportTask.deleteWithRelated(" + id + ") started");

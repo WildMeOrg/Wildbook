@@ -612,10 +612,17 @@ table.compareZone tr th {
     	</script>
     	<%
 
+        // check them all before assigning any
+        java.util.List<Encounter> encs = new java.util.ArrayList<Encounter>();
         for (String encId : encIds) {
-            System.out.println("attempting to assign Enc " + encId + " to " + markA);
             Encounter enc = myShepherd.getEncounter(encId);
             if (enc == null) throw new RuntimeException("Bad Encounter id=" + encId);
+            if (!ServletUtilities.isUserAuthorizedForEncounter(enc, request, myShepherd) || !markA.canUserView(currentUser, myShepherd))
+                throw new RuntimeException("not authorized to assign Encounter id=" + encId);
+            encs.add(enc);
+        }
+        for (Encounter enc : encs) {
+            System.out.println("attempting to assign Enc " + enc.getCatalogNumber() + " to " + markA);
             // GH-1514: the encounter's previous individual loses a sibling here
             if (enc.getIndividualID() != null) mergeTouchedIndividualIds.add(enc.getIndividualID());
             enc.setIndividual(markA);

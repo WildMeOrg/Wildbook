@@ -62,6 +62,11 @@ public class MembershipCreate extends HttpServlet {
             System.out.println("miID: " + miId);
             if (myShepherd.isMarkedIndividual(miId)) {
                 mi = myShepherd.getMarkedIndividual(miId);
+                if (!ServletUtilities.isUserAuthorizedForIndividual(mi, request, myShepherd)) {
+                    res.put("error", "not authorized");
+                    response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                    return;
+                }
                 groupName = j.optString("groupName", "").trim();
                 roleName = j.optString("roleName", "").trim();
                 startDate = j.optString("startDate", null);

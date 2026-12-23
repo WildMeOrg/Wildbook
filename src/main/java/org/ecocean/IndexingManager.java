@@ -587,8 +587,8 @@ public class IndexingManager {
      * Park an index/unindex request until the PersistenceManager's transaction completes.
      *
      * Deferral only applies while a transaction is ACTIVE on an open PM that has a park. Anything
-     * else -- no PM (transient object), closed PM, no transaction (caller already committed, e.g.
-     * IndividualRemoveEncounter), a PM Shepherd never prepared -- gets the old immediate enqueue:
+     * else -- no PM (transient object), closed PM, no transaction (caller already
+     * committed), a PM Shepherd never prepared -- gets the old immediate enqueue:
      * there is no completion coming that could release a parked request, so parking would lose it.
      */
     public static void addPendingEntry(PersistenceManager pm, Base base, boolean unindex) {

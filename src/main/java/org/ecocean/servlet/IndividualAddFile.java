@@ -85,6 +85,13 @@ public class IndividualAddFile extends HttpServlet {
                            individualsDir.mkdirs();
                            }*/
 
+                        myShepherd.beginDBTransaction();
+                        MarkedIndividual target = myShepherd.getMarkedIndividual(individualName);
+                        if (ServletUtilities.denyUnless((target != null) &&
+                            ServletUtilities.isUserAuthorizedForIndividual(target, request,
+                            myShepherd), response, myShepherd))
+                            return;
+                        myShepherd.rollbackDBTransaction();
                         File thisSharkDir = new File(individualsDir.getAbsolutePath() + "/" +
                             individualName);
                         if (!(thisSharkDir.exists())) {
@@ -98,6 +105,8 @@ public class IndividualAddFile extends HttpServlet {
             myShepherd.beginDBTransaction();
             if (myShepherd.isMarkedIndividual(individualName)) {
                 MarkedIndividual add2shark = myShepherd.getMarkedIndividual(individualName);
+                if (ServletUtilities.denyUnlessEditable(add2shark, request, response, myShepherd))
+                    return;
 
                 try {
                     add2shark.addDataFile(fileName);
