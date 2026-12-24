@@ -3798,6 +3798,13 @@ public class Encounter extends Base implements java.io.Serializable {
         return out;
     }
 
+    /** Invalidate indexed child data even for two edits in the same second. */
+    public void touchForIndexing() {
+        long version = Math.max(System.currentTimeMillis(), getVersion() + 1);
+        setDWCDateLastModified(new org.joda.time.DateTime(version).toString("yyyy-MM-dd HH:mm:ss.SSS"));
+        javax.jdo.JDOHelper.makeDirty(this, "modified");
+    }
+
     /**
      * Mark every encounter that shows any of these assets as modified, so its search document
      * (which carries the assets' keywords) is reindexed when the caller's transaction commits.
@@ -3823,9 +3830,7 @@ public class Encounter extends Base implements java.io.Serializable {
                 }
             }
             if (!showsAsset) continue;
-            enc.setDWCDateLastModified();
-            // an unchanged value (two edits in the same second) would not dirty the field
-            javax.jdo.JDOHelper.makeDirty(enc, "modified");
+            enc.touchForIndexing();
         }
     }
 

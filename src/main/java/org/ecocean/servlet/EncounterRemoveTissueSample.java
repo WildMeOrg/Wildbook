@@ -49,6 +49,7 @@ public class EncounterRemoveTissueSample extends HttpServlet {
                     genSample = myShepherd.getTissueSample(request.getParameter("sampleID"),
                         sharky);
                     enc.removeTissueSample(genSample);
+                    enc.touchForIndexing();
                     enc.addComments("<p><em>" + request.getRemoteUser() + " on " +
                         (new java.util.Date()).toString() + "</em><br />" +
                         "Removed tissue sample ID " + request.getParameter("sampleID") + ".<br />");

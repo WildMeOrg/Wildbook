@@ -309,8 +309,8 @@ class KeywordEditReindexesEncounterDbTest {
         assertEquals(List.of(encId), first, "adding quality=1 queues the owning encounter");
         assertTrue(!OLD_MODIFIED.equals(modified(encId)), "MODIFIED advanced");
 
-        // the second edit lands in the same formatted second as the stored MODIFIED, so
-        // setDWCDateLastModified() writes an unchanged value; it must still queue the encounter
+        // A second edit in the same second must both invalidate the old document
+        // and queue the owning encounter.
         boolean sameSecond = false;
         for (int attempt = 0; (attempt < 5) && !sameSecond; attempt++) {
             startOfSecond();
@@ -319,7 +319,10 @@ class KeywordEditReindexesEncounterDbTest {
             String value = Integer.toString(attempt);
             List<String> second = run(su -> assertTrue(
                 addLabeled(su, assetId, "distinctiveness", value).getBoolean("success")));
-            sameSecond = pinned.equals(modified(encId));
+            long before = org.ecocean.Util.getVersionFromModified(pinned);
+            long after = org.ecocean.Util.getVersionFromModified(modified(encId));
+            assertTrue(after > before, "child edit must advance the encounter version");
+            sameSecond = before / 1000 == after / 1000;
             assertEquals(List.of(encId), second, "adding distinctiveness=" + value +
                 " queues the owning encounter");
         }

@@ -82,6 +82,7 @@ public class TissueSampleSetHaplotype extends HttpServlet {
                 }
                 sample.addGeneticAnalysis(mtDNA);
 
+                enc.touchForIndexing();
                 enc.addComments("<p><em>" + request.getRemoteUser() + " on " +
                     (new java.util.Date()).toString() + "</em><br />" +
                     "Added or updated mitochondrial DNA analysis (haplotype) " +

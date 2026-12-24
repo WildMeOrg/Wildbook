@@ -65,6 +65,7 @@ public class EncounterSetTissueSample extends HttpServlet {
                 if (request.getParameter("alternateSampleID") != null) {
                     genSample.setAlternateSampleID(request.getParameter("alternateSampleID"));
                 }
+                enc.touchForIndexing();
                 enc.addComments("<p><em>" + request.getRemoteUser() + " on " +
                     (new java.util.Date()).toString() + "</em><br />" +
                     "Added or updated tissue sample ID " + request.getParameter("sampleID") +

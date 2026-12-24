@@ -53,6 +53,7 @@ public class TissueSampleRemoveHaplotype extends HttpServlet {
                     request.getParameter("sampleID"), request.getParameter("encounter"),
                     request.getParameter("analysisID"));
                 genSample.removeGeneticAnalysis(mtDNA);
+                enc.touchForIndexing();
                 enc.addComments("<p><em>" + request.getRemoteUser() + " on " +
                     (new java.util.Date()).toString() + "</em><br />" +
                     "Removed haplotype analysis ID " + request.getParameter("analysisID") +

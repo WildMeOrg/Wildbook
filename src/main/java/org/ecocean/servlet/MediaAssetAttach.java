@@ -113,6 +113,7 @@ public class MediaAssetAttach extends HttpServlet {
                     enc.addComments("<p><em>" + request.getRemoteUser() + " on " +
                         (new java.util.Date()).toString() + "</em><br>" + comments + " </p>");
                 }
+                if (!mas.isEmpty()) enc.touchForIndexing();
                 res.put("action", "attach");
                 res.put("success", true);
             }
@@ -139,6 +140,7 @@ public class MediaAssetAttach extends HttpServlet {
                         (new java.util.Date()).toString() + "</em><br>" + comments + " </p>");
                     success = true;
                 }
+                if (success) enc.touchForIndexing();
                 res.put("action", "detach");
                 res.put("success", success);
             } else {

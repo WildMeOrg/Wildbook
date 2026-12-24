@@ -33,6 +33,7 @@ describe("IdentifySectionReview", () => {
     const store = makeStore({
       identify: {
         individualDisplayName: "Flipper",
+        individualId: "one",
         identificationRemarks: "auto",
         otherCatalogNumbers: "ALT-123",
         occurrenceId: "occ-999",
@@ -41,12 +42,13 @@ describe("IdentifySectionReview", () => {
 
     render(<IdentifySectionReview store={store} />);
 
-    expect(screen.getByTestId("attr-IDENTIFIED_AS")).toBeInTheDocument();
+    expect(screen.getByText("IDENTIFIED_AS")).toBeInTheDocument();
     expect(screen.getByTestId("attr-MATCHED_BY")).toBeInTheDocument();
     expect(screen.getByTestId("attr-ALTERNATE_ID")).toBeInTheDocument();
 
-    expect(screen.getByTestId("val-IDENTIFIED_AS")).toHaveTextContent(
-      "Flipper",
+    expect(screen.getByRole("link", { name: "Flipper" })).toHaveAttribute(
+      "href",
+      "/individuals.jsp?id=one",
     );
     expect(screen.getByTestId("val-MATCHED_BY")).toHaveTextContent("auto");
     expect(screen.getByTestId("val-ALTERNATE_ID")).toHaveTextContent("ALT-123");
@@ -79,7 +81,7 @@ describe("IdentifySectionReview", () => {
 
     render(<IdentifySectionReview store={store} />);
 
-    expect(screen.getByTestId("val-IDENTIFIED_AS")).toHaveTextContent("");
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(screen.getByTestId("val-MATCHED_BY")).toHaveTextContent("");
     expect(screen.getByTestId("val-ALTERNATE_ID")).toHaveTextContent("");
   });
