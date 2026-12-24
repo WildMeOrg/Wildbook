@@ -1873,7 +1873,7 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setAlternateID(String newID) {
-        this.otherCatalogNumbers = newID;
+        setOtherCatalogNumbers(newID);
     }
 
     public String getAlternateID() {
@@ -2022,7 +2022,11 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setOtherCatalogNumbers(String otherNums) {
+        boolean changed = !java.util.Objects.equals(this.otherCatalogNumbers, otherNums);
         this.otherCatalogNumbers = otherNums;
+        // the individual's index doc carries its encounters' alternate IDs for quicksearch,
+        // so refresh it (deep reindex of this encounter) when the value changes
+        if (changed && (this.individual != null)) this.enqueueAclReindex();
     }
 
     public String getLivingStatus() {

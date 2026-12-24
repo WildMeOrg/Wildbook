@@ -898,6 +898,21 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         return alternateid;
     }
 
+    // alternate IDs of this individual's encounters (Encounter.otherCatalogNumbers), split on
+    // , and ; like setNamesFromLegacy() splits the legacy field. indexed for quicksearch
+    public Set<String> getEncounterAlternateIDs() {
+        Set<String> ids = new HashSet<String>();
+        if (getEncounters() == null) return ids;
+        for (Encounter enc : getEncounters()) {
+            String alt = enc.getAlternateID();
+            if (!Util.stringExists(alt)) continue;
+            for (String part : alt.split("\\s*[;,]\\s*")) {
+                if (Util.stringExists(part)) ids.add(part.trim());
+            }
+        }
+        return ids;
+    }
+
     public void setNickName(String newName) {
         this.addNameByKey(NAMES_KEY_NICKNAME, newName);
     }
@@ -3089,6 +3104,7 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
 
         // all case-insensitive keyword-ish types
         map.put("names", keywordNormalType);
+        map.put("encounterAlternateIds", keywordNormalType);
 
         map.put("timeOfBirth", new org.json.JSONObject("{\"type\": \"date\"}"));
         map.put("timeOfDeath", new org.json.JSONObject("{\"type\": \"date\"}"));
@@ -3249,6 +3265,11 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
             jgen.writeArrayFieldStart("encounterIds");
             for (String eid : encIds) {
                 jgen.writeString(eid);
+            }
+            jgen.writeEndArray();
+            jgen.writeArrayFieldStart("encounterAlternateIds");
+            for (String alt : this.getEncounterAlternateIDs()) {
+                jgen.writeString(alt);
             }
             jgen.writeEndArray();
         } else {

@@ -74,6 +74,23 @@ export default function usePostHeaderQuickSearch(value) {
                     },
                   },
                 },
+                // Encounter alternate IDs (also normalized) - below names
+                {
+                  term: {
+                    encounterAlternateIds: {
+                      value: searchValueLower,
+                      boost: 60,
+                    },
+                  },
+                },
+                {
+                  prefix: {
+                    encounterAlternateIds: {
+                      value: searchValueLower,
+                      boost: 30,
+                    },
+                  },
+                },
                 // Wildcard fallback for partial matches - lower priority
                 {
                   wildcard: {
@@ -90,6 +107,15 @@ export default function usePostHeaderQuickSearch(value) {
                       value: `*${searchValue}*`,
                       case_insensitive: true,
                       boost: 5,
+                    },
+                  },
+                },
+                {
+                  wildcard: {
+                    encounterAlternateIds: {
+                      value: `*${searchValue}*`,
+                      case_insensitive: true,
+                      boost: 3,
                     },
                   },
                 },
