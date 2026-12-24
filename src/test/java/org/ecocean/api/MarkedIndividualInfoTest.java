@@ -696,4 +696,35 @@ class MarkedIndividualInfoTest {
             db.rollbackAndClose();
         }
     }
+
+    @Test void onlyAnAdminCanReadTheCommentBoardOfAnEncounterlessProfile() {
+        Shepherd db = new Shepherd("context0", props);
+        try {
+            db.beginDBTransaction();
+            MarkedIndividual animal = new MarkedIndividual();
+            animal.setId("empty-profile");
+            animal.setSkipAutoIndexing(true);
+            animal.addComments("Unlinked history");
+            db.getPM().makePersistent(animal);
+            db.getPM().flush();
+            HttpServletRequest request = mock(HttpServletRequest.class);
+            when(request.getParameter("id")).thenReturn(animal.getId());
+            IndividualDetail handler = new IndividualDetail();
+            JSONObject guest = handler.process(request, db, null, null);
+            assertEquals(200, guest.getInt("statusCode"));
+            assertFalse(guest.getBoolean("showComments"));
+            assertFalse(guest.has("comments"));
+            when(request.isUserInRole("researcher")).thenReturn(true);
+            User user = db.getUser(seededOwnerUsername);
+            JSONObject researcher = handler.process(request, db, user, null);
+            assertFalse(researcher.getBoolean("showComments"));
+            assertFalse(researcher.has("comments"));
+            when(request.isUserInRole("admin")).thenReturn(true);
+            JSONObject admin = handler.process(request, db, user, null);
+            assertTrue(admin.getBoolean("showComments"));
+            assertTrue(admin.getString("comments").contains("Unlinked history"));
+        } finally {
+            db.rollbackAndClose();
+        }
+    }
 }
