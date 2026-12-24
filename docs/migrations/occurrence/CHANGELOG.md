@@ -33,5 +33,5 @@ Run the focused Java tests with Docker available for Testcontainers.
 ```sh
 mvn -Dtest=OccurrenceDetailTest,OccurrenceSurveyDbTest,DetailEncountersTest,RecordGrantsDbTest,KeywordEditReindexesEncounterDbTest test
 cd frontend
-npx jest --ci --runInBand --coverage=false --testPathPattern 'pages/(RecordDetail|Occurrence|Encounter/IdentifySectionReview)'
+npx jest --ci --runInBand --coverage=false --roots src/__tests__/pages --testPathPattern 'pages/(RecordDetail|Occurrence|Encounter/IdentifySectionReview)'
 ```
