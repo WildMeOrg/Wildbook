@@ -96,7 +96,8 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
             raw: false,
           });
           const colCount = arr[0]?.length || 0;
-          const rowCount = arr.length - 1;
+          // blank rows are not counted: the parse drops them
+          const rowCount = arr.slice(1).filter(hasAnyValue).length;
           return { name, rowCount, colCount, header: arr[0] || [] };
         });
 
@@ -357,6 +358,12 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
         </div>
         <BulkImportSeeInstructionsButton store={store} />
       </div>
+
+      {store.draftSheetDropped && (
+        <div className="alert alert-warning">
+          <FormattedMessage id="BULK_IMPORT_DRAFT_SHEET_DROPPED" />
+        </div>
+      )}
 
       {store.spreadsheetUploadProgress === 0 && !reading ? (
         <div
