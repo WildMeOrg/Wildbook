@@ -5,4 +5,4 @@ export const individualUrl = (id) =>
   id ? `/individuals.jsp?id=${encodeURIComponent(id)}` : undefined;
 
 export const occurrenceUrl = (id) =>
-  id ? `/occurrence.jsp?number=${encodeURIComponent(id)}` : undefined;
+  id ? `/react/occurrence?number=${encodeURIComponent(id)}` : undefined;

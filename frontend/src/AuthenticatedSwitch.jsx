@@ -33,6 +33,7 @@ const MatchResults = lazy(
 );
 
 const Encounter = lazy(() => import("./pages/Encounter/Encounter"));
+const Occurrence = lazy(() => import("./pages/Occurrence/Occurrence"));
 const Citation = lazy(() => import("./pages/Citation"));
 const ApiAccessPage = lazy(() => import("./pages/ApiAccess/ApiAccessPage"));
 const PoliciesAndData = lazy(
@@ -107,6 +108,7 @@ export default function AuthenticatedSwitch({
             <Route path="/reportConfirm" element={<ReportConfirm />} />
             <Route path="/encounter" element={<Encounter />} />
 
+            <Route path="/occurrence" element={<Occurrence />} />
             <Route path="/encounter-search" element={<EncounterSearch />} />
             <Route path="/admin/logs" element={<AdminLogs />} />
             <Route path="/manual-annotation" element={<ManualAnnotation />} />

@@ -55,7 +55,7 @@ describe("IdentifySectionReview", () => {
 
     expect(screen.getByText("SIGHTING_ID")).toBeInTheDocument();
     const link = screen.getByRole("link", { name: "occ-999" });
-    expect(link).toHaveAttribute("href", "/occurrence.jsp?number=occ-999");
+    expect(link).toHaveAttribute("href", "/react/occurrence?number=occ-999");
     expect(link).toHaveAttribute("target", "_blank");
 
     expect(store.getFieldValue).toHaveBeenCalledWith(

@@ -50,6 +50,10 @@ public class BaseObject extends ApiBase {
     protected void doPost(HttpServletRequest request, HttpServletResponse response)
     throws ServletException, IOException {
         String uri = request.getRequestURI();
+        if ((request.getContextPath() + "/api/v3/occurrences/info/detail").equals(uri)) {
+            new OccurrenceDetail().handle(request, response);
+            return;
+        }
         String[] args = uri.substring(8).split("/");
 
         if (args.length < 1) throw new ServletException("Bad path");
