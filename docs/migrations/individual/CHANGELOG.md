@@ -15,9 +15,9 @@ The `feat/react-individual` branch redirects `/individuals.jsp?id=<individual-id
 
 Birth and death accept a year, month or full date. The profile preserves partial values in `verbatimBirthDate` and `verbatimDeathDate` observations. The existing search timestamps use the first day of the period. An old timestamp alone cannot establish that a date was approximate. A date edit will not overwrite an unrelated observation under either name.
 
-Guests see publicly readable encounters without locations, laboratory results or private notes. A profile without encounters is readable. An administrator can edit it. Other researchers need edit access to at least one linked encounter. Taxonomy edits require access to edit every encounter. Relationship edits require edit rights on both individuals.
+Guests see publicly readable encounters without locations or laboratory results. A profile without encounters is readable. An administrator can edit it. Other researchers need edit access to at least one linked encounter. Taxonomy edits require access to edit every encounter. Relationship edits require edit rights on both individuals.
 
-Individual history can contain references to private merges. Only researchers who can view all encounters can read the comment board. Partial editors can post a comment. File access also requires edit rights. Removing a file unlinks it. Uploading a replacement under the same name retains the previous copy. New files are stored under the data directory’s `WEB-INF/individuals` and served through an access-checked download. Existing files remain in their historical locations.
+Anyone who can view at least one linked encounter can read the entire individual comment board, including guests if an encounter is public. Older comments may mention private merges or encounters. The comment editor explains the audience before posting. Only an administrator can read the history of an encounterless profile. Partial editors can post a comment. Relationship notes still require a researcher who can view every encounter on both profiles. File access requires a researcher who can view every encounter on the profile and edit at least one, or an administrator. Removing a file unlinks it. Uploading a replacement under the same name retains the previous copy. New files are stored under the data directory’s `WEB-INF/individuals` and served through an access-checked download. Existing files remain in their historical locations.
 
 Collaboration states and shared organization memberships are queried once per request as needed. The checks use scalar values because JDO can retain a previous edit grant after another server revokes it. The database tests change the grant and remove each side of an organization membership from an independent connection. The notification badge and invitation list use the same live query, so a request remains visible after following a link to a classic page.
 
@@ -36,5 +36,5 @@ Run the focused Java tests with Docker available for Testcontainers.
 ```sh
 mvn -Dtest=IndividualDetailTest,MarkedIndividualInfoTest,IndividualSetTaxonomyTest,DetailEncountersTest,RecordGrantsDbTest,KeywordEditReindexesEncounterDbTest test
 cd frontend
-npx jest --ci --runInBand --coverage=false --testPathPattern 'pages/(RecordDetail|Individual|Encounter/IdentifySectionReview)'
+npx jest --ci --runInBand --coverage=false --roots src/__tests__/pages --testPathPattern 'pages/(RecordDetail|Individual|Encounter/IdentifySectionReview)'
 ```

@@ -84,7 +84,7 @@ final class IndividualEditor {
     }
 
     static JSONObject update(MarkedIndividual animal, JSONObject edit, IndividualAccess access,
-        boolean fullEdit, boolean notes) {
+        boolean fullEdit, boolean researchDetails) {
         String message;
         String operation = required(edit, "operation");
         JSONObject result = status(200);
@@ -121,7 +121,7 @@ final class IndividualEditor {
                 result.put("notify", message);
                 break;
             case "removeFile":
-                if (!notes) return status(403);
+                if (!researchDetails) return status(403);
                 String file = required(edit, "file");
                 if (animal.getDataFiles() == null || !animal.getDataFiles().contains(file)) return status(404);
                 animal.removeDataFile(file);

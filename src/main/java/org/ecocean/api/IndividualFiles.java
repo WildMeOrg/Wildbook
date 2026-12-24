@@ -47,7 +47,7 @@ public final class IndividualFiles {
     }
 
     private static boolean readable(MarkedIndividual animal, IndividualAccess access) {
-        return animal != null && access.notes(animal) && access.edit(animal);
+        return animal != null && access.researchDetails(animal) && access.edit(animal);
     }
 
     static void download(HttpServletRequest request, HttpServletResponse response) throws IOException {

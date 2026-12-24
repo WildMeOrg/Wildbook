@@ -52,8 +52,9 @@ function Animal({ data, refetch }) {
   const [params] = useSearchParams();
   const [edit, setEdit] = useState(null);
   const [active, setActive] = useState("history");
-  const [posted, setPosted] = useState(false);
   const openEdit = (action) => setEdit({ version: data.version, ...action });
+  const hasDetails =
+    !data.anonymous || data.showComments || data.researchers?.length > 0;
 
   useEffect(() => {
     const target =
@@ -61,7 +62,8 @@ function Animal({ data, refetch }) {
       (params.get("edit") === "dynamicproperty" && "details");
     if (
       target &&
-      !(data.anonymous && ["map", "social", "details"].includes(target)) &&
+      !(data.anonymous && ["map", "social"].includes(target)) &&
+      !(target === "details" && !hasDetails) &&
       !(target === "samples" && !data.showSamples)
     ) {
       setActive(target);
@@ -74,7 +76,7 @@ function Animal({ data, refetch }) {
       });
       return () => cancelAnimationFrame(frame);
     }
-  }, [location.hash, params, data.anonymous, data.showSamples]);
+  }, [location.hash, params, data.anonymous, data.showSamples, hasDetails]);
 
   const [first, last] = yearRange(data.encounters);
   const linked = new Set(
@@ -188,12 +190,11 @@ function Animal({ data, refetch }) {
             )}
           </Tab>
         )}
-        {(!data.anonymous || data.researchers?.length > 0) && (
+        {hasDetails && (
           <Tab eventKey="details" title={t("MORE_DETAILS")}>
             <AdditionalDetails
               data={data}
               openEdit={openEdit}
-              posted={posted}
               highlighted={
                 params.get("edit") === "dynamicproperty"
                   ? params.get("name")
@@ -229,7 +230,6 @@ function Animal({ data, refetch }) {
                   ...values,
                 },
               );
-            if (edit.operation === "comment") setPosted(true);
             await refetch();
           }}
         />

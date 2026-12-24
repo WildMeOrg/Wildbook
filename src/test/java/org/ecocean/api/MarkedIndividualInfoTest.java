@@ -662,7 +662,7 @@ class MarkedIndividualInfoTest {
         }
     }
 
-    @Test void publicDetailExcludesPrivateHistoryLocationsAndLabData() throws Exception {
+    @Test void onePublicEncounterSharesCommentsWithoutSharingFilesPrivateLocationsOrLabData() throws Exception {
         Shepherd db = new Shepherd("context0", props);
         try (MockedConstruction<org.ecocean.OpenSearch> search =
              mockConstruction(org.ecocean.OpenSearch.class, (mock, ctx) ->
@@ -670,17 +670,24 @@ class MarkedIndividualInfoTest {
             db.beginDBTransaction();
             HttpServletRequest request = mock(HttpServletRequest.class);
             when(request.getParameter("id")).thenReturn(mixedIndivId);
+            MarkedIndividual mixed = db.getMarkedIndividual(mixedIndivId);
+            mixed.addComments("Individual history");
             IndividualDetail handler = new IndividualDetail();
             JSONObject json = handler.process(request, db, null, null);
             assertEquals(200, json.getInt("statusCode"));
             assertTrue(json.getBoolean("partial"));
             assertFalse(json.getBoolean("editable"));
             assertFalse(json.has("files"));
-            assertFalse(json.has("comments"));
+            assertTrue(json.getBoolean("showComments"));
+            assertTrue(json.getString("comments").contains("Individual history"));
             assertEquals(1, json.getJSONArray("encounters").length());
             JSONObject enc = json.getJSONArray("encounters").getJSONObject(0);
             for (String field : java.util.List.of("locationId", "verbatimLocality", "point", "haplotype"))
                 assertFalse(enc.has(field));
+            JSONObject signedIn = handler.process(request, db, db.getUser(strangerUsername), null);
+            assertEquals(json.getString("comments"), signedIn.getString("comments"));
+            assertFalse(signedIn.has("files"));
+            assertFalse(signedIn.getBoolean("editable"));
             for (String section : java.util.List.of("network", "connections", "samples")) {
                 when(request.getParameter("section")).thenReturn(section);
                 assertEquals(401, handler.process(request, db, null, null).getInt("statusCode"));

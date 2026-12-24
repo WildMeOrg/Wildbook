@@ -53,16 +53,16 @@ final class IndividualDetail extends RecordDetail {
         boolean partial = animal.getEncounters() != null && visible.size() < animal.getEncounters().size();
         boolean editable = catalogEditable(request, db, viewer) && access.edit(animal);
         boolean fullEdit = editable && !partial && visible.stream().allMatch(access::edit);
-        boolean notes = access.notes(animal);
+        boolean researchDetails = access.researchDetails(animal);
         if (edit != null) {
             if (!editable) return status(403);
             if (edit.getLong("version") != animal.getVersion()) return status(409);
-            return IndividualEditor.update(animal, edit, access, fullEdit, notes);
+            return IndividualEditor.update(animal, edit, access, fullEdit, researchDetails);
         }
         JSONObject result = status(200).put("id", animal.getId()).put("version", animal.getVersion())
             .put("editable", editable).put("partial", partial).put("anonymous", viewer == null);
         String section = request.getParameter("section");
-        if (section == null) return profile(animal, visible, access, result, fullEdit, notes);
+        if (section == null) return profile(animal, visible, access, result, fullEdit, researchDetails);
         if ("companions".equals(section))
             return result.put("companions", IndividualSightings.companions(animal, visible, access));
         if ("network".equals(section) || "connections".equals(section)) {
@@ -119,19 +119,22 @@ final class IndividualDetail extends RecordDetail {
     }
 
     private JSONObject profile(MarkedIndividual animal, List<Encounter> visible, IndividualAccess access,
-        JSONObject result, boolean fullEdit, boolean notes) {
+        JSONObject result, boolean fullEdit, boolean researchDetails) {
         String context = access.db.getContext();
         boolean anonymous = access.user == null;
         boolean nicknames = CommonConfiguration.allowNicknames(context);
+        // The individual comment board is shared with everyone who can see
+        // at least one encounter. Only an admin sees it on an empty profile.
+        boolean showComments = access.admin || !visible.isEmpty();
         result.put("displayName", access.name(animal)).put("sex", animal.getSex())
             .put("birth", IndividualEditor.lifeDate(animal, IndividualEditor.BIRTH))
             .put("death", IndividualEditor.lifeDate(animal, IndividualEditor.DEATH))
             .put("allowNicknames", nicknames).put("researcher", access.researcher)
-            .put("showNotes", notes).put("names", names(animal, anonymous, nicknames));
+            .put("showComments", showComments).put("names", names(animal, anonymous, nicknames));
         if (!anonymous) result.put("legacyId", animal.getLegacyIndividualID())
             .put("alternateId", animal.getAlternateID());
-        if (notes) {
-            result.put("comments", animal.getComments());
+        if (showComments) result.put("comments", animal.getComments());
+        if (researchDetails) {
             if (access.edit(animal)) result.put("files", animal.getDataFiles())
                 .put("maxFileMB", CommonConfiguration.getMaxMediaSizeInMegabytes(context));
             List<Project> projects = access.db.getAllProjectsForMarkedIndividual(animal);

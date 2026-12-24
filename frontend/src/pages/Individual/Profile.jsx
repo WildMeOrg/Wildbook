@@ -352,7 +352,7 @@ function Researchers({ researchers }) {
   );
 }
 
-export function AdditionalDetails({ data, openEdit, posted, highlighted }) {
+export function AdditionalDetails({ data, openEdit, highlighted }) {
   const t = useLabels();
   const comment = data.editable && (
     <EditButton
@@ -366,6 +366,7 @@ export function AdditionalDetails({ data, openEdit, posted, highlighted }) {
             {
               name: "comment",
               label: "RECORD_COMMENTS",
+              help: t("IND_COMMENT_AUDIENCE"),
               type: "textarea",
               required: true,
               maxLength: 10000,
@@ -377,7 +378,7 @@ export function AdditionalDetails({ data, openEdit, posted, highlighted }) {
   );
   return (
     <Row className="g-4">
-      {data.properties && (
+      {!data.anonymous && data.properties && (
         <Col lg={6}>
           <Properties
             properties={data.properties}
@@ -387,7 +388,7 @@ export function AdditionalDetails({ data, openEdit, posted, highlighted }) {
           />
         </Col>
       )}
-      {data.files && (
+      {!data.anonymous && data.files && (
         <Col lg={6}>
           <Files data={data} openEdit={openEdit} />
         </Col>
@@ -397,19 +398,15 @@ export function AdditionalDetails({ data, openEdit, posted, highlighted }) {
           <Researchers researchers={data.researchers} />
         </Col>
       )}
-      {(data.showNotes || data.editable) && (
-        <Col lg={6}>
-          {data.showNotes ? (
-            <Comments
-              comments={data.comments === "None" ? "" : data.comments}
-              action={comment}
-            />
-          ) : (
-            <Panel title="RECORD_COMMENTS" icon="lock" action={comment}>
-              <p className="mb-0 text-secondary">{t("IND_RESTRICTED_NOTES")}</p>
-              {posted && <p role="status">{t("IND_COMMENT_SAVED")}</p>}
-            </Panel>
-          )}
+      {data.showComments && (
+        <Col
+          lg={data.anonymous && !data.researchers?.length ? 12 : 6}
+          id="commentBoard"
+        >
+          <Comments
+            comments={data.comments === "None" ? "" : data.comments}
+            action={comment}
+          />
         </Col>
       )}
     </Row>

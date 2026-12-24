@@ -43,7 +43,7 @@ class IndividualDetailTest {
         assertTrue(access.view(animal));
         assertTrue(new IndividualAccess(request, db, null).view(animal));
         assertFalse(access.edit(animal));
-        assertFalse(access.notes(animal));
+        assertFalse(access.researchDetails(animal));
     }
 
     @Test void replacingAnUnlinkedFileRetainsTheOldCopy(@TempDir Path directory) throws Exception {

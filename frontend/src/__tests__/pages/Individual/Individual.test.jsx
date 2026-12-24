@@ -32,7 +32,7 @@ const animal = {
   editable: true,
   researcher: true,
   partial: false,
-  showNotes: true,
+  showComments: true,
   showSamples: true,
   allowNicknames: true,
   sex: "female",
@@ -200,8 +200,40 @@ test("anonymous profiles omit privileged sections and actions", async () => {
   expect(
     screen.queryByRole("button", { name: /Edit |Remove |Add / }),
   ).not.toBeInTheDocument();
+  await tab(messages.MORE_DETAILS);
+  expect(await screen.findByText("Log entry")).toBeVisible();
+  expect(screen.queryByText(messages.IND_FILES)).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Add Comments" }),
+  ).not.toBeInTheDocument();
   await tab("Seen together");
   expect(axios.get).toHaveBeenCalledTimes(1);
+});
+
+test("a guest can follow a comment bookmark with a single public encounter", async () => {
+  show("?number=Old#commentBoard", {
+    ...animal,
+    anonymous: true,
+    editable: false,
+    researcher: false,
+    partial: true,
+    showSamples: false,
+    researchers: [],
+    taxonomy: { editable: false },
+    encounters: [{ id: "public" }],
+  });
+  expect(await screen.findByText("Log entry")).toBeVisible();
+  expect(
+    screen.getByRole("tab", { name: messages.MORE_DETAILS }),
+  ).toHaveAttribute("aria-selected", "true");
+});
+
+test("a partial editor can read comments and sees the audience before posting", async () => {
+  show("?id=isla", { ...animal, partial: true, files: undefined });
+  await tab(messages.MORE_DETAILS);
+  expect(screen.getByText("Log entry")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Add Comments" }));
+  expect(await screen.findByText(messages.IND_COMMENT_AUDIENCE)).toBeVisible();
 });
 
 test("taxonomy editor requires a choice, writes the canonical ID and keeps failed drafts", async () => {

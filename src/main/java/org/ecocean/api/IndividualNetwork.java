@@ -91,7 +91,7 @@ final class IndividualNetwork {
         JSONArray rows = new JSONArray();
         Map<String, JSONObject> partners = new LinkedHashMap<>();
         List<Encounter> visible = new ArrayList<>();
-        boolean showNotes = details && access.notes(animal);
+        boolean showNotes = details && access.researchDetails(animal);
         for (Relationship rel : access.db.getAllRelationshipsReferencing(animal)) {
             String id = partnerId(rel, animal);
             if (!Util.stringExists(id) || id.equals(animal.getId())) continue;
@@ -103,7 +103,7 @@ final class IndividualNetwork {
                 String alternate = peer.getName(MarkedIndividual.NAMES_KEY_ALTERNATEID);
                 return identity(peer, access).put("alternateId", alternate == null ? peer.getAlternateID() : alternate)
                     .put("nickname", CommonConfiguration.allowNicknames(access.db.getContext()) ? peer.getNickName() : null)
-                    .put("showNotes", showNotes && access.notes(peer)).put("editable", access.edit(peer));
+                    .put("showNotes", showNotes && access.researchDetails(peer)).put("editable", access.edit(peer));
             });
             boolean first = animal.getId().equals(firstId(rel));
             rows.put(new JSONObject().put("id", MarkedIndividualInfo.relationshipDatastoreId(rel))
@@ -235,7 +235,7 @@ final class IndividualNetwork {
             for (String field : List.of("type", "group", "role", "partnerRole", "descriptor", "partnerDescriptor")) {
                 if (edit.getString(field).length() > 100) return status(400);
             }
-            if (edit.has("comments") && (!access.notes(animal) || !access.notes(peer))) return status(403);
+            if (edit.has("comments") && (!access.researchDetails(animal) || !access.researchDetails(peer))) return status(403);
             String direction = required(edit, "direction");
             if (!List.of("both", "in", "out").contains(direction)) return status(400);
             boolean first = "out".equals(direction) || ("both".equals(direction) &&

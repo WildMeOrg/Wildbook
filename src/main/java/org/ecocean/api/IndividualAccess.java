@@ -67,7 +67,8 @@ final class IndividualAccess {
         return researcher || (user != null && user.getUsername().equals(enc.getSubmitterID()));
     }
 
-    boolean notes(MarkedIndividual animal) {
+    // Files, project names and relationship notes require the full researcher view.
+    boolean researchDetails(MarkedIndividual animal) {
         return researcher && (admin || (animal.getEncounters() != null &&
             !animal.getEncounters().isEmpty() && animal.getEncounters().stream().allMatch(this::view)));
     }
