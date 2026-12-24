@@ -52,6 +52,31 @@ public class BulkImport extends ApiBase {
         }
     }
 
+    /**
+     * Starting a bulk import takes the researcher or admin role. Deleting one also allows an
+     * orgAdmin, who manages the imports of their organization's members; the per-task check still
+     * applies on top. Reading (GET) takes no role: the per-task checks decide, and pages open to
+     * every logged-in user, such as the encounter search filters, load the caller's own list.
+     */
+    static boolean canCreateImports(User user, Shepherd myShepherd) {
+        return (user != null) && (user.isAdmin(myShepherd) ||
+            user.hasRoleByName("researcher", myShepherd));
+    }
+
+    static boolean canManageImports(User user, Shepherd myShepherd) {
+        return canCreateImports(user, myShepherd) ||
+            ((user != null) && user.hasRoleByName("orgAdmin", myShepherd));
+    }
+
+    private static void writeForbidden(HttpServletResponse response, JSONObject rtn)
+    throws IOException {
+        rtn.put("error", "bulk import requires the researcher or admin role");
+        response.setStatus(403);
+        response.setCharacterEncoding("UTF-8");
+        response.setHeader("Content-Type", "application/json");
+        response.getWriter().write(rtn.toString());
+    }
+
     protected void doGet(HttpServletRequest request, HttpServletResponse response)
     throws ServletException, IOException {
         String context = ServletUtilities.getContext(request);
@@ -201,6 +226,10 @@ public class BulkImport extends ApiBase {
                 response.setStatus(401);
                 response.setHeader("Content-Type", "application/json");
                 response.getWriter().write(rtn.toString()); // success:false, annotationsImported:false
+                return;
+            }
+            if (!canCreateImports(currentUser, myShepherd)) {
+                writeForbidden(response, rtn);
                 return;
             }
             try {
@@ -834,6 +863,10 @@ public class BulkImport extends ApiBase {
         myShepherd.beginDBTransaction();
         try {
             User currentUser = myShepherd.getUser(request);
+            // refused here, before any task is looked up (a missing user keeps its 400)
+            if (currentUser == null) throw new IOException("must provide id and user");
+            if (!canManageImports(currentUser, myShepherd))
+                throw new IOException("user does not have privileges to delete task");
             String uri = request.getRequestURI();
             String[] args = uri.substring(8).split("/");
             if (args.length < 2) throw new ServletException("bad api path");

@@ -2,10 +2,12 @@ import React, { lazy, Suspense } from "react";
 
 import { Routes, Route } from "react-router-dom";
 import NotFound from "./pages/errorPages/NotFound";
+import Forbidden from "./pages/errorPages/Forbidden";
 import AuthenticatedAppHeader from "./components/AuthenticatedAppHeader";
 import Footer from "./components/Footer";
 import LoadingScreen from "./components/LoadingScreen";
 import useGetMe from "./models/auth/users/useGetMe";
+import { canStartBulkImport } from "./utils/bulkImportAccess";
 const HowToPhotograph = lazy(() => import("./pages/HowToPhotograph"));
 const AboutUs = lazy(() => import("./pages/AboutUs"));
 
@@ -45,8 +47,18 @@ export default function AuthenticatedSwitch({
   showHowToPhotograph,
   siteSettingsLoading,
 }) {
-  const { data } = useGetMe();
+  const { data, isLoading } = useGetMe();
   const username = data?.username;
+  const canBulkImport = canStartBulkImport(data?.roles);
+  // the user's roles decide the page; nothing while they load, so a researcher never sees a
+  // 403 flash. If they cannot be loaded, the page shows: the server still refuses an import
+  // the user may not start
+  let bulkImportPage = <BulkImport />;
+  if (Array.isArray(data?.roles)) {
+    bulkImportPage = canBulkImport ? <BulkImport /> : <Forbidden />;
+  } else if (isLoading) {
+    bulkImportPage = null;
+  }
   const avatar =
     data?.imageURL || `${process.env.PUBLIC_URL}/images/Avatar.png`;
   const [header, setHeader] = React.useState(true);
@@ -69,6 +81,7 @@ export default function AuthenticatedSwitch({
           showclassicsubmit={showclassicsubmit}
           showClassicEncounterSearch={showClassicEncounterSearch}
           showHowToPhotograph={showHowToPhotograph}
+          canBulkImport={canBulkImport}
         />
       </div>
 
@@ -111,7 +124,7 @@ export default function AuthenticatedSwitch({
             <Route path="/admin/logs" element={<AdminLogs />} />
             <Route path="/manual-annotation" element={<ManualAnnotation />} />
             <Route path="/edit-annotation" element={<EditAnnotation />} />
-            <Route path="/bulk-import" element={<BulkImport />} />
+            <Route path="/bulk-import" element={bulkImportPage} />
             <Route path="/bulk-import-task" element={<BulkImportTask />} />
             <Route path="/api-access" element={<ApiAccessPage />} />
             <Route path="/login" element={<Login />} />

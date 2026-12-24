@@ -16,6 +16,7 @@ export default function AuthenticatedAppHeader({
   showclassicsubmit,
   showClassicEncounterSearch,
   showHowToPhotograph,
+  canBulkImport,
 }) {
   const { visible } = useContext(FooterVisibilityContext);
 
@@ -79,6 +80,7 @@ export default function AuthenticatedAppHeader({
                   showclassicsubmit={showclassicsubmit}
                   showClassicEncounterSearch={showClassicEncounterSearch}
                   showHowToPhotograph={showHowToPhotograph}
+                  canBulkImport={canBulkImport}
                 />
               </Nav>
               <HeaderQuickSearch />

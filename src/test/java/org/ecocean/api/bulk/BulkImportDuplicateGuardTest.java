@@ -227,6 +227,7 @@ class BulkImportDuplicateGuardTest {
         };
         if (launcher != null) servlet.launcher = launcher;
         User user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn(c.userId);
         when(user.getUsername()).thenReturn("fake-username");
         Occurrence occ = mock(Occurrence.class);
