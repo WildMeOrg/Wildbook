@@ -50,7 +50,13 @@ class OccurrenceSurveyDbTest {
             second.setID("second");
             survey.addSurveyTrack(first);
             survey.addSurveyTrack(second);
-            first.setOccurrences(new ArrayList<>(List.of(new Occurrence("moving"), new Occurrence("staying"))));
+            // This test reopens the PMF to check the stored joins. An indexer
+            // opening a background PM during closePMF can deadlock DataNucleus.
+            Occurrence moving = new Occurrence("moving");
+            Occurrence staying = new Occurrence("staying");
+            moving.setSkipAutoIndexing(true);
+            staying.setSkipAutoIndexing(true);
+            first.setOccurrences(new ArrayList<>(List.of(moving, staying)));
             db.getPM().makePersistent(survey);
             assertTrue(db.commitDBTransactionWithStatus());
         } finally {
@@ -60,6 +66,7 @@ class OccurrenceSurveyDbTest {
         try {
             db.beginDBTransaction();
             Occurrence occ = db.getOccurrence("moving");
+            occ.setSkipAutoIndexing(true);
             JSONObject links = new JSONObject();
             OccurrenceDetail.surveyLinks(links, occ, db);
             assertEquals("first", links.getString("surveyTrackId"));
