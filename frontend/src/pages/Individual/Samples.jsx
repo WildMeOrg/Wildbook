@@ -96,7 +96,9 @@ export default function Samples({ samples, data }) {
       label: "IND_SAMPLE_ID",
       value: (r) => r.sampleId,
       render: (r) => (
-        <a href={encounterUrl(r.encounterId) + "#tissueSamples"}>
+        <a
+          href={`/encounters/biologicalSamples.jsp?number=${encodeURIComponent(r.encounterId)}#tissueSamples`}
+        >
           {r.sampleId}
         </a>
       ),

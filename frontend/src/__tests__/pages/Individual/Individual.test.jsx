@@ -255,6 +255,14 @@ test("sample details load only when selected and preserve alleles, haplotypes an
   await tab(messages.BIOLOGICAL_SAMPLES);
   expect(await screen.findByText("101 / 102")).toBeVisible();
   expect(screen.getByText("B2")).toBeVisible();
+  expect(screen.getByRole("link", { name: "t1" })).toHaveAttribute(
+    "href",
+    "/encounters/biologicalSamples.jsp?number=e1#tissueSamples",
+  );
+  expect(screen.getByRole("link", { name: "e1" })).toHaveAttribute(
+    "href",
+    "/react/encounter?number=e1",
+  );
   expect(
     screen.getByRole("link", { name: messages.IND_GENETIC_SEARCH }),
   ).toHaveAttribute(
