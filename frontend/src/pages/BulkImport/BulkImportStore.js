@@ -77,6 +77,7 @@ const MILLIS_COLUMNS = [
 const PHOTO0 = "Encounter.mediaAsset0";
 const REQUIRED_ERROR = "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD";
 const NO_ISSUES = Object.freeze(mapServerIssues([]));
+const SYNONYM_ERROR = "BULKIMPORT_ERROR_INVALID_SYNONYMFIELDS";
 // a cell error that says a required value is missing: the local string or { id } form, or
 // a server cell carrying a REQUIRED_VALUE issue
 const isRequiredError = (error) =>
@@ -772,6 +773,34 @@ export class BulkImportStore {
 
   get synonymFields() {
     return this._synonymFields;
+  }
+
+  // the synonym groups the sheet has two or more columns of. Checked against the uploaded
+  // headers (rawColumns), so a display-only Encounter.year built from Sighting.* is not a
+  // second date column
+  get synonymConflicts() {
+    const sourceColumns = new Set(this._rawColumns);
+    return this._synonymFields
+      .map((group) => ({
+        group,
+        present: group.filter((col) => sourceColumns.has(col)),
+      }))
+      .filter(({ present }) => present.length > 1);
+  }
+
+  // the uploaded headers that conflict, one list per conflict; a list another one
+  // contains (both years, next to a millis column) is left out
+  get conflictingHeaders() {
+    const lists = this.synonymConflicts.map(({ present }) => present);
+    return lists.filter(
+      (list, i) =>
+        !lists.some(
+          (other, j) =>
+            j !== i &&
+            list.every((col) => other.includes(col)) &&
+            (other.length > list.length || j < i),
+        ),
+    );
   }
 
   get errorPages() {
@@ -2743,21 +2772,23 @@ export class BulkImportStore {
       });
     }
 
-    // synonym columns: checked once against the uploaded headers (rawColumns), so a
-    // display-only Encounter.year built from Sighting.* is not a second date column;
-    // each conflicting column is marked on its display cell in every row
-    const sourceColumns = new Set(this._rawColumns);
-    this._synonymFields.forEach((group) => {
-      const present = group.filter((col) => sourceColumns.has(col));
-      if (present.length < 2) return;
-      const cells = [
-        ...new Set(present.map((col) => this.dateDisplayColumnFor(col) ?? col)),
-      ];
+    // synonym columns: each conflicting column is marked, in every row, on the cell that
+    // shows it (a longitude on its latitude cell). A longitude does not replace the
+    // latitudes' own conflict there; the review step lists every conflict
+    const ctx = this.serverIssueContext;
+    this.synonymConflicts.forEach(({ group, present }) => {
+      const cells = new Map(); // cell -> whether it stands in for a hidden column
+      present.forEach((col) => {
+        const cell = displayColumnFor(col, ctx) ?? col;
+        const standsIn = cell !== col && datePrefixOf(col) === null;
+        cells.set(cell, standsIn && cells.get(cell) !== false);
+      });
       this._rawData.forEach((_, rowIndex) => {
         if (!errors[rowIndex]) errors[rowIndex] = {};
-        cells.forEach((cell) => {
+        cells.forEach((standsIn, cell) => {
+          if (standsIn && errors[rowIndex][cell]?.id === SYNONYM_ERROR) return;
           errors[rowIndex][cell] = {
-            id: "BULKIMPORT_ERROR_INVALID_SYNONYMFIELDS",
+            id: SYNONYM_ERROR,
             values: { list: group.join(", ") },
           };
         });

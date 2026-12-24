@@ -75,6 +75,15 @@ export const BulkImportTableReview = observer(({ store }) => {
         </div>
       )}
 
+      {(store.conflictingHeaders || []).map((headers) => (
+        <div className="text-danger mt-3" key={headers.join()}>
+          <FormattedMessage
+            id="BULKIMPORT_ERROR_INVALID_SYNONYMFIELDS"
+            values={{ list: headers.join(", ") }}
+          />
+        </div>
+      ))}
+
       <EditableDataTable store={store} />
       <ErrorSummaryBar store={store} />
 
