@@ -11,16 +11,28 @@ const BOX_KEYS = [
   "BULKIMPORT_WARNING_IACLASS_NOT_MATCHABLE",
   "BULKIMPORT_UNBOXED_PHOTOS_WARNING",
   "BULK_IMPORT_INSTRUCTIONS_BOXES",
+  "BULK_IMPORT_INSTRUCTIONS_GROUPKEY",
   "BULK_IMPORT_CONTINUE_MODAL_REUPLOAD_SPREADSHEET",
 ];
 
-test.each([
+const SUBMIT_KEYS = [
+  "BULK_IMPORT_ALREADY_SUBMITTED",
+  "BULK_IMPORT_START_NEW_UPLOAD",
+];
+
+const LOCALES = [
   ["en", en],
   ["de", de],
   ["es", es],
   ["fr", fr],
   ["it", it],
-])("%s has every bulk-import box message", (_, messages) => {
+];
+
+test.each(LOCALES)("%s has the already-submitted messages", (_, messages) => {
+  SUBMIT_KEYS.forEach((key) => expect(messages[key]).toBeTruthy());
+});
+
+test.each(LOCALES)("%s has every bulk-import box message", (_, messages) => {
   BOX_KEYS.forEach((key) => expect(messages[key]).toBeTruthy());
   expect(messages.BULKIMPORT_WARNING_IACLASS_NOT_MATCHABLE).toContain(
     "{allowed}",

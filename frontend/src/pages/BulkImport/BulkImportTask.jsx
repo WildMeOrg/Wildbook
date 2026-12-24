@@ -48,6 +48,10 @@ const BulkImportTask = observer(() => {
   const [isSendingToIdentification, setIsSendingToIdentification] =
     useState(false);
   const previousLocationID = task?.matchingLocations || [];
+  const importFailed = task?.status === "failed";
+  const importErrors = Array.isArray(task?.errors)
+    ? task.errors.map((err) => err?.details).filter(Boolean)
+    : [];
   const canSendToIdentification =
     (userRoles?.includes("admin") || userRoles?.includes("researcher")) &&
     !!store.locationIDString &&
@@ -77,10 +81,10 @@ const BulkImportTask = observer(() => {
   }, [store, store.locationOptions.length, previousLocationID?.join?.(",")]);
 
   useEffect(() => {
-    if (error?.message || task?.status === "failed") {
+    if (error?.message || importFailed) {
       setShowError(true);
     }
-  }, [error, task?.status]);
+  }, [error, importFailed]);
 
   if (isLoading) {
     return (
@@ -105,6 +109,11 @@ const BulkImportTask = observer(() => {
         method: "DELETE",
       });
 
+      if (res.status === 409) {
+        throw new Error(
+          intl.formatMessage({ id: "BULK_IMPORT_TASK_DELETE_RUNNING" }),
+        );
+      }
       if (!res.ok) {
         const text = await res.text();
         throw new Error(text || `HTTP ${res.status}`);
@@ -385,21 +394,26 @@ const BulkImportTask = observer(() => {
               // fractional importPercent while in progress — guarding only
               // against `=== 1` here, not any truthy value, otherwise a 30%
               // import renders as a full bar.
+              // A failed import can have reached 100% before it failed.
               const importComplete =
-                task?.importPercent === 1 ||
-                task?.status === "complete" ||
-                task?.iaSummary?.detectionStatus === "complete" ||
-                task?.status === "processing-pipeline";
+                !importFailed &&
+                (task?.importPercent === 1 ||
+                  task?.status === "complete" ||
+                  task?.iaSummary?.detectionStatus === "complete" ||
+                  task?.status === "processing-pipeline");
+              const unfinishedStatus = task?.importPercent
+                ? "in_progress"
+                : "not_started";
               return {
                 title: intl.formatMessage({
                   id: "IMPORT",
                 }),
                 progress: importComplete ? 1 : task?.importPercent || 0,
-                status: importComplete
-                  ? "complete"
-                  : task?.importPercent
-                    ? "in_progress"
-                    : "not_started",
+                status: importFailed
+                  ? "failed"
+                  : importComplete
+                    ? "complete"
+                    : unfinishedStatus,
               };
             })(),
             {
@@ -583,6 +597,8 @@ const BulkImportTask = observer(() => {
                 id="BULK_IMPORT_TASK_SEARCH_NO_MATCH"
                 defaultMessage="No encounters match your search."
               />
+            ) : importFailed ? (
+              <FormattedMessage id="BULK_IMPORT_TASK_ERROR_DEFAULT" />
             ) : undefined
           }
         />
@@ -754,10 +770,17 @@ const BulkImportTask = observer(() => {
       <Modal show={showError} onHide={() => setShowError(false)} centered>
         <Modal.Header closeButton>
           <Modal.Title>
-            <FormattedMessage
-              id="BULK_IMPORT_TASK_ERROR"
-              defaultMessage="Error Loading Bulk Import Task"
-            />
+            {importFailed ? (
+              <FormattedMessage
+                id="BULK_IMPORT_FAILED"
+                defaultMessage="Bulk Import Failed"
+              />
+            ) : (
+              <FormattedMessage
+                id="BULK_IMPORT_TASK_ERROR"
+                defaultMessage="Error Loading Bulk Import Task"
+              />
+            )}
           </Modal.Title>
         </Modal.Header>
         <Modal.Body>
@@ -768,6 +791,13 @@ const BulkImportTask = observer(() => {
                 defaultMessage: "An error occurred while loading the task.",
               })}
           </p>
+          {importFailed && importErrors.length > 0 && (
+            <ul className="text-break">
+              {importErrors.map((details, index) => (
+                <li key={index}>{details}</li>
+              ))}
+            </ul>
+          )}
         </Modal.Body>
         <Modal.Footer>
           <Button variant="secondary" onClick={() => setShowError(false)}>

@@ -3,6 +3,7 @@ import { FormattedMessage } from "react-intl";
 import { BulkImportSetLocation } from "../../../pages/BulkImport/BulkImportSetLocation";
 import BulkImportStore from "../../../pages/BulkImport/BulkImportStore";
 import { renderWithProviders } from "../../../utils/utils";
+import { setSheet } from "../../../__fixtures__/bulkImportSheet";
 
 jest.mock("@flowjs/flow.js", () =>
   jest.fn().mockImplementation(() => ({
@@ -30,7 +31,7 @@ const realStore = (columns, rows) => {
   const store = new BulkImportStore();
   store.setIndexableFields(["Encounter.mediaAsset#.bbox"]);
   store.setColumnsDef(columns);
-  store.setSpreadsheetData(rows);
+  setSheet(store, rows);
   return store;
 };
 

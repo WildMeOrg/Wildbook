@@ -149,6 +149,49 @@ describe("BulkImportTask", () => {
     expect(screen.getByText("Something went wrong")).toBeInTheDocument();
   });
 
+  test("a failed import shows as failed, with the errors saved on the task", async () => {
+    mockUseGetBulkImportTask.mockReturnValue({
+      isLoading: false,
+      task: {
+        id: "12345",
+        status: "failed",
+        importPercent: 1,
+        encounters: [],
+        errors: [{ type: "IMPORT_FAILED", details: "value is too long" }],
+      },
+      error: null,
+      refetch: jest.fn(),
+    });
+
+    renderWithProviders(<BulkImportTask />);
+    expect(await screen.findByText("BULK_IMPORT_FAILED")).toBeInTheDocument();
+    expect(screen.getByText("value is too long")).toBeInTheDocument();
+    expect(
+      screen.getByText("BULK_IMPORT_TASK_STATUS_failed"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("BULK_IMPORT_TASK_STATUS_complete"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("BULK_IMPORT_TASK_STATUS_in_progress"),
+    ).not.toBeInTheDocument();
+  });
+
+  test("a failed import without saved errors still opens the failure modal", async () => {
+    mockUseGetBulkImportTask.mockReturnValue({
+      isLoading: false,
+      task: { id: "12345", status: "failed", importPercent: 0.45 },
+      error: null,
+      refetch: jest.fn(),
+    });
+
+    renderWithProviders(<BulkImportTask />);
+    expect(await screen.findByText("BULK_IMPORT_FAILED")).toBeInTheDocument();
+    expect(
+      screen.getByText("BULK_IMPORT_TASK_STATUS_failed"),
+    ).toBeInTheDocument();
+  });
+
   test("retry button calls refetch", async () => {
     const refetchMock = jest.fn();
     mockUseGetBulkImportTask.mockReturnValue({
@@ -233,6 +276,37 @@ describe("BulkImportTask", () => {
         expect.stringContaining("Failed to delete import task"),
       );
     });
+  });
+
+  test("deleting a running import says it is still running", async () => {
+    window.confirm = jest.fn(() => true);
+    const logged = jest.spyOn(console, "error").mockImplementation(() => {});
+    window.alert = jest.fn();
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: false,
+        status: 409,
+        text: () => Promise.resolve('{"success":false,"statusCode":409}'),
+      }),
+    );
+    mockUseGetBulkImportTask.mockReturnValue({
+      isLoading: false,
+      task: mockTask,
+      error: null,
+    });
+
+    renderWithProviders(<BulkImportTask />);
+    fireEvent.click(screen.getByText("BULK_IMPORT_DELETE_TASK"));
+
+    await waitFor(() => expect(window.alert).toHaveBeenCalledTimes(1));
+    // the mocked intl leaves {error} as is, so read the message from the logged error
+    expect(logged).toHaveBeenCalledWith(
+      "Failed to delete import task:",
+      expect.objectContaining({
+        message: "the import is still running. You can delete it once it ends.",
+      }),
+    );
+    logged.mockRestore();
   });
 
   test("renders table column headers", () => {

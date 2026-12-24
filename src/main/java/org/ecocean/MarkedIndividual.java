@@ -25,6 +25,7 @@ import org.ecocean.servlet.ServletUtilities;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.social.Membership;
 import org.ecocean.social.Relationship;
+import org.ecocean.social.SocialDataConflictException;
 import org.ecocean.social.SocialUnit;
 import org.json.JSONArray;
 
@@ -2933,6 +2934,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     // Need request to record which user did it
     // commits nothing itself: the caller commits the whole merge, or rolls all of it back
     public void mergeIndividual(MarkedIndividual other, String username, Shepherd myShepherd) {
+        // first, since this is what can stop the merge
+        mergeMemberships(other, myShepherd);
         for (Encounter enc : other.getEncounters()) {
             other.removeEncounter(enc);
             enc.setIndividual(this);
@@ -2940,33 +2943,87 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         this.names.merge(other.getNames());
         this.setComments(getMergedComments(other, username));
 
-        ArrayList<Relationship> rels = myShepherd.getAllRelationshipsForMarkedIndividual(
-            other.getIndividualID());
-        if (rels != null && rels.size() > 0) {
-            for (Relationship rel : rels) {
-                if (rel.getMarkedIndividualName1().equals(other.getIndividualID())) {
-                    rel.setIndividual1(this);
-                    rel.setMarkedIndividualName1(this.getIndividualID());
-                } else if (rel.getMarkedIndividualName2().equals(other.getIndividualID())) {
-                    rel.setIndividual2(this);
-                    rel.setMarkedIndividualName2(this.getIndividualID());
-                }
-            }
-        }
-        List<SocialUnit> units = myShepherd.getAllSocialUnitsForMarkedIndividual(other);
-        if (units != null && units.size() > 0) {
-            for (SocialUnit unit : units) {
-                Membership member = unit.getMembershipForMarkedIndividual(other);
-                member.removeMarkedIndividual();
-                member.setMarkedIndividual(this);
-            }
-        }
+        mergeRelationships(other, myShepherd);
         refreshDependentProperties();
         // merge moved every encounter from other -> this (per-encounter hooks already fired via
         // removeEncounter/setIndividual). Enqueue both individuals as a safety net; the indexing
         // queue dedups by id so this does not multiply work.
         this.enqueueAclReindex();
         if (other != null) other.enqueueAclReindex();
+    }
+
+    /**
+     * Moves the other individual's memberships to this one. A social unit only reads the first
+     * membership it finds for an individual, so when both are in the same unit only one can stay:
+     * a matching one is dropped, and a different role or dates stops the merge.
+     */
+    private void mergeMemberships(MarkedIndividual other, Shepherd myShepherd) {
+        List<String> conflicts = new ArrayList<String>();
+
+        for (SocialUnit unit : myShepherd.getAllSocialUnitsForMarkedIndividual(other)) {
+            for (Membership theirs : unit.getMembershipsForMarkedIndividual(other)) {
+                List<Membership> ours = unit.getMembershipsForMarkedIndividual(this);
+                if (ours.isEmpty()) {
+                    theirs.setMarkedIndividual(this);
+                } else if (ours.stream().anyMatch(our -> our.hasSameDetailsAs(theirs))) {
+                    unit.getAllMembers().remove(theirs);
+                    myShepherd.throwAwayMembership(theirs);
+                } else if (!conflicts.contains(unit.getSocialUnitName())) {
+                    conflicts.add(unit.getSocialUnitName());
+                }
+            }
+        }
+        if (!conflicts.isEmpty())
+            throw new SocialDataConflictException("Can't merge " + other.getDisplayName() +
+                    " into " + getDisplayName() +
+                    ": their roles or dates differ in these social units: " +
+                    String.join(", ", conflicts) +
+                    ". Make the memberships match, or remove one, then merge again.");
+        // any that no social unit lists
+        for (Membership left : myShepherd.getAllMembershipsReferencing(other)) {
+            MarkedIndividual member = left.getMarkedIndividual();
+            if (member != null && member.getId().equals(other.getId())) {
+                left.setMarkedIndividual(this);
+            }
+        }
+    }
+
+    /**
+     * Moves the other individual's relationships to this one, dropping those that would tie this
+     * individual to itself or repeat a relationship it already has.
+     */
+    private void mergeRelationships(MarkedIndividual other, Shepherd myShepherd) {
+        List<Relationship> moving = myShepherd.getAllRelationshipsReferencing(other);
+        List<Relationship> kept = myShepherd.getAllRelationshipsReferencing(this);
+
+        kept.removeAll(moving);
+        for (Relationship rel : moving) {
+            MarkedIndividual end1 = mergedEndpoint(rel.getMarkedIndividualName1(),
+                rel.getMarkedIndividual1(), other, myShepherd);
+            MarkedIndividual end2 = mergedEndpoint(rel.getMarkedIndividualName2(),
+                rel.getMarkedIndividual2(), other, myShepherd);
+            if (end1 != null) rel.setIndividual1(end1);
+            if (end2 != null) rel.setIndividual2(end2);
+            boolean withItself = getId().equals(rel.getMarkedIndividualName1()) &&
+                getId().equals(rel.getMarkedIndividualName2());
+            if (withItself || kept.stream().anyMatch(rel::isEquivalentTo)) {
+                myShepherd.getPM().deletePersistent(rel);
+            } else {
+                kept.add(rel);
+            }
+        }
+    }
+
+    // who one end of a relationship should point at once other is merged into this individual, or
+    // null to leave that end alone. editing a relationship used to change the stored id but not
+    // the object, so when they differ the stored id is the one a researcher picked
+    private MarkedIndividual mergedEndpoint(String storedId, MarkedIndividual indiv,
+        MarkedIndividual other, Shepherd myShepherd) {
+        if (other.getId().equals(storedId)) return this;
+        if (indiv == null || !other.getId().equals(indiv.getId())) return null;
+        MarkedIndividual picked = (storedId == null) ? null : myShepherd.getMarkedIndividual(
+            storedId);
+        return (picked == null) ? this : picked;
     }
 
     public String getMergedComments(MarkedIndividual other, HttpServletRequest request,

@@ -165,7 +165,8 @@ public class UploadedFiles {
         AssetStore astore = AssetStore.getDefault(myShepherd);
         if (!AssetStore.isValidImage(file)) {
             System.out.println("UploadedFiles.makeMediaAsset() failed isValidImage() on " + file);
-            throw new ApiException(file.getName() + " is not a valid image file", error);
+            throw new ApiException(file.getName() + " is not a valid image file, or is over " +
+                    (AssetStore.MAX_IMAGE_PIXELS / 1_000_000) + " megapixels", error);
         }
         String sanitizedItemName = ServletUtilities.cleanFileName(file.getName());
         JSONObject sp = astore.createParameters(new File(Encounter.subdir(dirId) + File.separator +
