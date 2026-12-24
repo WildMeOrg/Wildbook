@@ -47,9 +47,7 @@ public final class IndividualFiles {
     }
 
     private static boolean readable(MarkedIndividual animal, IndividualAccess access) {
-        return animal != null && access.researcher && access.edit(animal) && (access.admin ||
-            (animal.getEncounters() != null && !animal.getEncounters().isEmpty() &&
-                animal.getEncounters().stream().allMatch(access::view)));
+        return animal != null && access.notes(animal) && access.edit(animal);
     }
 
     static void download(HttpServletRequest request, HttpServletResponse response) throws IOException {
@@ -139,7 +137,7 @@ public final class IndividualFiles {
             MarkedIndividual animal = db.getMarkedIndividual(id);
             if (animal != null) db.getPM().refresh(animal);
             if (!RecordDetail.catalogEditable(request, db, user) ||
-                !readable(animal, access) || !access.edit(animal)) {
+                !readable(animal, access)) {
                 response.setStatus(403);
                 return;
             }

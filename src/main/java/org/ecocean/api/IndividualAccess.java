@@ -10,8 +10,6 @@ import javax.servlet.http.HttpServletRequest;
 import org.ecocean.Encounter;
 import org.ecocean.MarkedIndividual;
 import org.ecocean.User;
-import org.ecocean.security.Collaboration;
-import org.ecocean.servlet.ServletUtilities;
 import org.ecocean.shepherd.core.Shepherd;
 
 /** Live permissions for one request. Large histories often repeat the same owner and location. */
@@ -22,6 +20,7 @@ final class IndividualAccess {
     final boolean admin;
     final boolean researcher;
     final String project;
+    final RecordGrants grants;
     private final Map<List<String>, Boolean> views = new HashMap<>();
     private final Map<List<String>, Boolean> positions = new HashMap<>();
     private final Map<String, Boolean> edits = new HashMap<>();
@@ -31,6 +30,7 @@ final class IndividualAccess {
         this.request = request;
         this.db = db;
         this.user = user;
+        grants = new RecordGrants(request, db, user);
         admin = user != null && request.isUserInRole("admin");
         researcher = admin || (user != null && request.isUserInRole("researcher"));
         project = RecordDetail.nameKey(user, db);
@@ -40,7 +40,7 @@ final class IndividualAccess {
         if (enc == null) return false;
         if (admin) return true;
         return views.computeIfAbsent(Arrays.asList(enc.getSubmitterID(), enc.getLocationID()),
-            key -> user == null ? enc.isPubliclyReadable() : enc.canUserAccess(request));
+            key -> grants.canView(enc));
     }
 
     // The sighting join returns only the two live fields that determine view permission.
@@ -58,9 +58,9 @@ final class IndividualAccess {
         if (user == null || !view(enc)) return false;
         // The special WDP rule also depends on the particular animal and submitters.
         if ("wdp".equals(request.getRemoteUser()))
-            return ServletUtilities.isUserAuthorizedForEncounter(enc, request, db);
+            return grants.authorized(enc);
         return positions.computeIfAbsent(Arrays.asList(enc.getSubmitterID(), enc.getLocationCode()),
-            key -> ServletUtilities.isUserAuthorizedForEncounter(enc, request, db));
+            key -> grants.authorized(enc));
     }
 
     boolean samples(Encounter enc) {
@@ -75,7 +75,7 @@ final class IndividualAccess {
     boolean edit(Encounter enc) {
         // Same per-owner rule as canUserPartially/FullyEditMarkedIndividual.
         return admin || (researcher && enc != null && edits.computeIfAbsent(enc.getSubmitterID(),
-            owner -> Collaboration.canEditEncounter(enc, request)));
+            grants::canEdit));
     }
 
     List<Encounter> visible(MarkedIndividual animal) {

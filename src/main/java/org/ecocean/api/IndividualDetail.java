@@ -48,7 +48,7 @@ final class IndividualDetail extends RecordDetail {
         IndividualAccess access = new IndividualAccess(request, db, viewer);
         List<Encounter> visible = access.visible(animal);
         if (visible.isEmpty() && !access.view(animal))
-            return denied(viewer, animal.getAllAssignedUsers(), db);
+            return denied(viewer, animal.getAllAssignedUsers(), db, access.grants);
 
         boolean partial = animal.getEncounters() != null && visible.size() < animal.getEncounters().size();
         boolean editable = catalogEditable(request, db, viewer) && access.edit(animal);

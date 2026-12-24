@@ -19,6 +19,8 @@ Guests see publicly readable encounters without locations, laboratory results or
 
 Individual history can contain references to private merges. Only researchers who can view all encounters can read the comment board. Partial editors can post a comment. File access also requires edit rights. Removing a file unlinks it. Uploading a replacement under the same name retains the previous copy. New files are stored under the data directory’s `WEB-INF/individuals` and served through an access-checked download. Existing files remain in their historical locations.
 
+Collaboration states and shared organization memberships are queried once per request as needed. The checks use scalar values because JDO can retain a previous edit grant after another server revokes it. The database tests change the grant and remove each side of an organization membership from an independent connection.
+
 ### Testing this branch
 
 Use an editable test catalog. Sighting links use the classic URL until the sighting migration is also merged.
@@ -32,7 +34,7 @@ Use an editable test catalog. Sighting links use the classic URL until the sight
 Run the focused Java tests with Docker available for Testcontainers.
 
 ```sh
-mvn -Dtest=IndividualDetailTest,MarkedIndividualInfoTest,IndividualSetTaxonomyTest,DetailEncountersTest,KeywordEditReindexesEncounterDbTest test
+mvn -Dtest=IndividualDetailTest,MarkedIndividualInfoTest,IndividualSetTaxonomyTest,DetailEncountersTest,RecordGrantsDbTest,KeywordEditReindexesEncounterDbTest test
 cd frontend
 npx jest --ci --runInBand --coverage=false --testPathPattern 'pages/(RecordDetail|Individual|Encounter/IdentifySectionReview)'
 ```

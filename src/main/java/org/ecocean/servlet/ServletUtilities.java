@@ -489,6 +489,12 @@ public class ServletUtilities {
 
     public static boolean isUserAuthorizedForEncounter(Encounter enc, HttpServletRequest request,
         Shepherd myShepherd) {
+        return isUserAuthorizedForEncounter(enc, request, myShepherd, null);
+    }
+
+    /** The optional live lookup covers both collaboration and organization edit grants. */
+    public static boolean isUserAuthorizedForEncounter(Encounter enc, HttpServletRequest request,
+        Shepherd myShepherd, java.util.function.BooleanSupplier editGrant) {
         boolean isOwner = false;
 
         try {
@@ -506,9 +512,8 @@ public class ServletUtilities {
                     if (enc.getSubmitterID().equals(request.getRemoteUser())) {
                         isOwner = true;
                     }
-                    // if the current user is the orgAdmin for the other user, they can ave
-                    // permission
-                    else if (request.isUserInRole("orgAdmin") &&
+                    // When supplied, editGrant checks live organization membership below.
+                    else if (editGrant == null && request.isUserInRole("orgAdmin") &&
                         myShepherd.getUser(enc.getSubmitterID()) != null) {
                         User encounterOwner = myShepherd.getUser(enc.getSubmitterID());
                         User requester = myShepherd.getUser(request);
@@ -534,7 +539,8 @@ public class ServletUtilities {
                     isOwner = true;
                 }
                 // if the current user is in a collaboration with the Encounter owner
-                if (!isOwner && Collaboration.canEditEncounter(enc, request)) {
+                if (!isOwner && (editGrant == null ? Collaboration.canEditEncounter(enc, request) :
+                    editGrant.getAsBoolean())) {
                     return true;
                 }
                 // allow WDP edit stenella frontalis cit sci encounters
