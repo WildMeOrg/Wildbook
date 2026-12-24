@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { individualUrl } from "../../utils/recordUrls";
 import axios from "axios";
 import { observer } from "mobx-react-lite";
 import { Container } from "react-bootstrap";
@@ -227,7 +228,7 @@ const Encounter = observer(() => {
               <FormattedMessage id="ENCOUNTER" />{" "}
               {store.encounterData?.individualDisplayName ? (
                 <a
-                  href={`/individuals.jsp?id=${store.encounterData.individualId}`}
+                  href={individualUrl(store.encounterData.individualId)}
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{ textDecoration: "none", color: "inherit" }}
@@ -416,7 +417,7 @@ const Encounter = observer(() => {
             <FormattedMessage id="ENCOUNTER" />{" "}
             {store.encounterData?.individualDisplayName ? (
               <a
-                href={`/individuals.jsp?id=${store.encounterData.individualId}`}
+                href={individualUrl(store.encounterData.individualId)}
                 target="_blank"
                 rel="noopener noreferrer"
                 style={{ textDecoration: "none", color: "inherit" }}

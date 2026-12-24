@@ -185,6 +185,7 @@ export function EncounterTable({
   rows,
   extraColumns,
   showLocality = false,
+  showHaplotype = true,
   anonymous = false,
 }) {
   const t = useLabels();
@@ -235,7 +236,9 @@ export function EncounterTable({
     { label: "ALTERNATE_ID", value: (row) => row.otherCatalogNumbers },
     { label: "SEX", value: (row) => sexLabel(row.sex, t) },
     { label: "BEHAVIOR", value: (row) => row.behavior },
-    { label: "RECORD_HAPLOTYPE", value: (row) => row.haplotype },
+    ...(showHaplotype
+      ? [{ label: "RECORD_HAPLOTYPE", value: (row) => row.haplotype }]
+      : []),
   ];
   return (
     <RecordTable

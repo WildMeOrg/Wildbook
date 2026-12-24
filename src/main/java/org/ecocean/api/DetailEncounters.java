@@ -82,7 +82,7 @@ final class DetailEncounters {
     }
 
     static Map<String, JSONObject> indexedRows(List<Encounter> visible, boolean profile) {
-        return indexed(visible, profile ? ROW_FIELDS : ROW_FIELDS + PHOTO_FIELDS);
+        return indexed(visible, ROW_FIELDS + (profile ? ",locationGeoPoint" : PHOTO_FIELDS));
     }
 
     static JSONObject row(Encounter enc, JSONObject source, boolean anonymous) {
@@ -131,19 +131,60 @@ final class DetailEncounters {
         return false;
     }
 
+    // During an index outage look up just the IDs with featured photos. This
+    // avoids walking every animal's media graph to find five ordinary pictures.
+    static Set<String> featuredCandidates(List<Encounter> visible, Map<String, JSONObject> docs,
+        Shepherd db) {
+        Set<String> ids = new HashSet<>();
+        List<String> missing = new ArrayList<>();
+        for (Encounter enc : visible) {
+            JSONObject doc = docs.get(enc.getId());
+            if (doc == null || doc.optJSONArray("mediaAssetKeywords") == null) missing.add(enc.getId());
+            else if (mayHaveProfilePhoto(doc)) ids.add(enc.getId());
+        }
+        if (missing.size() <= 5) ids.addAll(missing);
+        else {
+            for (int start = 0; start < missing.size(); start += BATCH_SIZE) {
+                List<String> batch = missing.subList(start, Math.min(start + BATCH_SIZE, missing.size()));
+                collectFeatured(db, batch, ids, false);
+                collectFeatured(db, batch, ids, true);
+            }
+        }
+        return ids;
+    }
+
+    // Annotation.getMediaAsset falls back to a direct asset on older featureless
+    // annotations. Check both routes. Per-image keywords are still validated below.
+    private static void collectFeatured(Shepherd db, List<String> batch, Set<String> ids, boolean legacy) {
+        String assets = legacy ? "a.mediaAsset" : "a.features.contains(f) && f.asset";
+        javax.jdo.Query query = db.getPM().newQuery(Encounter.class,
+            "ids.contains(catalogNumber) && annotations.contains(a) && " + assets +
+            ".keywords.contains(k) && k.readableName == 'ProfilePhoto'");
+        query.declareVariables("org.ecocean.Annotation a; org.ecocean.Keyword k" +
+            (legacy ? "" : "; org.ecocean.media.Feature f"));
+        query.declareParameters("java.util.Collection ids");
+        query.setResult("distinct catalogNumber");
+        try {
+            ids.addAll((List<String>)query.execute(batch));
+        } finally {
+            query.closeAll();
+        }
+    }
+
     static JSONArray gallery(List<Encounter> visible, Map<String, JSONObject> sources,
         Shepherd db, HttpServletRequest request, boolean profile) {
         if (!profile && (request == null || !request.isUserInRole("researcher")))
             return new JSONArray();
         List<Encounter> candidates = new ArrayList<>(visible);
-        candidates.sort(Comparator.comparing(e -> !mayHaveProfilePhoto(sources.get(e.getId()))));
+        Set<String> featuredIds = profile ? featuredCandidates(visible, sources, db) : new HashSet<>();
+        if (profile) candidates.sort(Comparator.comparing(e -> !featuredIds.contains(e.getId())));
         List<JSONObject> featured = new ArrayList<>();
         List<JSONObject> others = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         int limit = profile ? 5 : Integer.MAX_VALUE;
         for (Encounter enc : candidates) {
             JSONObject doc = sources.get(enc.getId());
-            boolean checkKeywords = mayHaveProfilePhoto(doc);
+            boolean checkKeywords = profile ? featuredIds.contains(enc.getId()) : mayHaveProfilePhoto(doc);
             if (featured.size() >= limit ||
                 (!checkKeywords && featured.size() + others.size() >= limit)) break;
             if (doc != null && doc.optInt("numberMediaAssets", -1) == 0) continue;

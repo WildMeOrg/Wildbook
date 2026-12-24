@@ -1025,8 +1025,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
 
     // Adds any general comments recorded for this MarkedIndividual as a whole.
     @Override public void addComments(String newComments) {
-        System.out.println("addComments called. oldComments=" + comments + " and new comments = " +
-            newComments);
         if (Util.stringExists(comments)) {
             comments += newComments;
         } else {
@@ -3329,7 +3327,9 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     }
 
     public long setVersion() {
-        version = System.currentTimeMillis();
+        // Successive profile/child edits must invalidate the prior revision,
+        // even inside a single millisecond or after a server clock adjustment.
+        version = Math.max(System.currentTimeMillis(), version + 1);
         return version;
     }
 

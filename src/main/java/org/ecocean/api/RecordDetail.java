@@ -25,6 +25,8 @@ abstract class RecordDetail {
     abstract JSONObject process(HttpServletRequest request, Shepherd db, User viewer,
         JSONObject edit);
 
+    void afterCommit(JSONObject result, HttpServletRequest request, Shepherd db) {}
+
     final void handle(HttpServletRequest request, HttpServletResponse response) throws IOException {
         response.setHeader("Cache-Control", "private, no-store");
         response.setCharacterEncoding("UTF-8");
@@ -48,8 +50,17 @@ abstract class RecordDetail {
             } else {
                 JSONObject edit = writing ? ServletUtilities.jsonFromHttpServletRequest(request) : null;
                 result = process(request, db, viewer, edit);
-                if (writing && result.optBoolean("success") && !db.commitDBTransactionWithStatus())
-                    result = status(500);
+                if (writing && result.optBoolean("success")) {
+                    if (!db.commitDBTransactionWithStatus()) result = status(500);
+                    else {
+                        try {
+                            afterCommit(result, request, db);
+                        } catch (RuntimeException notificationFailure) {
+                            // The write already committed. A retry would duplicate it.
+                            notificationFailure.printStackTrace();
+                        }
+                    }
+                }
             }
         } catch (JSONException | IllegalArgumentException invalid) {
             if (!writing) invalid.printStackTrace();

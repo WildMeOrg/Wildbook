@@ -325,7 +325,7 @@ describe.each([
     expect(encounterLink).toHaveTextContent("ENCOUNTER enc /");
     expect(individualLink).toHaveAttribute(
       "href",
-      "/individuals.jsp?id=ind%20%2F%3F%26001",
+      "/react/individual?id=ind%20%2F%3F%26001",
     );
     for (const link of [encounterLink, individualLink]) {
       expect(link).toHaveAttribute("target", "_blank");
@@ -348,7 +348,7 @@ describe.each([
     renderBar({ matchingState, individualId: "ind-001" });
     expect(screen.getByRole("link", { name: "ind-001" })).toHaveAttribute(
       "href",
-      "/individuals.jsp?id=ind-001",
+      "/react/individual?id=ind-001",
     );
     expect(screen.getByTestId(`${prefix}-encounter-link`)).toBeInTheDocument();
   });
@@ -386,7 +386,7 @@ test("preserves the query encounter destination after it becomes identified", ()
   ).toHaveAttribute("href", "/react/encounter?number=enc-001");
   expect(screen.getByRole("link", { name: "Luna" })).toHaveAttribute(
     "href",
-    "/individuals.jsp?id=ind-001",
+    "/react/individual?id=ind-001",
   );
 });
 

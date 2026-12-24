@@ -48,7 +48,7 @@ describe("IdentifySectionReview", () => {
 
     expect(screen.getByRole("link", { name: "Flipper" })).toHaveAttribute(
       "href",
-      "/individuals.jsp?id=one",
+      "/react/individual?id=one",
     );
     expect(screen.getByTestId("val-MATCHED_BY")).toHaveTextContent("auto");
     expect(screen.getByTestId("val-ALTERNATE_ID")).toHaveTextContent("ALT-123");

@@ -612,4 +612,81 @@ class MarkedIndividualInfoTest {
         assertEquals("LargePartner", partnerDisplayName,
             "Relationship partner must be LargePartner");
     }
+
+    // Exercise the real joins and permission checks used by the React projection.
+    // Each test owns a transaction and rolls it back, including fixture changes.
+    @Test void alternateBookmarksAreLiteralAndAmbiguousNamesDoNotPickAnAnimal() {
+        Shepherd db = new Shepherd("context0", props);
+        try {
+            db.beginDBTransaction();
+            String alias = "R%_+?\"26";
+            MarkedIndividual first = db.getMarkedIndividual(mixedIndivId);
+            first.addNameByKey(MarkedIndividual.NAMES_KEY_ALTERNATEID, alias);
+            db.getPM().flush();
+            HttpServletRequest request = mock(HttpServletRequest.class);
+            when(request.getParameter("number")).thenReturn(alias);
+            when(request.getParameter("section")).thenReturn("companions");
+            IndividualDetail handler = new IndividualDetail();
+            assertEquals(first.getId(), handler.process(request, db, null, null).getString("id"));
+            MarkedIndividual second = db.getMarkedIndividual(seededIndivId);
+            second.addNameByKey(MarkedIndividual.NAMES_KEY_ALTERNATEID, alias);
+            db.getPM().flush();
+            assertEquals(404, handler.process(request, db, null, null).getInt("statusCode"));
+        } finally {
+            db.rollbackAndClose();
+        }
+    }
+
+    @Test void detailCountsDistinctReadableSightingsIncludingJoinOnlyImports() {
+        Shepherd db = new Shepherd("context0", props);
+        try {
+            db.beginDBTransaction();
+            MarkedIndividual animal = db.getMarkedIndividual(largeFocalIndivId);
+            for (Encounter enc : animal.getEncounters()) enc.setOccurrenceID(null);
+            db.getPM().flush();
+            HttpServletRequest request = mock(HttpServletRequest.class);
+            when(request.getUserPrincipal()).thenReturn(() -> seededOwnerUsername);
+            when(request.getRemoteUser()).thenReturn(seededOwnerUsername);
+            when(request.isUserInRole("researcher")).thenReturn(true);
+            when(request.getParameter("id")).thenReturn(largeFocalIndivId);
+            when(request.getParameter("section")).thenReturn("companions");
+            JSONObject json = new IndividualDetail().process(request, db, db.getUser(seededOwnerUsername), null);
+            assertEquals(200, json.getInt("statusCode"));
+            org.json.JSONArray peers = json.getJSONArray("companions");
+            assertEquals(2, peers.length());
+            assertFalse(peers.toString().contains("LargeHidden"));
+            for (int i = 0; i < peers.length(); i++)
+                assertEquals(1, peers.getJSONObject(i).getJSONArray("sightings").length());
+        } finally {
+            db.rollbackAndClose();
+        }
+    }
+
+    @Test void publicDetailExcludesPrivateHistoryLocationsAndLabData() throws Exception {
+        Shepherd db = new Shepherd("context0", props);
+        try (MockedConstruction<org.ecocean.OpenSearch> search =
+             mockConstruction(org.ecocean.OpenSearch.class, (mock, ctx) ->
+                when(mock.getRestResponse(any())).thenReturn("{\"docs\":[]}"))) {
+            db.beginDBTransaction();
+            HttpServletRequest request = mock(HttpServletRequest.class);
+            when(request.getParameter("id")).thenReturn(mixedIndivId);
+            IndividualDetail handler = new IndividualDetail();
+            JSONObject json = handler.process(request, db, null, null);
+            assertEquals(200, json.getInt("statusCode"));
+            assertTrue(json.getBoolean("partial"));
+            assertFalse(json.getBoolean("editable"));
+            assertFalse(json.has("files"));
+            assertFalse(json.has("comments"));
+            assertEquals(1, json.getJSONArray("encounters").length());
+            JSONObject enc = json.getJSONArray("encounters").getJSONObject(0);
+            for (String field : java.util.List.of("locationId", "verbatimLocality", "point", "haplotype"))
+                assertFalse(enc.has(field));
+            for (String section : java.util.List.of("network", "connections", "samples")) {
+                when(request.getParameter("section")).thenReturn(section);
+                assertEquals(401, handler.process(request, db, null, null).getInt("statusCode"));
+            }
+        } finally {
+            db.rollbackAndClose();
+        }
+    }
 }

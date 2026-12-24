@@ -9,7 +9,7 @@ export async function patchDetail(endpoint, params, edit) {
   if (!data?.success) throw new Error();
 }
 
-function Field({ field }) {
+export function Field({ field }) {
   const t = useLabels();
   const listId = useId();
   const { label, type = "text", options, suggestions, help, ...attrs } = field;
@@ -173,7 +173,12 @@ export function EditButton({ onClick, add = false, remove = false, context }) {
   );
 }
 
-export function Properties({ properties = [], editable, openEdit }) {
+export function Properties({
+  properties = [],
+  editable,
+  openEdit,
+  highlighted,
+}) {
   const t = useLabels();
   const edit = (entry) =>
     openEdit({
@@ -220,7 +225,11 @@ export function Properties({ properties = [], editable, openEdit }) {
           className="d-flex justify-content-between flex-wrap gap-2 mb-1"
         >
           <div className="text-break">
-            <strong className="me-2">{item.name}</strong>
+            <strong
+              className={item.name === highlighted ? "mark me-2" : "me-2"}
+            >
+              {item.name}
+            </strong>
             {item.value}
           </div>
           {editable && (

@@ -1,0 +1,491 @@
+import React, { useId, useState } from "react";
+import { Button, Form } from "react-bootstrap";
+import usePostHeaderQuickSearch from "../../models/usePostHeaderQuickSearch";
+import {
+  individualUrl,
+  LoadState,
+  useDetail,
+  Panel,
+  sexLabel,
+  useLabels,
+} from "../RecordDetail/RecordLayout";
+import { RecordTable } from "../RecordDetail/RecordTable";
+import { EditButton, Field } from "../RecordDetail/EditDialog";
+import { SightingLink } from "./EncounterHistory";
+import ConnectionDiagram, { directionArrow } from "./ConnectionDiagram";
+
+const animalLink = (p) => (
+  <a title={p.id} href={individualUrl(p.id)}>
+    {p.name || p.id}
+  </a>
+);
+const groupLink = (group) =>
+  group ? (
+    <a href={`/socialUnit.jsp?name=${encodeURIComponent(group)}`}>{group}</a>
+  ) : null;
+const range = (row) =>
+  row.start || row.end ? [row.start || "…", row.end || "…"].join(" – ") : "";
+
+export function SeenTogether({ data, peers, network }) {
+  const t = useLabels();
+  const columns = [
+    { label: "RECORD_INDIVIDUAL", value: (p) => p.name, render: animalLink },
+    {
+      label: "IND_SHARED",
+      value: (p) => p.sightings.length,
+      render: (p) => (
+        <details>
+          <summary>{p.sightings.length}</summary>
+          {p.sightings.map((s) => (
+            <div key={s.id}>
+              <SightingLink id={s.id} researcher={data.researcher} />
+            </div>
+          ))}
+        </details>
+      ),
+    },
+    { label: "SEX", value: (p) => sexLabel(p.sex, t) },
+    ...(!data.anonymous
+      ? [
+          {
+            label: "LOCATION_ID",
+            value: (p) =>
+              [...new Set(p.sightings.flatMap((s) => s.locations))]
+                .sort()
+                .join(", "),
+          },
+        ]
+      : []),
+  ];
+  return (
+    <Panel title="IND_TOGETHER" icon="diagram-3">
+      <p className="text-secondary">{t("IND_SHARED_HELP")}</p>
+      {network.isError && (
+        <p role="alert" className="small">
+          {t("IND_LINKS_ERROR")}{" "}
+          <Button size="sm" variant="link" onClick={() => network.refetch()}>
+            {t("RECORD_RETRY")}
+          </Button>
+        </p>
+      )}
+      <ConnectionDiagram
+        data={data}
+        network={network.data}
+        companions={peers}
+      />
+      <div className="mt-4">
+        <RecordTable
+          title="IND_TOGETHER"
+          rows={peers}
+          columns={columns}
+          sortBy="IND_SHARED"
+          descending
+        />
+      </div>
+    </Panel>
+  );
+}
+
+const dateFields = (item) => [
+  {
+    label: "FILTER_FROM",
+    type: "date",
+    name: "start",
+    defaultValue: item?.start,
+  },
+  { label: "FILTER_TO", type: "date", name: "end", defaultValue: item?.end },
+];
+
+function Memberships({ network, openEdit }) {
+  const t = useLabels();
+  const edit = (item, remove = false) =>
+    openEdit({
+      title: "IND_UNITS",
+      operation: "membership",
+      remove,
+      version: network.version,
+      values: item ? { group: item.group, membershipId: item.id, remove } : {},
+      fields: remove
+        ? []
+        : [
+            {
+              label: "FILTER_SOCIAL_UNIT",
+              name: "group",
+              maxLength: 100,
+              defaultValue: item?.group,
+              readOnly: !!item,
+              required: true,
+            },
+            {
+              label: "GROUP_ROLE",
+              name: "role",
+              maxLength: 128,
+              defaultValue: item?.role,
+              suggestions: network.roles,
+            },
+            ...dateFields(item),
+          ],
+      children: remove ? item.group : null,
+    });
+  const columns = [
+    {
+      label: "FILTER_SOCIAL_UNIT",
+      value: (r) => r.group,
+      render: (r) => groupLink(r.group),
+    },
+    { label: "GROUP_ROLE", value: (r) => r.role },
+    { label: "FILTER_FROM", value: (r) => r.start },
+    { label: "FILTER_TO", value: (r) => r.end },
+    {
+      label: "IND_MEMBERS",
+      value: (r) => r.members.map((m) => m.name).join(" "),
+      render: (r) =>
+        r.members.length > 0 && (
+          <details>
+            <summary>{t("SEE_DETAILS")}</summary>
+            <ul className="ps-3 mb-0">
+              {r.members.map((p, i) => (
+                <li key={i}>
+                  {animalLink(p)} {p.role} {range(p)}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ),
+    },
+  ];
+  if (network.editable)
+    columns.push({
+      label: "RECORD_EDIT",
+      render: (item) => (
+        <>
+          <EditButton context={item.group} onClick={() => edit(item)} />
+          <EditButton
+            remove
+            context={item.group}
+            onClick={() => edit(item, true)}
+          />
+        </>
+      ),
+    });
+  return (
+    <Panel
+      title="IND_UNITS"
+      icon="people"
+      action={
+        network.editable && (
+          <EditButton
+            add
+            context={t("FILTER_SOCIAL_UNIT")}
+            onClick={() => edit()}
+          />
+        )
+      }
+    >
+      <RecordTable
+        title="IND_UNITS"
+        rows={network.memberships}
+        columns={columns}
+        sortBy="FILTER_SOCIAL_UNIT"
+      />
+    </Panel>
+  );
+}
+
+function PartnerPicker({ animalId }) {
+  const t = useLabels();
+  const id = useId();
+  const [text, setText] = useState("");
+  const { searchResults } = usePostHeaderQuickSearch(
+    text.trim().length >= 2 ? text : "",
+  );
+  return (
+    <Form.Group className="mb-3" controlId={id + "-input"}>
+      <Form.Label>{t("IND_PARTNER_ID")}</Form.Label>
+      <Form.Control
+        name="partnerId"
+        required
+        list={id}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        autoComplete="off"
+      />
+      <datalist id={id}>
+        {searchResults
+          .filter((p) => p.id !== animalId)
+          .map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.displayName || p.names?.[0] || p.id}
+            </option>
+          ))}
+      </datalist>
+      <Form.Text>{t("IND_PARTNER_HELP")}</Form.Text>
+    </Form.Group>
+  );
+}
+
+function RelationshipFields({ data, network, item }) {
+  const t = useLabels();
+  const roles = network.roles?.length ? ["", ...network.roles] : undefined;
+  const names = [data.displayName, item?.partner.name || t("IND_PARTNER")];
+  const fields = [
+    {
+      label: "IND_REL_TYPE",
+      name: "type",
+      required: true,
+      options: network.types?.length ? ["", ...network.types] : undefined,
+    },
+    {
+      label: "FILTER_SOCIAL_UNIT",
+      name: "group",
+      suggestions: [...new Set(network.memberships.map((m) => m.group))],
+    },
+    {
+      label: "IND_FOCAL_ROLE",
+      name: "role",
+      options: roles,
+      required: !item || !!item.role,
+    },
+    {
+      label: "IND_PARTNER_ROLE",
+      name: "partnerRole",
+      options: roles,
+      required: !item || !!item.partnerRole,
+    },
+    { label: "IND_FOCAL_DESC", name: "descriptor" },
+    { label: "IND_PARTNER_DESC", name: "partnerDescriptor" },
+    ...dateFields(item),
+  ];
+  return (
+    <>
+      {!item ? (
+        <PartnerPicker animalId={data.id} />
+      ) : (
+        <p>
+          {item.partner.name} ·{" "}
+          <span className="record-id">{item.partner.id}</span>
+        </p>
+      )}
+      <Field
+        field={{
+          label: "IND_DIRECTION",
+          name: "direction",
+          defaultValue: item?.direction || "both",
+          options: ["both", "out", "in"].map((d) => [
+            d,
+            names.join(" " + directionArrow(d) + " "),
+          ]),
+        }}
+      />
+      <div className="row gx-3">
+        {fields.map((field) => (
+          <div className="col-sm-6" key={field.name}>
+            <Field
+              field={{
+                maxLength: 100,
+                ...field,
+                defaultValue: item?.[field.name],
+              }}
+            />
+          </div>
+        ))}
+      </div>
+      {item?.partner.showNotes && (
+        <Field
+          field={{
+            label: "RECORD_COMMENTS",
+            name: "comments",
+            type: "textarea",
+            defaultValue: item.comments,
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function Relationships({ data, network, openEdit }) {
+  const t = useLabels();
+  const edit = (item, remove = false) =>
+    openEdit({
+      title: "IND_RELATIONS",
+      operation: "relationship",
+      version: network.version,
+      remove,
+      values: item
+        ? { partnerId: item.partner.id, relationshipId: item.id, remove }
+        : {},
+      children: remove ? (
+        item.partner.name
+      ) : (
+        <RelationshipFields data={data} network={network} item={item} />
+      ),
+    });
+  const introduction = (r) =>
+    [
+      r.type,
+      r.role || data.displayName,
+      directionArrow(r.direction),
+      r.partnerRole || r.partner.name,
+    ].join(" ");
+  const columns = [
+    {
+      label: "RECORD_INDIVIDUAL",
+      value: (r) => r.partner.name,
+      render: (r) => animalLink(r.partner),
+    },
+    {
+      label: "IND_REL_TYPE",
+      value: introduction,
+      render: (r) => (
+        <>
+          <strong>{r.type}</strong>
+          <div>
+            {r.role || data.displayName} {directionArrow(r.direction)}{" "}
+            {r.partnerRole || r.partner.name}
+          </div>
+          {(r.descriptor || r.partnerDescriptor) && (
+            <div>
+              {[r.descriptor, r.partnerDescriptor].filter(Boolean).join(" · ")}
+            </div>
+          )}
+          {r.comments && (
+            <div className="text-secondary small">{r.comments}</div>
+          )}
+        </>
+      ),
+    },
+    {
+      label: "FILTER_SOCIAL_UNIT",
+      value: (r) => r.group,
+      render: (r) => groupLink(r.group),
+    },
+    { label: "FILTER_FROM", value: (r) => r.start },
+    { label: "FILTER_TO", value: (r) => r.end },
+    { label: "SEX", value: (r) => sexLabel(r.partner.sex, t) },
+    { label: "ALTERNATE_ID", value: (r) => r.partner.alternateId },
+    ...(data.allowNicknames
+      ? [{ label: "IND_NICKNAME", value: (r) => r.partner.nickname }]
+      : []),
+    ...(data.researcher
+      ? [
+          {
+            label: "RECORD_HAPLOTYPE",
+            value: (r) => r.partner.haplotypes?.join(", "),
+          },
+        ]
+      : []),
+  ];
+  if (network.editable)
+    columns.push({
+      label: "RECORD_EDIT",
+      render: (item) =>
+        item.partner.editable ? (
+          <>
+            <EditButton
+              context={item.partner.name}
+              onClick={() => edit(item)}
+            />
+            <EditButton
+              remove
+              context={item.partner.name}
+              onClick={() => edit(item, true)}
+            />
+          </>
+        ) : (
+          t("RECORD_PERMISSION")
+        ),
+    });
+  return (
+    <Panel
+      title="IND_RELATIONS"
+      icon="link-45deg"
+      action={
+        network.editable && (
+          <EditButton add context={t("IND_RELATIONS")} onClick={() => edit()} />
+        )
+      }
+    >
+      <RecordTable
+        title="IND_RELATIONS"
+        rows={network.relationships}
+        columns={columns}
+        sortBy="RECORD_INDIVIDUAL"
+      />
+    </Panel>
+  );
+}
+
+// Follow one visible animal at a time. Each step is independently authorized,
+// without building the whole population graph or inferring kinship across links.
+export function Social({ data, network, openEdit }) {
+  const t = useLabels();
+  const [path, setPath] = useState([]);
+  const focal = { id: data.id, name: data.displayName };
+  const chain = [focal, ...path];
+  const selected = chain[chain.length - 1];
+  const exploration = useDetail(
+    "/api/v3/individuals/info/detail",
+    { id: selected.id, section: "connections" },
+    path.length > 0,
+  );
+  function explore(node) {
+    const index = chain.findIndex((p) => p.id === node.id);
+    setPath(
+      index < 0
+        ? [...path, { id: node.id, name: node.name }]
+        : path.slice(0, index),
+    );
+  }
+  return (
+    <div className="d-grid gap-4 individual-social">
+      <Panel title="IND_SOCIAL" icon="diagram-3">
+        <p className="text-secondary">{t("IND_SOCIAL_HELP")}</p>
+        {path.length > 0 && (
+          <nav
+            aria-label={t("IND_SOCIAL")}
+            className="d-flex align-items-baseline flex-wrap mb-3"
+          >
+            {chain.slice(0, -1).map((node) => (
+              <React.Fragment key={node.id}>
+                <Button
+                  className="record-edit"
+                  variant="link"
+                  onClick={() => explore(node)}
+                >
+                  {node.name}
+                </Button>
+                <span aria-hidden="true" className="text-secondary">
+                  ›
+                </span>
+              </React.Fragment>
+            ))}
+            <span className="ms-2 fw-bold" aria-current="page">
+              {animalLink(selected)}
+            </span>
+          </nav>
+        )}
+        {path.length > 0 && !exploration.isSuccess ? (
+          <LoadState query={exploration} />
+        ) : (
+          <ConnectionDiagram
+            key={selected.id}
+            explore={explore}
+            data={
+              path.length
+                ? { displayName: selected.name, id: selected.id }
+                : data
+            }
+            network={path.length ? exploration.data : network}
+          />
+        )}
+      </Panel>
+      {!path.length && (
+        <>
+          <Relationships network={network} data={data} openEdit={openEdit} />
+          <Memberships network={network} openEdit={openEdit} />
+        </>
+      )}
+    </div>
+  );
+}

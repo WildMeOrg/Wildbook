@@ -1,0 +1,384 @@
+import React from "react";
+import axios from "axios";
+import userEvent from "@testing-library/user-event";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "react-query";
+import { IntlProvider } from "react-intl";
+import messages from "../../../locale/en.json";
+import Individual from "../../../pages/Individual/Individual";
+import { annualCounts } from "../../../pages/Individual/EncounterHistory";
+import { extent, observations } from "../../../pages/Individual/IndividualMap";
+import { nodesFor } from "../../../pages/Individual/ConnectionDiagram";
+
+jest.unmock("react-intl");
+jest.mock("axios");
+jest.mock("../../../SiteSettingsContext", () => ({
+  useSiteSettings: () => ({ data: {} }),
+}));
+
+const api = "/api/v3/individuals/info/detail";
+const animal = {
+  id: "isla",
+  displayName: "Isla",
+  version: 31,
+  success: true,
+  editable: true,
+  researcher: true,
+  partial: false,
+  showNotes: true,
+  showSamples: true,
+  allowNicknames: true,
+  sex: "female",
+  properties: [],
+  photos: [],
+  files: ["tag dates.csv"],
+  names: [{ key: "*", values: ["Isla", "Island"] }],
+  comments: "<p>Log entry</p>",
+  taxonomy: {
+    editable: true,
+    derived: "Orcinus orca",
+    options: [{ value: "Orcinus", label: "Orcinus" }],
+  },
+  encounters: [
+    {
+      id: "e1",
+      date: "2022-02-01",
+      occurrenceId: "s1",
+      point: { lat: 0, lng: 179 },
+    },
+    {
+      id: "e2",
+      date: "2024-02-01",
+      occurrenceId: "s2",
+      point: { lat: 1, lng: -179 },
+    },
+    { id: "e3", date: "2024", occurrenceId: "s2" },
+    { id: "e4" },
+  ],
+};
+const lua = { name: "Lua", id: "p&1", sex: "female", editable: true };
+const peers = [
+  {
+    ...lua,
+    sightings: [
+      { id: "s1", locations: ["Reef"] },
+      { id: "s2", locations: ["Reef"] },
+    ],
+  },
+  {
+    name: "Lagoon",
+    id: "p2",
+    sex: "male",
+    sightings: [{ id: "s1", locations: [] }],
+  },
+];
+const network = {
+  ...animal,
+  roles: ["mother", "calf"],
+  types: ["Family"],
+  relationships: [
+    {
+      id: "9",
+      role: "Mother",
+      partnerRole: "Calf",
+      partner: lua,
+      direction: "in",
+      type: "Family",
+    },
+  ],
+  memberships: [
+    {
+      id: "u1",
+      group: "South",
+      members: [{ name: "Rio", id: "r1", role: "member" }],
+    },
+  ],
+};
+const samples = [
+  {
+    sampleId: "t1",
+    encounterId: "e1",
+    details: { tissue: "Skin" },
+    analyses: [
+      { type: "Microsatellite", loci: [{ name: "a", alleles: [101, 102] }] },
+      { id: "m1", type: "MitochondrialDNA", haplotype: "B2" },
+    ],
+  },
+];
+function show(search = "?id=isla", profile = animal) {
+  axios.get.mockImplementation((_, { params }) =>
+    Promise.resolve({
+      data:
+        {
+          companions: { ...profile, companions: peers },
+          network,
+          connections:
+            params.id === "p&1"
+              ? {
+                  id: lua.id,
+                  success: true,
+                  relationships: [
+                    { type: "Neighbor", partner: { name: "Bay", id: "b1" } },
+                  ],
+                }
+              : network,
+          samples: { ...profile, samples },
+        }[params.section] || profile,
+    }),
+  );
+  return render(
+    <MemoryRouter initialEntries={["/individual" + search]}>
+      <QueryClientProvider client={new QueryClient()}>
+        <IntlProvider locale="en" messages={messages}>
+          <Individual />
+        </IntlProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
+const tab = async (name) =>
+  userEvent.click(await screen.findByRole("tab", { name }));
+beforeEach(() => jest.resetAllMocks());
+
+test("missing identifier sends no request", () => {
+  show("");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    messages.RECORD_MISSING_ID,
+  );
+  expect(axios.get).not.toHaveBeenCalled();
+});
+
+test("legacy numbers resolve before sections and encounter history filters by recorded year", async () => {
+  show("?number=Mi%26a");
+  const links = await screen.findAllByRole("link", { name: "Lua" });
+  expect(links[0]).toHaveAttribute("href", "/react/individual?id=p%261");
+  expect(axios.get.mock.calls[0][1].params).toEqual({ number: "Mi&a" });
+  expect(axios.get.mock.calls[1][1].params).toMatchObject({
+    section: "companions",
+    id: "isla",
+  });
+  expect(axios.get).toHaveBeenCalledTimes(2);
+  expect(
+    screen.getByRole("definition", { name: "Linked sightings" }),
+  ).toHaveTextContent("2");
+  expect(screen.getByRole("button", { name: /2023 · 0/ })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: /2024 · 2/ }));
+  expect(screen.getByRole("link", { name: "e3" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "e1" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /Undated · 1/ }));
+  expect(screen.getByRole("link", { name: "e4" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "e3" })).not.toBeInTheDocument();
+});
+
+test("anonymous profiles omit privileged sections and actions", async () => {
+  show("?id=isla", {
+    ...animal,
+    anonymous: true,
+    editable: false,
+    partial: true,
+    researcher: false,
+    showSamples: false,
+    taxonomy: { editable: false },
+    encounters: [{ id: "public", date: "2020" }],
+  });
+  expect(await screen.findByText(messages.RECORD_PARTIAL)).toBeVisible();
+  expect(screen.queryByRole("tab", { name: "Map" })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("tab", { name: "Social relationships" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByText(messages.BIOLOGICAL_SAMPLES),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: /Edit |Remove |Add / }),
+  ).not.toBeInTheDocument();
+  await tab("Seen together");
+  expect(axios.get).toHaveBeenCalledTimes(1);
+});
+
+test("taxonomy editor requires a choice, writes the canonical ID and keeps failed drafts", async () => {
+  show("?number=Old");
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Taxonomy" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const field = dialog.getByRole("combobox");
+  expect(field).toHaveValue("");
+  fireEvent.change(field, { target: { value: "__FROM_ENCOUNTERS__" } });
+  axios.patch.mockRejectedValue({ response: { status: 409 } });
+  fireEvent.click(dialog.getByText("Save"));
+  expect(await dialog.findByRole("alert")).toHaveTextContent(
+    messages.RECORD_CONFLICT,
+  );
+  expect(axios.patch).toHaveBeenCalledWith(
+    api,
+    { version: 31, operation: "taxonomy", taxonomy: "__FROM_ENCOUNTERS__" },
+    { params: { id: "isla" } },
+  );
+  expect(field).toHaveValue("__FROM_ENCOUNTERS__");
+});
+
+test("name changes identify the prior context and value", async () => {
+  show();
+  axios.patch.mockResolvedValue({ data: { success: true } });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Isla" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(dialog.getByRole("textbox"), { target: { value: "Aster" } });
+  fireEvent.click(dialog.getByText("Save"));
+  await waitFor(() =>
+    expect(axios.patch).toHaveBeenCalledWith(
+      api,
+      expect.objectContaining({
+        operation: "name",
+        key: "*",
+        value: "Aster",
+        oldKey: "*",
+        oldValue: "Isla",
+        version: 31,
+      }),
+      { params: { id: "isla" } },
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+  );
+});
+
+test("sample details load only when selected and preserve alleles, haplotypes and the genetic search", async () => {
+  show();
+  await tab(messages.BIOLOGICAL_SAMPLES);
+  expect(await screen.findByText("101 / 102")).toBeVisible();
+  expect(screen.getByText("B2")).toBeVisible();
+  expect(
+    screen.getByRole("link", { name: messages.IND_GENETIC_SEARCH }),
+  ).toHaveAttribute(
+    "href",
+    "/individualSearch.jsp?individualDistanceSearch=isla",
+  );
+});
+
+test("diagrams distinguish observed companions, direct ties and unit members", async () => {
+  show();
+  await tab("Seen together");
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Lua · 2 sightings/ }),
+  );
+  expect(screen.queryByRole("button", { name: /Rio/ })).not.toBeInTheDocument();
+  await tab("Social relationships");
+  expect(
+    await screen.findByRole("button", { name: /Rio · South/ }),
+  ).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Connections"), {
+    target: { value: "direct" },
+  });
+  expect(
+    screen.queryByRole("button", { name: /Rio · South/ }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByText(/Mother ← Calf/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Edit Lua" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByLabelText(messages.IND_FOCAL_ROLE)).toHaveValue("Mother");
+  expect(dialog.getByLabelText(messages.IND_PARTNER_ROLE)).toHaveValue("Calf");
+});
+
+test("map selects the encounters at a point and retains zero coordinates", async () => {
+  show();
+  await tab("Map");
+  const button = await screen.findByRole("button", { name: "0, 179" });
+  fireEvent.keyDown(button, { key: "Enter" });
+  expect(screen.getByRole("link", { name: "e1" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "e2" })).not.toBeInTheDocument();
+});
+
+test("file removals require confirmation and name the attached file", async () => {
+  show("?id=isla#files");
+  axios.patch.mockResolvedValue({ data: { success: true } });
+  const link = await screen.findByRole("link", { name: "tag dates.csv" });
+  expect(link.href).toContain(
+    "/api/v3/individuals/info/file?id=isla&name=tag+dates.csv",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove tag dates.csv" }));
+  expect(axios.patch).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(await screen.findByRole("dialog")).getByText("Remove"),
+  );
+  expect(axios.patch).toHaveBeenCalledWith(
+    api,
+    { operation: "removeFile", file: "tag dates.csv", version: 31 },
+    { params: { id: "isla" } },
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+  );
+});
+
+test("ambiguous dates break links, incomplete dates and approximate points never imply movement", () => {
+  const row = (date, lng, approximate) => ({
+    date,
+    point: { lat: 0, lng, approximate },
+  });
+  const { groups, edges } = observations([
+    row("2022-01-01", 179),
+    row("2022-01-02", -179),
+    row("2022-01-02", 177),
+    row("2022-01-03", 175),
+    row("2022-03-02", 176, true),
+    row("2022", 177),
+    row("2022-02-31", 177),
+  ]);
+  expect(edges).toHaveLength(0);
+  expect(groups.filter((g) => g.first)).toHaveLength(1);
+  expect(extent(groups)).toMatchObject({ west: 175, east: 181 });
+  expect(annualCounts([{ date: "2020" }, { date: "2022-01" }, {}])).toEqual([
+    { y: 2020, n: 1 },
+    { y: 2021, n: 0 },
+    { y: 2022, n: 1 },
+    { y: null, n: 1 },
+  ]);
+});
+
+test("different animals sharing a name remain separate and membership is never labeled family", () => {
+  const nodes = nodesFor(network, [
+    ...peers,
+    { id: "r1", name: "Lua", sightings: [] },
+  ]);
+  expect(nodes.filter((n) => n.name === "Lua")).toHaveLength(2);
+  expect(nodes.find((n) => n.id === "r1").family).toBe(false);
+});
+
+test("family roles count even when the relationship type comes from a local vocabulary", () => {
+  expect(
+    nodesFor({
+      relationships: [{ ...network.relationships[0], type: "Association" }],
+    })[0].family,
+  ).toBe(true);
+});
+
+test("exploring another animal loads only its connections and returns to the original editor", async () => {
+  show();
+  await tab(messages.IND_SOCIAL);
+  fireEvent.click(await screen.findByRole("button", { name: /Lua · Family/ }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Explore connections for Lua" }),
+  );
+  expect(
+    await screen.findByRole("button", { name: /Bay · Neighbor/ }),
+  ).toBeVisible();
+  expect(axios.get).toHaveBeenCalledWith(
+    api,
+    expect.objectContaining({
+      params: { id: "p&1", section: "connections" },
+    }),
+  );
+  expect(
+    screen.queryByRole("button", { name: "Edit Lua" }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Isla" }));
+  expect(await screen.findByRole("button", { name: "Edit Lua" })).toBeVisible();
+});

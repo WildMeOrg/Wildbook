@@ -16,6 +16,7 @@ const EncounterSearch = lazy(
   () => import("./pages/SearchPages/EncounterSearch"),
 );
 const AdminLogs = lazy(() => import("./pages/AdminLogs"));
+const Individual = lazy(() => import("./pages/Individual/Individual"));
 const ReportEncounter = lazy(
   () => import("./pages/ReportsAndManagamentPages/ReportEncounter"),
 );
@@ -103,6 +104,8 @@ export default function AuthenticatedSwitch({
             <Route path="/about-us" element={<AboutUs />} />
             <Route path="/projects/overview" element={<ProjectList />} />
             <Route path="/home" element={<Home />} />
+            <Route path="/individual" element={<Individual />} />
+            <Route path="/individuals" element={<Individual />} />
             <Route path="/report" element={<ReportEncounter />} />
             <Route path="/reportConfirm" element={<ReportConfirm />} />
             <Route path="/encounter" element={<Encounter />} />

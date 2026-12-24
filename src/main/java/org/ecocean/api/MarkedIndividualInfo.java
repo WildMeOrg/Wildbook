@@ -26,46 +26,50 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class MarkedIndividualInfo extends ApiBase {
-    protected void doGet(HttpServletRequest request, HttpServletResponse response)
+    private static boolean detail(HttpServletRequest request) {
+        return (request.getContextPath() + "/api/v3/individuals/info/detail")
+            .equals(request.getRequestURI());
+    }
+
+    @Override protected void doPatch(HttpServletRequest request, HttpServletResponse response)
     throws ServletException, IOException {
-        String context = ServletUtilities.getContext(request);
-        Shepherd myShepherd = new Shepherd(context);
+        if (detail(request)) new IndividualDetail().handle(request, response);
+        else super.doPatch(request, response);
+    }
 
-        myShepherd.setAction("api.MarkedIndividualInfo.GET");
-        myShepherd.beginDBTransaction();
-
-        User currentUser = myShepherd.getUser(request);
-        if (currentUser == null) {
-            response.setStatus(401);
-            response.setHeader("Content-Type", "application/json");
-            response.getWriter().write("{\"success\": false, \"statusCode\": 401}");
-            myShepherd.rollbackDBTransaction();
-            myShepherd.closeDBTransaction();
+    @Override protected void doGet(HttpServletRequest request, HttpServletResponse response)
+    throws ServletException, IOException {
+        if ((request.getContextPath() + "/api/v3/individuals/info/file").equals(request.getRequestURI())) {
+            IndividualFiles.download(request, response);
             return;
         }
-
-        String uri = request.getRequestURI();
-        String[] args = uri.substring(8).split("/");
-        // eg individuals/info/fubar => args
-        if (args.length < 3) throw new ServletException("Bad path");
-        JSONObject results = new JSONObject("{\"success\": false, \"error\": \"unknown request\"}");
-
+        // Only the detail projection has a public, location-redacted representation.
+        if (detail(request)) {
+            new IndividualDetail().handle(request, response);
+            return;
+        }
+        Shepherd myShepherd = new Shepherd(ServletUtilities.getContext(request));
+        myShepherd.setAction("api.MarkedIndividualInfo.GET");
         try {
-            if (args[0].equals("individuals") && args[1].equals("info")) {
-                if (args[2].equals("next_name")) {
+            myShepherd.beginDBTransaction();
+            User currentUser = myShepherd.getUser(request);
+            JSONObject results;
+            if (currentUser == null) {
+                results = RecordDetail.status(401);
+            } else {
+                String path = request.getRequestURI();
+                if (path.endsWith("/individuals/info/next_name"))
                     results = getNextNames(myShepherd, request, currentUser);
-                } else if (args[2].equals("social-data")) {
+                else if (path.endsWith("/individuals/info/social-data"))
                     results = getSocialData(myShepherd, request, currentUser);
-                }
+                else results = RecordDetail.status(404);
             }
-
             response.setStatus(results.optInt("statusCode", 500));
             response.setCharacterEncoding("UTF-8");
             response.setHeader("Content-Type", "application/json");
             response.getWriter().write(results.toString());
         } finally {
-            myShepherd.rollbackDBTransaction();
-            myShepherd.closeDBTransaction();
+            myShepherd.rollbackAndClose();
         }
     }
 
@@ -297,7 +301,7 @@ public class MarkedIndividualInfo extends ApiBase {
     // getObjectById) already consume this form correctly.
     // Note: relationshipIdRoundTripsThroughGetObjectById confirms the bare-key round-trip, not
     // the full "_id + [OID]" form the edit/remove buttons assemble at call time.
-    private String relationshipDatastoreId(Relationship rel) {
+    static String relationshipDatastoreId(Relationship rel) {
         Object oid = javax.jdo.JDOHelper.getObjectId(rel);
         if (oid == null) return null;
         String s = oid.toString();

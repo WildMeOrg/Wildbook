@@ -186,7 +186,7 @@ public class Relationship implements java.io.Serializable {
     }
 
     public void setRelatedComments(String comments) {
-        if (comments != null) { relatedComments = comments; } else { comments = null; }
+        relatedComments = comments;
     }
 
     public String getRelatedComments() { return relatedComments; }

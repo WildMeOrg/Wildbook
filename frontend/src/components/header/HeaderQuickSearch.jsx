@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { individualUrl } from "../../utils/recordUrls";
 import { Dropdown, FormControl, Spinner } from "react-bootstrap";
 import { FormattedMessage } from "react-intl";
 import usePostHeaderQuickSearch from "../../models/usePostHeaderQuickSearch";
@@ -103,7 +104,7 @@ export default function HeaderQuickSearch() {
                     rel="noopener noreferrer"
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      window.open(`/individuals.jsp?id=${result.id}`);
+                      window.open(individualUrl(result.id));
                     }}
                   >
                     <div

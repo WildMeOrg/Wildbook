@@ -13,6 +13,7 @@ const AboutUs = lazy(() => import("./pages/AboutUs"));
 // Lazy load pages
 const Login = lazy(() => import("./pages/Login"));
 const Unauthorized = lazy(() => import("./pages/errorPages/Unauthorized"));
+const Individual = lazy(() => import("./pages/Individual/Individual"));
 const ReportEncounter = lazy(
   () => import("./pages/ReportsAndManagamentPages/ReportEncounter"),
 );
@@ -82,6 +83,8 @@ export default function UnAuthenticatedSwitch({
               }
             />
 
+            <Route path="/individual" element={<Individual />} />
+            <Route path="/individuals" element={<Individual />} />
             <Route path="/report" element={<ReportEncounter />} />
             <Route path="/reportConfirm" element={<ReportConfirm />} />
             <Route path="/login" element={<Login />} />
