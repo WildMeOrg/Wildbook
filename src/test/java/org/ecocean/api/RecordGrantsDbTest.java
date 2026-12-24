@@ -51,6 +51,27 @@ class RecordGrantsDbTest {
         assertEquals("initialized", RecordGrants.commonGrant("edit_pending", "approved"));
     }
 
+    @Test void classicLinksReadPendingInvitationsInsideTheHeaderTransaction() {
+        Properties props = database();
+        Shepherd db = new Shepherd(CTX, props);
+        try {
+            db.beginDBTransaction();
+            Collaboration pending = new Collaboration("sender", "recipient");
+            db.getPM().makePersistent(pending);
+            Collaboration incomplete = new Collaboration("other", "recipient");
+            incomplete.setState(null);
+            db.getPM().makePersistent(incomplete);
+            db.getPM().flush();
+            HttpServletRequest request = mock(HttpServletRequest.class);
+            when(request.getUserPrincipal()).thenReturn(() -> "recipient");
+            assertTrue(Collaboration.getNotificationsWidgetHtml(request, db).contains(">1</span>"));
+            when(request.getUserPrincipal()).thenReturn(() -> "sender");
+            assertEquals("", Collaboration.getNotificationsWidgetHtml(request, db));
+        } finally {
+            db.rollbackAndClose();
+        }
+    }
+
     @Test void aNewRequestSeesGrantChangesMadeOutsideThisServer() throws Exception {
         Properties props = database();
         Shepherd seed = new Shepherd(CTX, props);

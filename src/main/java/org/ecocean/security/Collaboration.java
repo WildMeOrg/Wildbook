@@ -7,7 +7,6 @@ import org.ecocean.scheduled.ScheduledIndividualMerge;
 import org.ecocean.servlet.importer.ImportTask;
 import org.ecocean.servlet.ServletUtilities;
 import org.ecocean.shepherd.core.Shepherd;
-import org.ecocean.shepherd.core.ShepherdProperties;
 import org.ecocean.social.*;
 
 import javax.jdo.Query;
@@ -366,22 +365,17 @@ public class Collaboration implements java.io.Serializable {
 
     public static String getNotificationsWidgetHtml(HttpServletRequest request,
         Shepherd myShepherd) {
-        String context = "context0";
-
-        context = ServletUtilities.getContext(request);
-        String langCode = ServletUtilities.getLanguageCode(request);
-        Properties collabProps = new Properties();
-        collabProps = ShepherdProperties.getProperties("collaboration.properties", langCode,
-            context);
-        String notif = ""; // collabProps.getProperty("notificationsNone");
+        String notif = "";
         if (request.getUserPrincipal() == null) return notif;
         String username = request.getUserPrincipal().getName();
-        List<Collaboration> collabs = collaborationsForCurrentUser(request);
+        // Read invitations while the header's transaction is still open.
+        // An assumed org-admin grant is never a pending invitation.
         int n = 0;
-        for (Collaboration c : collabs) {
-            if (c.getEditInitiator() != null && !c.getEditInitiator().equals(username) &&
-                (c.getState().equals(STATE_INITIALIZED) ||
-                c.getState().equals(STATE_EDIT_PENDING_PRIV))) n++;
+        for (Collaboration c : persistedCollaborationsForUser(myShepherd, username)) {
+            if (!STATE_INITIALIZED.equals(c.getState()) && !STATE_EDIT_PENDING_PRIV.equals(c.getState()))
+                continue;
+            String initiator = c.getEditInitiator();
+            if (initiator != null && !initiator.equals(username)) n++;
         }
         // make Notifications class to do this outside Collaboration, eeergghh
         try {
