@@ -19,13 +19,13 @@ Guests see publicly readable encounters without locations, laboratory results or
 
 Individual history can contain references to private merges. Only researchers who can view all encounters can read the comment board. Partial editors can post a comment. File access also requires edit rights. Removing a file unlinks it. Uploading a replacement under the same name retains the previous copy. New files are stored under the data directory’s `WEB-INF/individuals` and served through an access-checked download. Existing files remain in their historical locations.
 
-Collaboration states and shared organization memberships are queried once per request as needed. The checks use scalar values because JDO can retain a previous edit grant after another server revokes it. The database tests change the grant and remove each side of an organization membership from an independent connection.
+Collaboration states and shared organization memberships are queried once per request as needed. The checks use scalar values because JDO can retain a previous edit grant after another server revokes it. The database tests change the grant and remove each side of an organization membership from an independent connection. The notification badge and invitation list use the same live query, so a request remains visible after following a link to a classic page.
 
 ### Testing this branch
 
 Use an editable test catalog. Sighting links use the classic URL until the sighting migration is also merged.
 
-1. Check a legacy bookmark and a canonical ID. Verify names, birth and death precision, featured photos, history, biological samples and link destinations.
+1. Check a legacy bookmark and a canonical ID. Verify names, birth and death precision, featured photos and history. In Biological Samples, the sample ID opens the lab record, and the encounter ID opens the React encounter.
 2. Filter the history by year. Select a map point and compare its encounters with the table. Compare direct relationships, shared units and shared sightings for an animal recorded twice at the same sighting.
 3. Check a public profile, a private profile and one with mixed permissions. Compare the available fields as a guest, a view-only collaborator and an editor.
 4. In two windows, try saving a stale draft. With full permissions, upload, download, unlink and replace a data file. Verify the content of the replacement.

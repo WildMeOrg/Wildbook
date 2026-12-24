@@ -1,5 +1,6 @@
 package org.ecocean.servlet;
 
+import org.apache.commons.lang3.StringEscapeUtils;
 import org.ecocean.*;
 import org.ecocean.security.Collaboration;
 
@@ -79,59 +80,28 @@ public class Collaborate extends HttpServlet {
             }
             // get Notifications for User (e.g., after login)
             else if (request.getParameter("getNotifications") != null) {
-                // get new collab invites
-                List<Collaboration> collabs = Collaboration.collaborationsForUser(context,
-                    currentUsername, Collaboration.STATE_INITIALIZED);
-
-                // get edit collab invites
-                List<Collaboration> collabs_edits = Collaboration.collaborationsForUser(context,
-                    currentUsername, Collaboration.STATE_EDIT_PENDING_PRIV);
-
-                collabs.addAll(collabs_edits);
-
-                System.out.println("/Collaborate: inside getNotifications: #collabs = " +
-                    collabs.size() + "collabs = " + collabs);
-                String html = "";
-                for (Collaboration c : collabs) {
-                    System.out.println("/Collaborate: inside collabs list");
-                    String type = "";
-                    String cclass = "";
-                    String id = "";
-                    if (c.getState().equals(Collaboration.STATE_INITIALIZED)) {
-                        type = "view-only";
-                        cclass = "yes";
-                    } else {
-                        type = "edit";
-                        cclass = "edit";
-                        // id="id=\""+c.getId()+"\"";
-                    }
-                    if (!c.getEditInitiator().equals(currentUsername)) { // this user did not initiate
-                        String requesterName = c.getEditInitiator();
-                        User requester = myShepherd.getUser(requesterName);
-                        String reqEmail = (requester != null) ? requester.getEmailAddress() : null;
-                        String emailMessage = "";
-                        if (Util.stringExists(reqEmail)) {
-                            emailMessage = " (" + reqEmail + ") ";
-                        }
-                        System.out.println("COLLABORATE: requester " + requesterName +
-                            " got user " + requester + " and emailMessage " + emailMessage);
-                        html +=
-                            "<div class=\"collaboration-invite-notification\" data-username=\"" +
-                            requesterName + "\">" + requesterName + " (" + type + ")" +
-                            emailMessage + " <input " + id + " class=\"" + cclass +
-                            "\" type=\"button\" value=\"" + props.getProperty("buttonApprove") +
-                            "\" /> <input class=\"no\" type=\"button\" value=\"" +
-                            props.getProperty("buttonDeny") + "\" /></div>";
-                    }
-                } // end for loop
-                if (html.equals("")) {
+                Map<String, String> invitations = Collaboration.incomingInvitations(myShepherd, currentUsername);
+                StringBuilder html = new StringBuilder();
+                for (Map.Entry<String, String> invitation : invitations.entrySet()) {
+                    boolean edit = Collaboration.STATE_EDIT_PENDING_PRIV.equals(invitation.getValue());
+                    User requester = myShepherd.getUser(invitation.getKey());
+                    String email = requester == null ? null : requester.getEmailAddress();
+                    String sender = StringEscapeUtils.escapeHtml4(invitation.getKey());
+                    html.append("<div class=\"collaboration-invite-notification\" data-username=\"")
+                        .append(sender).append("\">").append(sender)
+                        .append(edit ? " (edit)" : " (view-only)");
+                    if (Util.stringExists(email)) html.append(" (").append(StringEscapeUtils.escapeHtml4(email)).append(")");
+                    html.append(" <input class=\"").append(edit ? "edit" : "yes")
+                        .append("\" type=\"button\" value=\"").append(props.getProperty("buttonApprove"))
+                        .append("\" /> <input class=\"no\" type=\"button\" value=\"")
+                        .append(props.getProperty("buttonDeny")).append("\" /></div>");
+                }
+                rtn.put("success", true);
+                if (html.length() == 0) {
                     rtn.put("content",
                         "<label id='no-notifications-label'>" +
                         props.getProperty("notificationsNone") + "</label>");
                 } else {
-                    // we need to find somehow the email of the requester here
-                    System.out.println("COLLABORATE.java: username=" + username +
-                        ", currentUsername=" + currentUsername);
                     rtn.put("content",
                         "<h2>" + props.getProperty("notificationsTitle") + "</h2>" + html);
                 }

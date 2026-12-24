@@ -61,10 +61,16 @@ class RecordGrantsDbTest {
             Collaboration incomplete = new Collaboration("other", "recipient");
             incomplete.setState(null);
             db.getPM().makePersistent(incomplete);
+            Collaboration edit = new Collaboration("recipient", "editor");
+            edit.setState(Collaboration.STATE_EDIT_PENDING_PRIV);
+            edit.setEditInitiator("editor");
+            db.getPM().makePersistent(edit);
             db.getPM().flush();
+            assertEquals(java.util.Map.of("sender", "initialized", "editor", "edit_pending"),
+                Collaboration.incomingInvitations(db, "recipient"));
             HttpServletRequest request = mock(HttpServletRequest.class);
             when(request.getUserPrincipal()).thenReturn(() -> "recipient");
-            assertTrue(Collaboration.getNotificationsWidgetHtml(request, db).contains(">1</span>"));
+            assertTrue(Collaboration.getNotificationsWidgetHtml(request, db).contains(">2</span>"));
             when(request.getUserPrincipal()).thenReturn(() -> "sender");
             assertEquals("", Collaboration.getNotificationsWidgetHtml(request, db));
         } finally {
