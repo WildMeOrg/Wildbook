@@ -363,20 +363,40 @@ public class Collaboration implements java.io.Serializable {
         return null;
     }
 
+    /** Pending invitations received by this user, keyed by the requesting username.
+     * Use the caller's transaction so the badge and popup never read detached grants.
+     */
+    @SuppressWarnings("unchecked")
+    public static Map<String, String> incomingInvitations(Shepherd db, String username) {
+        Map<String, String> invitations = new LinkedHashMap<>();
+        Query query = db.getPM().newQuery(Collaboration.class,
+            "(username1 == :u || username2 == :u) && (state == :view || state == :edit)");
+        try {
+            query.setResult("username1, username2, editInitiator, state");
+            query.setIgnoreCache(true);
+            Collection<Object[]> rows = (Collection<Object[]>)query.execute(
+                username, STATE_INITIALIZED, STATE_EDIT_PENDING_PRIV);
+            for (Object[] row : rows) {
+                String sender = (String)row[2];
+                // Older rows have no editInitiator. The first user sent the invitation.
+                if (!Util.stringExists(sender)) sender = (String)row[0];
+                if (Util.stringExists(sender) && !sender.equals(username) &&
+                    (sender.equals(row[0]) || sender.equals(row[1]))) {
+                    invitations.put(sender, (String)row[3]);
+                }
+            }
+        } finally {
+            query.closeAll();
+        }
+        return invitations;
+    }
+
     public static String getNotificationsWidgetHtml(HttpServletRequest request,
         Shepherd myShepherd) {
         String notif = "";
         if (request.getUserPrincipal() == null) return notif;
         String username = request.getUserPrincipal().getName();
-        // Read invitations while the header's transaction is still open.
-        // An assumed org-admin grant is never a pending invitation.
-        int n = 0;
-        for (Collaboration c : persistedCollaborationsForUser(myShepherd, username)) {
-            if (!STATE_INITIALIZED.equals(c.getState()) && !STATE_EDIT_PENDING_PRIV.equals(c.getState()))
-                continue;
-            String initiator = c.getEditInitiator();
-            if (initiator != null && !initiator.equals(username)) n++;
-        }
+        int n = incomingInvitations(myShepherd, username).size();
         // make Notifications class to do this outside Collaboration, eeergghh
         try {
             ArrayList<ScheduledIndividualMerge> potentialForNotification =

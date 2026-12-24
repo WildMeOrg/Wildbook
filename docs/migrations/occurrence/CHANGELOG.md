@@ -17,7 +17,7 @@ Some imports write only `SURVEYTRACK_OCCURRENCES`. The page resolves a unique tr
 
 The move locks the affected tracks in a stable order. DataNucleus can miss `removeIf` on its managed list, so the handler uses tracked removals. The PostgreSQL test reopens the records after commit and checks both sides of the move, including a sighting that should stay on the original track.
 
-Collaboration states and shared organization memberships are queried once per request as needed. The checks use scalar values because JDO can retain a previous edit grant after another server revokes it. The database tests change the grant and remove each side of an organization membership from an independent connection.
+Collaboration states and shared organization memberships are queried once per request as needed. The checks use scalar values because JDO can retain a previous edit grant after another server revokes it. The database tests change the grant and remove each side of an organization membership from an independent connection. The notification badge and invitation list use the same live query, so a request remains visible after following a link to a classic page.
 
 ### Testing this branch
 
