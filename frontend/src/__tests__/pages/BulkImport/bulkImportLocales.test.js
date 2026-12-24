@@ -20,6 +20,11 @@ const SUBMIT_KEYS = [
   "BULK_IMPORT_START_NEW_UPLOAD",
 ];
 
+const SHEET_KEYS = [
+  "BULK_IMPORT_DRAFT_SHEET_DROPPED",
+  "BULK_IMPORT_NO_DATA_ROWS",
+];
+
 const LOCALES = [
   ["en", en],
   ["de", de],
@@ -39,3 +44,10 @@ test.each(LOCALES)("%s has every bulk-import box message", (_, messages) => {
   );
   expect(messages.BULKIMPORT_UNBOXED_PHOTOS_WARNING).toContain("{count");
 });
+
+test.each(LOCALES)(
+  "%s has the empty and dropped sheet messages",
+  (_, messages) => {
+    SHEET_KEYS.forEach((key) => expect(messages[key]).toBeTruthy());
+  },
+);

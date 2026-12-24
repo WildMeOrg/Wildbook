@@ -140,6 +140,45 @@ test("a draft with images saved while its sheet parsed continues at the spreadsh
   });
 });
 
+test("a draft whose rows no longer line up says why on the upload step", () => {
+  const row = { "Encounter.sex": "male" };
+  localStorage.setItem(
+    "BulkImportStore",
+    JSON.stringify({
+      ...base,
+      columnsDef: ["Encounter.sex"],
+      rawColumns: ["Encounter.sex"],
+      rawData: [row, row, row],
+      spreadsheetData: [row, row],
+    }),
+  );
+  const store = new BulkImportStore();
+  store.fetchAndApplyUploaded = jest.fn();
+  store.setIndexableFields([]);
+  renderWithProviders(
+    <ThemeContext.Provider value={theme}>
+      <BulkImportContinueModal store={store} setRenderMode1={jest.fn()} />
+      <BulkImportSpreadsheet store={store} />
+    </ThemeContext.Provider>,
+  );
+  const notice = () => screen.queryByText(/BULK_IMPORT_DRAFT_SHEET_DROPPED/);
+  expect(notice()).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("CONTINUE"));
+  expect(store.activeStep).toBe(1);
+  expect(notice()).toBeInTheDocument();
+
+  // a new sheet replaces the lost one
+  act(() =>
+    store.setParsedSheet({
+      rawData: [row],
+      rawColumns: ["Encounter.sex"],
+      columnsDef: ["Encounter.sex"],
+      photoSlotsKept: false,
+    }),
+  );
+  expect(notice()).not.toBeInTheDocument();
+});
+
 test("resume waits for site settings, so a current boxed draft keeps its slots", () => {
   const current = {
     ...base,

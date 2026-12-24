@@ -202,6 +202,8 @@ export class BulkImportStore {
   _skipIdentification = false;
   // photo slots stay separate cells (a grouped sheet); never reset by an edit
   _photoSlotsKept = false;
+  // a resumed draft's spreadsheet could not be restored: the upload step says why
+  _draftSheetDropped = false;
   // a CSV's text cells as typed, only where the text differs from the parsed value held in
   // the raw row ({ row: { column: text } }); a grouped row is read with this text
   // (effectiveRow), an ungrouped row with the parsed value. An edit drops the entries of
@@ -1114,10 +1116,22 @@ export class BulkImportStore {
     this._rawColumns = rawColumns;
     this._columnsDef = columnsDef;
     this._photoSlotsKept = photoSlotsKept;
+    this._draftSheetDropped = false;
     this._displayOverrides = {};
     this._spreadsheetUploadProgress = 100;
     this.invalidateValidation();
     this.applyDynamicValidationRules();
+  }
+
+  get draftSheetDropped() {
+    return this._draftSheetDropped;
+  }
+
+  // a parsed sheet that has headers but no row with a value
+  get hasNoDataRows() {
+    return (
+      this._spreadsheetUploadProgress === 100 && this._rawData.length === 0
+    );
   }
 
   setActiveStep(step) {
@@ -1354,6 +1368,7 @@ export class BulkImportStore {
           this.legacyDraftHidesCoordinate(grid)
         ) {
           this.resetSpreadsheet();
+          this._draftSheetDropped = true;
           return true;
         }
         this.migrateLegacyDisplayEdits(grid);
@@ -1474,6 +1489,7 @@ export class BulkImportStore {
       this._displayOverrides = {};
       this._columnsDef = [];
       this._rawColumns = [];
+      this._draftSheetDropped = false;
       this._photoSlotsKept = false;
       this._rawLiteral = {};
       this._worksheetInfo = {
