@@ -199,4 +199,17 @@ describe("BulkImportTableReview", () => {
     expect(screen.queryByText(/BulkValidatorException/)).toBeNull();
     expect(screen.queryByText(/bad year/)).toBeNull();
   });
+
+  test("lists each set of conflicting headers", () => {
+    const store = createMockStore({
+      conflictingHeaders: [
+        ["Encounter.latitude", "Encounter.decimalLatitude"],
+        ["Encounter.longitude", "Encounter.decimalLongitude"],
+      ],
+    });
+    render(<BulkImportTableReview store={store} />);
+    expect(
+      screen.getAllByText("BULKIMPORT_ERROR_INVALID_SYNONYMFIELDS"),
+    ).toHaveLength(2);
+  });
 });
