@@ -22,7 +22,6 @@ import org.ecocean.Util;
 import org.ecocean.datacollection.Instant;
 import org.ecocean.media.MediaAsset;
 import org.ecocean.movement.SurveyTrack;
-import org.ecocean.servlet.ServletUtilities;
 import org.ecocean.shepherd.core.Shepherd;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -42,23 +41,23 @@ final class OccurrenceDetail extends RecordDetail {
         Occurrence occ = db.getOccurrence(number.trim());
         if (occ == null) return status(404);
         if (edit != null) db.getPM().refresh(occ);
-        if (!occ.canUserAccess(request)) return denied(viewer, occ.getAllAssignedUsers(), db);
-
-        // The classic table applies the stricter per-encounter authorization check.
+        RecordGrants grants = new RecordGrants(request, db, viewer);
+        // A sighting owner or an accessible encounter grants access to the
+        // overview. A blank owner on an import must not expose private members.
+        boolean readable = request.isUserInRole("admin") || occ.getEncounters() == null ||
+            occ.getEncounters().isEmpty() || (!User.isUsernameAnonymous(occ.getSubmitterID()) &&
+                grants.canViewOwner(occ.getSubmitterID()));
         List<Encounter> visible = new ArrayList<>();
         if (occ.getEncounters() != null) {
             for (Encounter enc : occ.getEncounters()) {
-                if (enc != null && ServletUtilities.isUserAuthorizedForEncounter(enc, request, db))
-                    visible.add(enc);
+                if (enc == null) continue;
+                if (!readable && grants.canView(enc)) readable = true;
+                // The classic table applies the stricter per-encounter authorization check.
+                if (grants.authorized(enc)) visible.add(enc);
             }
         }
+        if (!readable) return denied(viewer, occ.getAllAssignedUsers(), db, grants);
         boolean partial = occ.getEncounters() != null && visible.size() < occ.getEncounters().size();
-        // Some imports leave the sighting owner blank. That must not make a
-        // sighting consisting entirely of inaccessible encounters public.
-        if (partial && visible.isEmpty() && !request.isUserInRole("admin") &&
-            User.isUsernameAnonymous(occ.getSubmitterID()) &&
-            occ.getEncounters().stream().filter(Objects::nonNull).noneMatch(e -> e.canUserAccess(request)))
-            return denied(viewer, occ.getAllAssignedUsers(), db);
         // isUserAuthorizedForOccurrence permits an admin or one authorized encounter.
         boolean editable = catalogEditable(request, db, viewer) &&
             (request.isUserInRole("admin") || !visible.isEmpty());

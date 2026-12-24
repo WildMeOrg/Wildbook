@@ -18,7 +18,7 @@ import org.ecocean.OpenSearch;
 import org.ecocean.Survey;
 import org.ecocean.User;
 import org.ecocean.movement.SurveyTrack;
-import org.ecocean.servlet.ServletUtilities;
+import org.ecocean.security.Collaboration;
 import org.ecocean.shepherd.core.Shepherd;
 import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,7 +47,6 @@ class OccurrenceDetailTest {
         when(db.getContext()).thenReturn("context0");
         when(request.getParameter("number")).thenReturn("sighting");
         when(db.getOccurrence("sighting")).thenReturn(occ);
-        doReturn(true).when(occ).canUserAccess(request);
     }
 
     @Test void roleAndIdentifierChecksPrecedeDataLoading() {
@@ -70,14 +69,18 @@ class OccurrenceDetailTest {
         when(allowed.getTaxonomyString()).thenReturn("Orcinus orca");
         Encounter hidden = mock(Encounter.class);
         when(hidden.getId()).thenReturn("hidden");
+        when(allowed.getSubmitterID()).thenReturn("owner");
+        when(hidden.getSubmitterID()).thenReturn("private");
         occ.setEncounters(new ArrayList<>(List.of(allowed, hidden)));
+        javax.jdo.Query grants = mock(javax.jdo.Query.class);
+        when(pm.newQuery(eq(Collaboration.class), anyString())).thenReturn(grants);
+        when(grants.execute("owner")).thenReturn(List.of());
         try (MockedStatic<CommonConfiguration> config = mockStatic(CommonConfiguration.class);
-             MockedStatic<ServletUtilities> auth = mockStatic(ServletUtilities.class);
              MockedConstruction<OpenSearch> os = mockConstruction(OpenSearch.class, (mock, ctx) ->
                  when(mock.getRestResponse(any())).thenReturn("{\"docs\":[]}"))) {
             config.when(() -> CommonConfiguration.isCatalogEditable("context0")).thenReturn(true);
-            auth.when(() -> ServletUtilities.isUserAuthorizedForEncounter(allowed, request, db))
-                .thenReturn(true);
+            config.when(() -> CommonConfiguration.getProperty("collaborationSecurityEnabled", "context0"))
+                .thenReturn("true");
             JSONObject result = api.process(request, db, viewer, null);
             assertTrue(result.getBoolean("partial"));
             assertTrue(result.getBoolean("editable"));
@@ -87,10 +90,10 @@ class OccurrenceDetailTest {
             verify(hidden, never()).getMedia();
             JSONObject update = new JSONObject().put("version", occ.getVersion()).put("operation", "survey");
             assertEquals(403, api.process(request, db, viewer, update).getInt("statusCode"));
-            auth.when(() -> ServletUtilities.isUserAuthorizedForEncounter(allowed, request, db))
-                .thenReturn(false);
+            when(allowed.getSubmitterID()).thenReturn("peer");
             assertEquals(403, api.process(request, db, viewer, null).getInt("statusCode"));
-            when(allowed.canUserAccess(request)).thenReturn(true);
+            when(grants.execute("owner")).thenReturn(
+                List.<Object[]>of(new Object[] { "owner", "peer", Collaboration.STATE_APPROVED }));
             assertTrue(api.process(request, db, viewer, null).getBoolean("partial"));
             assertEquals(403, api.process(request, db, viewer, update.put("operation","property"))
                 .getInt("statusCode"));

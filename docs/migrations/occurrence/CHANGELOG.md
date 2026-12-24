@@ -17,6 +17,8 @@ Some imports write only `SURVEYTRACK_OCCURRENCES`. The page resolves a unique tr
 
 The move locks the affected tracks in a stable order. DataNucleus can miss `removeIf` on its managed list, so the handler uses tracked removals. The PostgreSQL test reopens the records after commit and checks both sides of the move, including a sighting that should stay on the original track.
 
+Collaboration states and shared organization memberships are queried once per request as needed. The checks use scalar values because JDO can retain a previous edit grant after another server revokes it. The database tests change the grant and remove each side of an organization membership from an independent connection.
+
 ### Testing this branch
 
 Use a test catalog with editable records. The branch can be tested independently. Its individual links continue to use the classic URL until the individual branch is merged.
@@ -29,7 +31,7 @@ Use a test catalog with editable records. The branch can be tested independently
 Run the focused Java tests with Docker available for Testcontainers.
 
 ```sh
-mvn -Dtest=OccurrenceDetailTest,OccurrenceSurveyDbTest,DetailEncountersTest,KeywordEditReindexesEncounterDbTest test
+mvn -Dtest=OccurrenceDetailTest,OccurrenceSurveyDbTest,DetailEncountersTest,RecordGrantsDbTest,KeywordEditReindexesEncounterDbTest test
 cd frontend
 npx jest --ci --runInBand --coverage=false --testPathPattern 'pages/(RecordDetail|Occurrence|Encounter/IdentifySectionReview)'
 ```

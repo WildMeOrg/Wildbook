@@ -2,7 +2,6 @@ package org.ecocean.api;
 
 import java.io.IOException;
 import java.util.Collection;
-import java.util.List;
 import java.util.LinkedHashSet;
 
 import javax.servlet.http.HttpServletRequest;
@@ -13,7 +12,6 @@ import org.ecocean.CommonConfiguration;
 import org.ecocean.Project;
 import org.ecocean.User;
 import org.ecocean.Util;
-import org.ecocean.security.Collaboration;
 import org.ecocean.servlet.ServletUtilities;
 import org.ecocean.shepherd.core.Shepherd;
 import org.json.JSONArray;
@@ -89,19 +87,17 @@ abstract class RecordDetail {
             CommonConfiguration.isCatalogEditable(db.getContext());
     }
 
-    static JSONObject denied(User viewer, Collection<String> owners, Shepherd db) {
+    static JSONObject denied(User viewer, Collection<String> owners, Shepherd db, RecordGrants grants) {
         if (viewer == null) return status(401);
         JSONArray contacts = new JSONArray();
         if (owners == null || owners.isEmpty()) return status(403).put("contacts", contacts);
-        List<Collaboration> collaborations = Collaboration.collaborationsForUser(db, viewer.getUsername());
         for (String name : new LinkedHashSet<>(owners)) {
             if (!Util.stringExists(name) || name.equals(viewer.getUsername())) continue;
             User owner = db.getUser(name);
             if (owner == null) continue;
-            Collaboration existing = Collaboration.findCollaborationWithUser(name, collaborations);
             contacts.put(new JSONObject().put("username", name)
                 .put("displayName", owner.getDisplayName())
-                .put("state", existing == null ? null : existing.getState()));
+                .put("state", grants.state(name)));
         }
         return status(403).put("contacts", contacts);
     }
