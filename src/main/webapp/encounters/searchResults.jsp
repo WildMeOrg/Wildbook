@@ -4,10 +4,7 @@
          org.ecocean.servlet.ServletUtilities, java.io.File,
          java.io.FileOutputStream, java.io.OutputStreamWriter,
          java.util.*, org.datanucleus.api.rest.orgjson.JSONArray,
-         org.json.JSONObject, org.datanucleus.api.rest.RESTUtils,
-         org.datanucleus.api.jdo.JDOPersistenceManager,
-         java.nio.charset.StandardCharsets,
-         java.net.URLEncoder " %>
+         javax.jdo.Query" %>
 <%@ page import="org.ecocean.shepherd.core.Shepherd" %>
 <%@ page import="org.ecocean.shepherd.core.ShepherdProperties" %>
 
@@ -39,26 +36,6 @@ context=ServletUtilities.getContext(request);
 
   Shepherd myShepherd = new Shepherd(context);
   myShepherd.setAction("searchResults.jsp");
-  String[] projectIds = null;
-  int projectIdCount = 0;
-  if(Util.isUUID(request.getParameter("projectId"))){
-    projectIds = request.getParameterValues("projectId");
-    if(projectIds!=null){
-      projectIdCount = projectIds.length;
-    }
-  }
-
-  String useProjectContext = "false";
-  if (Util.stringExists(request.getUserPrincipal().getName())) {
-	  User user = myShepherd.getUser(request.getUserPrincipal().getName());
-	  String projectUUID = user.getProjectIdForPreferredContext();
-	  if (Util.stringExists(projectUUID)) {
-		  useProjectContext = "true";
-	  }
-  }
-
-
-
   //Vector rEncounters = new Vector();
 
   //myShepherd.beginDBTransaction();
@@ -131,26 +108,32 @@ if(request.getQueryString()!=null){queryString=request.getQueryString();}
 <p><%=encprops.getProperty("belowMatches")%></p>
 
 <script type="text/javascript">
-  let uniqueTracker = [];
-  let projIdCallCounter = 0;
-  let maxLoops = 0;
-
 	var needIAStatus = false;
 
 <%
-	String encsJson = "false";
-
-
 StringBuffer prettyPrint=new StringBuffer("");
 
 Map<String,Object> paramMap = new HashMap<String, Object>();
 
 String filter=EncounterQueryProcessor.queryStringBuilder(request, prettyPrint, paramMap);
 
+// run the search here and print one fixed-field row per encounter
+myShepherd.beginDBTransaction();
+myShepherd.getPM().getFetchPlan().setGroup("searchResults");
+Query encQuery = myShepherd.getPM().newQuery(filter);
+JSONArray rows = null;
+try {
+	// a failed search is an error, not an empty table
+	rows = Encounter.searchResultsJson(((Collection<Encounter>)encQuery.executeWithMap(paramMap)).iterator(), request, myShepherd);
+} finally {
+	encQuery.closeAll();
+}
+// "<" is escaped so that no value can end this script block
+String encsJson = rows.toString().replace("<", "\\u003c");
+
 %>
 
 var searchResults = <%=encsJson%>;
-var jdoql = '<%= URLEncoder.encode(filter,StandardCharsets.UTF_8.toString()) %>';
 
 $(document).keydown(function(k) {
 	if ((k.which == 38) || (k.which == 40) || (k.which == 33) || (k.which == 34)) k.preventDefault();
@@ -166,7 +149,8 @@ var colDefn = [
 	{
 		key: 'individualID',
 		label: '<%=encprops.getProperty("ID")%>',
-		value: _colIndLink,
+		value: _colIndividual,  // plain text, which the filter searches
+		html: _colIndLink,
 		sortValue: function(o) { return o.get("displayName"); },
 	},
 	{
@@ -181,7 +165,8 @@ var colDefn = [
 // 	},
   {
     key: 'otherCatalogNumbers',
-    label: '<%=encprops.getProperty("alternateID")%>'//'Alternate ID',
+    label: '<%=encprops.getProperty("alternateID")%>',//'Alternate ID',
+    value: _notUndefined('otherCatalogNumbers'),
   },
 	{
 		key: 'date',
@@ -431,7 +416,8 @@ function show() {
 		$('#results-table tbody tr')[i].title = title;
 		$('#results-table tbody tr')[i].setAttribute('data-id', searchResults[results[i]].id);
 		for (var c = 0 ; c < colDefn.length ; c++) {
-			$('#results-table tbody tr')[i].children[c].innerHTML = '<div>' + sTable.values[results[i]][c] + '</div>';
+			var html = colDefn[c].html ? colDefn[c].html(searchResults[results[i]]) : _.escape(sTable.values[results[i]][c]);
+			$('#results-table tbody tr')[i].children[c].innerHTML = '<div>' + html + '</div>';
 		}
 	}
 	if (results.length < howMany) {
@@ -528,44 +514,13 @@ function tableUp() {
 
 
 ////////
-var encs;
 $(document).ready( function() {
-
 	wildbook.init(function() {
-		let useProjectContext = "<%=useProjectContext%>";
-		encs = new wildbook.Collection.Encounters();
-		encs.fetch({
-/*
-			// h/t http://stackoverflow.com/questions/9797970/backbone-js-progress-bar-while-fetching-collection
-			xhr: function() {
-				var xhr = $.ajaxSettings.xhr();
-				xhr.onprogress = fetchProgress;
-				return xhr;
-			},
-*/
-			useProjectContext: useProjectContext,
-			fetch: "searchResults",
-			noDecorate: true,
-			jdoql: jdoql,
-			success: function() {
-        searchResults = encs.models;
-		//populateWithProjectIds();
+		searchResults = new wildbook.Collection.Encounters(searchResults).models;
 		doTable();
-      },
-		});
 	});
-  // $('#results-table').change(function(){
-  //   console.log("results table changed");
-  //   _projectId();
-  // });
 });
 
-
-function fetchProgress(ev) {
-	if (!ev.lengthComputable) return;
-	var percent = ev.loaded / ev.total;
-console.info(percent);
-}
 
 // a functor!
 function _notUndefined(fieldName) {
@@ -582,16 +537,6 @@ function _notUndefinedValue(obj, fieldName) {
     return o.get(fieldName);
   }
   return _helperFunc(obj);
-}
-
-
-function _colIndividual(o) {
-	//var i = '<b><a target="_new" href="individuals.jsp?number=' + o.individualID + '">' + o.individualID + '</a></b> ';
-	var i = '<b>' + o.individualID + '</b> ';
-	if (!extra[o.individualID]) return i;
-	i += (extra[o.individualID].firstIdent || '') + ' <i>';
-	i += (extra[o.individualID].genusSpecies || '') + '</i>';
-	return i;
 }
 
 
@@ -626,97 +571,6 @@ function _occurrenceID(o) {
 	if (!o.get('occurrenceID')) return '';
 	return o.get('occurrenceID');
 }
-
-// function _projectId(o){
-//   if (!o.attributes.individual.incrementalIds) return '';
-//   console.log(o.attributes.individual.incrementalIds.join(', '));
-// 	return o.attributes.individual.incrementalIds.join(', ');
-// }
-
-// function populateWithProjectIds(){
-//   let projIdCount = parseInt('<%= projectIdCount %>');
-//   if(projIdCount<1){
-//     doTable();
-//   }else{
-//     if(projIdCount){
-//       maxLoops = searchResults.length * projIdCount;
-//     }
-//     for (let i = 0 ; i < searchResults.length ; i++) {
-//       let currentSearchResult = searchResults[i];
-//       let encId = currentSearchResult.id;
-//       let indId = currentSearchResult.attributes.individual.individualID;
-//       let ajaxJson = {}
-//       let projIdPrefix = '';
-//         <%
-//         if(projectIds!= null && projectIds.length>0){
-//           for(int j=0; j<projectIds.length; j++){
-//             Project currentProj = myShepherd.getProjectByUuid(projectIds[j]);
-//             String currentProjIdPrefix = currentProj.getProjectIdPrefix();
-//             %>
-//             projIdPrefix = 'needs replacement with reference to current prefix';
-//             // console.log("got here c and projIdPrefix is: " + projIdPrefix);
-//             ajaxJson['projectIdPrefix'] = projIdPrefix;
-//             ajaxJson['individualIds'] = [];
-//             if(indId){
-//               ajaxJson['individualIds'].push({indId: indId});
-//             }
-//             doAjaxCall(encId, ajaxJson, maxLoops, i);
-//             <%
-//           } //end for of project IDs
-//         } // end if for projectIds
-//         %>
-//       }
-//   }
-// }
-
-// function doAjaxCall(encId, requestJson, maxLoops, indexOfSearchResults){
-//   $.ajax({
-//       url: wildbookGlobals.baseUrl + '../ProjectGet',
-//       type: 'POST',
-//       data: JSON.stringify(requestJson),
-//       dataType: 'json',
-//       contentType: 'application/json',
-//       success: function(data) {
-//         if(data){
-//           if(data.incrementalIdArr && data.incrementalIdArr.length>0){
-//             for(let i=0; i< data.incrementalIdArr.length; i++){
-//               projIdCallCounter ++;
-//               let currentIncrementalId = data.incrementalIdArr[i].projectIncrementalId;
-//               if(currentIncrementalId){
-//                 let counter = 0;
-//                 uniqueTracker.forEach(entry => {
-//                   if (entry.encId === encId && entry.incrementalId === currentIncrementalId){
-//                     counter ++;
-//                   }
-//                 });
-//                 if(counter <1){ //this encounter ID + incremental ID combo hasn't been seen before
-//                   if(searchResults[indexOfSearchResults].attributes.individual.incrementalIds){
-//                     searchResults[indexOfSearchResults].attributes.individual.incrementalIds.push(currentIncrementalId);
-//                   }else{
-//                     searchResults[indexOfSearchResults].attributes.individual.incrementalIds = [currentIncrementalId];
-//                   }
-//                 }
-//               }
-//             }
-//             if(maxLoops == projIdCallCounter){
-//               doTable();
-//             }
-//           }else{
-//             //no incrementalIdArr structure in data returned, but the counter should increment anyway
-//             projIdCallCounter ++;
-
-//             //handle edge case where last entry in searchResults doesn't have incrementalIdArr structure in data returned
-//             if(maxLoops == projIdCallCounter){
-//               doTable();
-//             }
-//           }
-//         }
-//       },
-//       error: function(x,y,z) {
-//           console.warn('%o %o %o', x, y, z);
-//       }
-//   });
-// }
 
 function _colRowNum(o) {
 	return o._rowNum;
@@ -758,58 +612,11 @@ function _textExtraction(n) {
 
 
 
-var tableContents = document.createDocumentFragment();
-
-function xdoTable() {
-	resultsTable = new pageableTable({
-		columns: colDefn,
-		tableElement: $('#results-table'),
-		sliderElement: $('#results-slider'),
-		tablesorterOpts: {
-			headers: { 0: {sorter: false} },
-			textExtraction: _textExtraction,
-		},
-	});
-
-	resultsTable.tableInit();
-
-	encs = new wildbook.Collection.Encounters();
-	var addedCount = 0;
-	encs.on('add', function(o) {
-		var row = resultsTable.tableCreateRow(o);
-		row.click(function() { var w = window.open('encounter.jsp?number=' + row.data('id'), '_blank'); w.focus(); });
-		row.addClass('clickable');
-		row.appendTo(tableContents);
-		addedCount++;
-/*
-		var percentage = Math.floor(addedCount / searchResults.length * 100);
-console.log(percentage);
-$('#progress').html(percentage);
-*/
-		if (addedCount >= searchResults.length) {
-			$('#results-table').append(tableContents);
-		}
-	});
-
-	_.each(searchResults, function(o) {
-//console.log(o);
-		encs.add(new wildbook.Model.Encounter(o));
-	});
-	$('#progress').remove();
-	resultsTable.tableShow();
-
-/*
-	encs.fetch({
-		//fields: { individualID: 'newMatch' },
-		success: function() {
-			$('#progress').remove();
-			resultsTable.tableShow();
-		}
-	});
-*/
-
+function _colIndividual(o) {
+	var iid = o.get('individualID');
+	if (!iid || (iid == 'Unknown') || (iid == 'Unassigned')) return 'Unassigned';
+	return (o.get('displayName') || '') + ' ' + iid;
 }
-
 
 function _colIndLink(o) {
 	var iid = o.get('individualID');
@@ -817,7 +624,7 @@ function _colIndLink(o) {
 	//if (!iid || (iid == 'Unknown') || (iid == 'Unassigned')) return '<a onClick="return justA(event);" class="pt-vm-button" target="_blank" href="encounterVM.jsp?number=' + o.id + '">Visual Matcher</a><span class="unassigned">Unassigned</span>';
 //
 //
-	return '<a target="_blank" onClick="return justA(event);" title="Individual ID: ' + iid + '" href="../individuals.jsp?number=' + iid + '">' + o.get("displayName") + '</a>';
+	return '<a target="_blank" onClick="return justA(event);" title="Individual ID: ' + _.escape(iid) + '" href="../individuals.jsp?number=' + encodeURIComponent(iid) + '">' + _.escape(o.get("displayName") || iid) + '</a>';
 }
 
 
@@ -1129,7 +936,6 @@ console.log(t);
         %>
       </p>
       <%
-        myShepherd.beginDBTransaction();
       %>
       <p><strong><%=encprops.getProperty("totalEncounters")%>
       </strong>: <%=(myShepherd.getNumEncounters() + (myShepherd.getNumUnidentifiableEncounters()))%>
@@ -1163,7 +969,10 @@ console.log(t);
 
 <%
   }
-  catch(Exception e){e.printStackTrace();}
+  catch(Exception e){
+	  e.printStackTrace();
+	  out.println("</script><p class=\"caption\">The search could not be completed.</p>");
+  }
   finally{
 	  myShepherd.rollbackDBTransaction();
 	  myShepherd.closeDBTransaction();

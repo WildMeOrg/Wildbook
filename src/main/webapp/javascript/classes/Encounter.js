@@ -8,13 +8,6 @@ wildbook.Model.Encounter = wildbook.Model.BaseClass.extend({
 		images: 'MediaAssets',
 	},
 
-	// this allows calls to the enc rest api to use the lightweight rest server
-	url: function() {
-		console.log("Encounter-specific url function called!");
-		if (!this.id) return false;  
-		return wildbookGlobals.baseUrl + '/lightRest/' + this.className() + '/' + this.id;
-	},
-
 	thumbUrl: function() {
                 if (!this.get('annotations') || (this.get('annotations').length < 1)) return '';
                 var ma = this.get('annotations')[0].mediaAsset;
@@ -22,29 +15,6 @@ wildbook.Model.Encounter = wildbook.Model.BaseClass.extend({
                 ma = new wildbook.Model.MediaAsset(ma);
                 return ma.labelUrl('_thumb', '');
 		//return wildbookGlobals.dataUrl + '/encounters/' + this.subdir() + '/thumb.jpg';
-	},
-
-
-	getIndividual: function(callback) {
-		var iid = this.get('individualID');
-		if (this.individual || !iid || (iid == '') || (iid == 'Unassigned')) {
-			callback(false);
-			return;
-		}
-
-		var ind = new wildbook.Model.MarkedIndividual({individualID: iid});
-		var me = this;
-		ind.fetch({
-			success: function(mod, res, opt) {
-				me.individual = mod;
-				console.info('successfully fetched MarkedIndividual %s', iid);
-				callback(true);
-			},
-			error: function(mod, res, opt) {
-				console.error('error fetching MarkedIndividual [id %s]: %o %o %o', iid, m, res, opt);
-				callback(false);
-			},
-		});
 	},
 
 
@@ -110,17 +80,5 @@ wildbook.Model.Encounter = wildbook.Model.BaseClass.extend({
 
 
 wildbook.Collection.Encounters = wildbook.Collection.BaseClass.extend({
-	model: wildbook.Model.Encounter,
-	url: function() {
-		var u = wildbookGlobals.baseUrl + '/api/';
-		if (this._altUrl) {
-			u += this._altUrl;
-		} else {
-			u += this.model.prototype.className();
-		}
-		console.log('Encounter-specific url() -> %s', u);
-		return u;
-	}
-
+	model: wildbook.Model.Encounter
 });
-
