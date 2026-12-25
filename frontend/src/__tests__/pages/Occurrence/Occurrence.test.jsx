@@ -753,10 +753,15 @@ test.each([false, true])(
         },
       })
       .mockReturnValueOnce(pending);
-    show("?number=occ%2B1&annotationId=b2&encounterId=e3");
+    show(
+      deliberate
+        ? "?number=occ%2B1&annotationId=b1&encounterId=e1"
+        : "?number=occ%2B1&annotationId=b2&encounterId=e3",
+    );
     const selected = await screen.findByRole("button", {
       name: /^Annotations 2/,
     });
+    expect(selected).toHaveAttribute("aria-pressed", String(!deliberate));
     if (deliberate) fireEvent.click(selected);
     expect(selected).toHaveAttribute("aria-pressed", "true");
     await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
