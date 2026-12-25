@@ -132,6 +132,7 @@ test("gallery starts with all 24 thumbnails, hides read-only controls, and lazil
     section: "photo",
     encounterId: "e&0",
     assetId: 9,
+    version: 39,
   });
   expect(location).toHaveAttribute(
     "href",
@@ -425,4 +426,28 @@ test("denial of a gallery page rechecks the main profile", async () => {
     expect(screen.queryByRole("heading", { name: "Isla" })).toBeNull(),
   );
   expect(screen.getByRole("alert")).toHaveTextContent(messages.ACCESS_DENIED);
+});
+
+test("after a committed tag and a failed profile read the viewer can refresh without saving twice", async () => {
+  const { images, profile, details } = show();
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Photo 1 of 25" }),
+  );
+  const modal = within(await screen.findByRole("dialog"));
+  await userEvent.click(
+    await modal.findByRole("button", { name: messages.ADD_TAG }),
+  );
+  await userEvent.type(modal.getByRole("textbox"), "Notch");
+  axios.patch.mockResolvedValueOnce({ data: { success: true } });
+  axios.get.mockRejectedValueOnce({ response: { status: 503 } });
+  await userEvent.click(dialogButton(messages.SAVE));
+  const retry = await modal.findByRole("button", {
+    name: messages.RECORD_RETRY,
+  });
+  images[0] = { ...images[0], assetVersion: 41 };
+  profile.photos = images.slice(0, 24);
+  details.tags = [{ name: "Notch", editable: true }];
+  await userEvent.click(retry);
+  expect(await modal.findByText("Notch")).toBeVisible();
+  expect(axios.patch).toHaveBeenCalledTimes(1);
 });

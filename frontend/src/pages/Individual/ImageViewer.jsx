@@ -1,4 +1,5 @@
 import React, {
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -7,6 +8,7 @@ import React, {
 } from "react";
 import { Button, Form, Modal } from "react-bootstrap";
 import {
+  DetailScope,
   encounterUrl,
   individualUrl,
   LoadState,
@@ -378,6 +380,7 @@ export default function ImageViewer({
   const [boxes, showBoxes] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [copied, setCopied] = useState(null);
+  const scope = useContext(DetailScope);
   const thumb = photos[index];
   const assetId = thumb?.assetId;
   const query = useDetail(
@@ -387,6 +390,9 @@ export default function ImageViewer({
       section: "photo",
       encounterId: thumb?.encounterId,
       assetId,
+      // If a directory refresh had to be retried, a newly loaded asset
+      // revision also fetches its current tags without another save.
+      version: thumb?.assetVersion,
     },
     !!thumb,
   );
@@ -534,6 +540,7 @@ export default function ImageViewer({
             />
           </div>
         )}
+        {scope?.profile && <RefreshWarning query={scope.profile} />}
         <RefreshWarning query={query} />
         {!details && alert}
         <div className="image-body">

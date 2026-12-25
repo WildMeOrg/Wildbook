@@ -578,6 +578,7 @@ export default function Individual() {
           value={{
             id: query.data.id,
             recheck: query.refetch,
+            profile: query,
             revision: [
               query.data.version,
               query.data.photoOrder,

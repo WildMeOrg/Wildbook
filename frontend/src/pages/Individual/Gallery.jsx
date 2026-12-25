@@ -149,9 +149,12 @@ export default function Gallery({
         directory.isSuccess &&
         profile.data.version === data.version &&
         profile.data.photoOrder === data.photoOrder &&
+        profile.data.partial === data.partial &&
+        profile.data.editable === data.editable &&
         directory.data.photos.some(
           (item) =>
             item.assetId === photo.assetId &&
+            item.assetVersion === photos[position]?.assetVersion &&
             item.encounterId === photo.encounterId,
         )
       ) {
