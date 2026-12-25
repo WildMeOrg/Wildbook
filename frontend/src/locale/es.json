@@ -450,6 +450,7 @@
     "OCCURRENCE_CONTRIBUTORS": "Colaboradores",
     "OCCURRENCE_PARTIAL_DETAILS": "Solo se muestran los datos de los encuentros visibles. Los campos del avistamiento completo están restringidos.",
     "OCCURRENCE_SAVED_VALUES": "Comparar con los valores guardados",
+    "OCCURRENCE_EDIT_CLOSED": "Se cerró el editor porque cambiaron los permisos o los encuentros vinculados.",
     "OCCURRENCE_JUMP": "Ir a la foto",
     "OCCURRENCE_BOX_KEYS": "Usa las flechas arriba y abajo para moverte entre anotaciones.",
     "OCCURRENCE_UNKNOWN_SIZE": "Las anotaciones no se pueden alinear con esta imagen.",

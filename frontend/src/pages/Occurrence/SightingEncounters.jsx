@@ -192,7 +192,6 @@ function SightingTable({
         <Identification groups={groups} filter={filter} setFilter={setFilter} />
       )}
       <EncounterTable
-        key={filter}
         rows={groups[filter]}
         extraColumns={[individual]}
         showLocality
@@ -210,7 +209,11 @@ export default function SightingEncounters({ data, refresh, editing }) {
   const [params] = useSearchParams();
   const [picked, setPicked] = useState(
     () =>
-      selectedAnnotation(photos, params.get("annotationId")) ??
+      selectedAnnotation(
+        photos,
+        params.get("annotationId"),
+        params.get("encounterId"),
+      ) ??
       (photos.length
         ? { key: photoKey(photos[0]), id: photos[0].encounterId }
         : null),

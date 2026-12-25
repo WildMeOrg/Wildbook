@@ -448,6 +448,7 @@
     "OCCURRENCE_CONTRIBUTORS": "Contributors",
     "OCCURRENCE_PARTIAL_DETAILS": "Only details from your visible encounters are shown. Sighting-wide fields are restricted.",
     "OCCURRENCE_SAVED_VALUES": "Compare with saved values",
+    "OCCURRENCE_EDIT_CLOSED": "This editor closed because permissions or linked encounters changed.",
     "OCCURRENCE_JUMP": "Go to photo",
     "OCCURRENCE_BOX_KEYS": "Use the up and down arrow keys to move between annotations.",
     "OCCURRENCE_UNKNOWN_SIZE": "Annotations cannot be aligned with this image.",

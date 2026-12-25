@@ -325,6 +325,8 @@ export default function SightingEditor({
     if (snapshot.legacyRevision)
       values.legacyRevision = snapshot.legacyRevision;
     if (operation === "observations") {
+      if (snapshot.propertyRevision)
+        values.propertyRevision = snapshot.propertyRevision;
       values.changes = changes(items);
       if (!values.changes.length && !values.comment.trim()) return onClose();
     }

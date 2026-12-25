@@ -122,6 +122,28 @@ class OccurrenceDetailTest {
         }
     }
 
+    @Test void emptyUnownedSightingIsRestrictedAndDuplicatePropertyWritesAreAmbiguous() {
+        occ.addObservation(new org.ecocean.Observation("Weather", "Dry", occ, occ.getId()));
+        occ.getObservationArrayList().add(new org.ecocean.Observation("Weather", "Wet", occ, occ.getId()));
+        try (MockedStatic<CommonConfiguration> config = mockStatic(CommonConfiguration.class)) {
+            config.when(() -> CommonConfiguration.isCatalogEditable("context0")).thenReturn(true);
+            for (String enabled : List.of("true", "false")) {
+                config.when(() -> CommonConfiguration.getProperty("collaborationSecurityEnabled", "context0"))
+                    .thenReturn(enabled);
+                assertEquals(403, api.process(request, db, viewer, null).getInt("statusCode"));
+            }
+            when(request.isUserInRole("admin")).thenReturn(true);
+            JSONObject data = api.process(request, db, viewer, null);
+            assertTrue(data.getBoolean("editable"));
+            JSONObject edit = new JSONObject().put("operation","property").put("name","WEATHER")
+                .put("version",data.getLong("version")).put("propertyRevision",data.getString("propertyRevision"));
+            for (String value : List.of("New", ""))
+                assertEquals("duplicate", api.process(request, db, viewer, edit.put("value",value)).getString("error"));
+            assertEquals("Dry", occ.getObservationArrayList().get(0).getValue());
+            assertEquals("Wet", occ.getObservationArrayList().get(1).getValue());
+        }
+    }
+
     @Test void patchRouteChecksVersionAndCommitsOnlyValidWrites() throws Exception {
         when(request.getMethod()).thenReturn("PATCH");
         when(request.getContextPath()).thenReturn("");

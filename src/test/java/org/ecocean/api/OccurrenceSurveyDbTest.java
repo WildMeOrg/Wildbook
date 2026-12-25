@@ -116,6 +116,7 @@ class OccurrenceSurveyDbTest {
             db.beginDBTransaction();
             Occurrence occ = new Occurrence("access-check");
             occ.setSubmitterID("owner");
+            occ.addObservation(new org.ecocean.Observation("Weather", "Dry", occ, occ.getId()));
             occ.setSkipAutoIndexing(true);
             for (String id : List.of("transferred", "retained")) {
                 Encounter enc = new Encounter();
@@ -150,6 +151,18 @@ class OccurrenceSurveyDbTest {
             JSONObject full = process(props, request, viewer, null);
             assertEquals(2, full.getJSONArray("encounters").length());
             assertFalse(full.getBoolean("partial"));
+            assertEquals(1, update.executeUpdate("UPDATE \"OBSERVATION\" SET \"VALUE\" = 'Rain' " +
+                "WHERE \"PARENTOBJECTID\" = 'access-check' AND \"NAME\" = 'Weather'"));
+            JSONObject current = process(props, request, viewer, null);
+            assertEquals(full.getLong("version"), current.getLong("version"));
+            assertEquals("Rain", current.getJSONArray("properties").getJSONObject(0).getString("value"));
+            JSONObject correction = new JSONObject().put("operation", "property")
+                .put("name", "Weather").put("value", "Wind")
+                .put("version", full.getLong("version")).put("legacyRevision", full.optString("legacyRevision"))
+                .put("propertyRevision", full.getString("propertyRevision"));
+            assertEquals(409, process(props, request, viewer, correction).getInt("statusCode"));
+            correction.put("propertyRevision", current.getString("propertyRevision"));
+            assertEquals(200, process(props, request, viewer, correction).getInt("statusCode"));
             assertEquals(1, update.executeUpdate("UPDATE \"ENCOUNTER\" SET \"SUBMITTERID\" = 'other' " +
                 "WHERE \"CATALOGNUMBER\" = 'transferred'"));
             JSONObject partial = process(props, request, viewer, null);

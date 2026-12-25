@@ -158,7 +158,7 @@ function Image({
           />
         )}
       </span>
-      {!thumbnail && show && !size && !!photo.boxes?.length && (
+      {!thumbnail && !size && (annotate || (show && !!photo.boxes?.length)) && (
         <span className="sighting-unaligned" role="status">
           {t("OCCURRENCE_UNKNOWN_SIZE")}
         </span>
@@ -209,6 +209,7 @@ function PhotoNumber({ index, count, choose, status }) {
       onSubmit={(event) => {
         event.preventDefault();
         const number = Number(draft);
+        event.currentTarget.elements.photoNumber.focus();
         if (Number.isInteger(number) && number >= 1 && number <= count)
           choose(number - 1);
         setDraft(null);
@@ -217,6 +218,7 @@ function PhotoNumber({ index, count, choose, status }) {
     >
       <input
         type="number"
+        name="photoNumber"
         className="form-control form-control-sm"
         min="1"
         max={count}
@@ -227,8 +229,9 @@ function PhotoNumber({ index, count, choose, status }) {
         onFocus={(e) => e.target.select()}
         onChange={(e) => setDraft(e.target.value)}
       />
-      <span role="status" aria-label={status}>
-        /{count}
+      <span aria-hidden="true">/{count}</span>
+      <span role="status" className="visually-hidden">
+        {status}
       </span>
       {draft !== null && (
         <button type="submit" aria-label={t("OCCURRENCE_JUMP")}>
@@ -352,6 +355,7 @@ export default function SightingMedia({
       return;
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       event.preventDefault();
+      event.target.closest(".sighting-stage")?.focus({ preventScroll: true });
       step(event.key === "ArrowRight" ? 1 : -1);
     }
   };
@@ -361,7 +365,12 @@ export default function SightingMedia({
         <span>{photo.filename || status}</span>
         <Keywords key={photoKey(photo)} keywords={photo.keywords} />
       </div>
-      <div className="sighting-stage">
+      <div
+        className="sighting-stage"
+        tabIndex={-1}
+        role="group"
+        aria-label={status}
+      >
         <Image
           occurrenceId={occurrenceId}
           key={photoKey(photo) + ":" + photo.url}

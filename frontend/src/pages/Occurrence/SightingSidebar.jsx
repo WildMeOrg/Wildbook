@@ -43,6 +43,7 @@ function SightingCard({
   operation,
   editor,
   children,
+  savedValues = children,
   enabled = true,
   id,
 }) {
@@ -95,7 +96,7 @@ function SightingCard({
           onSave={save}
           onClose={close}
           onConflict={refresh}
-          savedValues={editor.fresh ? children : null}
+          savedValues={editor.fresh ? savedValues : null}
         />
       ) : (
         children
@@ -308,6 +309,16 @@ export default function SightingSidebar({ data, editor }) {
         icon="map"
         operation="position"
         editor={editor}
+        savedValues={
+          <Facts
+            entries={[
+              ["LATITUDE", data.latitude],
+              ["LONGITUDE", data.longitude],
+              ["OCCURRENCE_BEARING", data.bearing],
+              ["OCCURRENCE_DISTANCE", data.distance],
+            ]}
+          />
+        }
       >
         <Position data={data} />
       </SightingCard>

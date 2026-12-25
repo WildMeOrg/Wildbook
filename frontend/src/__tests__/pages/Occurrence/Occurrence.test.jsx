@@ -159,7 +159,9 @@ test("failed edits retain the draft and never claim success", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent(
     messages.RECORD_CONFLICT,
   );
-  expect(screen.getByLabelText(messages.LATITUDE)).toHaveValue(37.5);
+  expect(
+    screen.getByRole("spinbutton", { name: messages.LATITUDE }),
+  ).toHaveValue(37.5);
   await waitFor(() => expect(screen.getByText(messages.CANCEL)).toBeEnabled());
   expect(screen.getByText(messages.SAVE)).toBeDisabled();
   expect(axios.get).toHaveBeenCalledTimes(2);
@@ -247,7 +249,7 @@ test("boxes, selected rows, and editor links stay in sync on shared photos", asy
   const tokens = [painted[1], painted[0]];
   expect(tokens[0]).toHaveAttribute("aria-pressed", "true");
   fireEvent.keyDown(tokens[1], { key: "Enter" });
-  const row = screen.getByRole("link", { name: "e3" }).closest("tr");
+  const row = screen.getByRole("row", { name: /\be3\b/ });
   expect(row).toHaveAttribute("aria-current", "true");
   expect(tokens[1]).toHaveAttribute("aria-pressed", "true");
   const params = new URL(
@@ -301,9 +303,10 @@ test("the last of 695 photos can reveal its row on another page and clear a conf
   fireEvent.change(search, { target: { value: "E-0" } });
   fireEvent.click(screen.getByRole("button", { name: "Previous Images" }));
   expect(search).toHaveValue("");
-  expect(
-    (await screen.findByRole("link", { name: "E-694" })).closest("tr"),
-  ).toHaveAttribute("aria-current", "true");
+  expect(await screen.findByRole("row", { name: /\bE-694\b/ })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
   expect(
     screen.getByRole("button", { name: "Photo 695 of 695" }),
   ).toHaveAttribute("aria-current", "true");
@@ -312,10 +315,13 @@ test("the last of 695 photos can reveal its row on another page and clear a conf
   ).toBeLessThanOrEqual(8);
   const jump = screen.getByLabelText(messages.OCCURRENCE_JUMP);
   fireEvent.change(jump, { target: { value: "349" } });
-  fireEvent.submit(jump.closest("form"));
-  expect(
-    (await screen.findByRole("link", { name: "E-348" })).closest("tr"),
-  ).toHaveAttribute("aria-current", "true");
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.OCCURRENCE_JUMP }),
+  );
+  expect(await screen.findByRole("row", { name: /\bE-348\b/ })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
 });
 
 test("a mixed-access shared asset never offers annotation tools", async () => {
@@ -387,6 +393,7 @@ test("observations submit only explicit changes in a single batch with an append
   axios.get.mockResolvedValue({
     data: {
       ...data,
+      propertyRevision: "children-v1",
       properties: [
         { id: "p1", name: "Visibility", value: "Clear" },
         { id: "p2", name: "Wave", value: "1" },
@@ -424,6 +431,7 @@ test("observations submit only explicit changes in a single batch with an append
       operation: "observations",
       version: 23,
       comment: "Second transect",
+      propertyRevision: "children-v1",
       changes: [
         { id: "p1", name: "Water", value: "Clear" },
         { id: "p2", remove: true },
@@ -492,7 +500,7 @@ test("a return link selects the saved annotation from the visible photos only", 
     },
   });
   show("?number=occ%2B1&annotationId=b2");
-  const row = (await screen.findByRole("link", { name: "e3" })).closest("tr");
+  const row = await screen.findByRole("row", { name: /\be3\b/ });
   expect(row).toHaveAttribute("aria-current", "true");
   expect(screen.getByRole("button", { name: "Photo 2 of 2" })).toHaveAttribute(
     "aria-current",
@@ -526,7 +534,15 @@ test("a failed conflict refresh keeps the draft, then shows the saved values for
   axios.get
     .mockResolvedValueOnce({ data })
     .mockRejectedValueOnce({ response: { status: 503 } })
-    .mockResolvedValueOnce({ data: { ...data, version: 25, latitude: 12.4 } });
+    .mockResolvedValueOnce({
+      data: {
+        ...data,
+        version: 25,
+        latitude: 12.4,
+        partial: true,
+        editable: true,
+      },
+    });
   axios.patch.mockRejectedValueOnce({ response: { status: 409 } });
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Edit Location" }));
@@ -538,8 +554,10 @@ test("a failed conflict refresh keeps the draft, then shows the saved values for
   expect(screen.getByLabelText(messages.LATITUDE)).toHaveValue(28.75);
   fireEvent.click(screen.getByText(messages.RECORD_RETRY));
   fireEvent.click(await screen.findByText(messages.OCCURRENCE_SAVED_VALUES));
-  expect(screen.getByLabelText(messages.LATITUDE)).toHaveValue(28.75);
-  expect(screen.getByText("12.4°, -20°", { selector: "bdi" })).toBeVisible();
+  expect(
+    screen.getByLabelText(messages.LATITUDE, { selector: "input" }),
+  ).toHaveValue(28.75);
+  expect(screen.getByText("12.4", { selector: "dd" })).toBeVisible();
   expect(axios.patch).toHaveBeenCalledTimes(1);
 });
 
@@ -644,13 +662,78 @@ test("compact and expanded tables place the selected encounter on the same date-
     data: { ...data, encounters: rows, photos: [{ ...shared, boxes: [] }] },
   });
   show();
-  const row = (await screen.findByRole("link", { name: "e1" })).closest("tr");
+  const row = await screen.findByRole("row", { name: /\be1\b/ });
   expect(row).toHaveAttribute("aria-current", "true");
   expect(screen.queryByText("past19")).toBeNull();
   fireEvent.click(
     screen.getByRole("button", { name: messages.OCCURRENCE_COLUMNS }),
   );
+  expect(screen.getByRole("row", { name: /\be1\b/ })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+});
+
+test("revoked position editing closes the draft without revealing restricted saved values", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Location" }));
+  axios.patch.mockRejectedValueOnce({ response: { status: 403 } });
+  axios.get.mockResolvedValueOnce({
+    data: { ...data, editable: false, partial: true, detailsRestricted: true },
+  });
+  fireEvent.click(screen.getByText(messages.SAVE));
   expect(
-    screen.getByRole("link", { name: "e1" }).closest("tr"),
-  ).toHaveAttribute("aria-current", "true");
+    await screen.findByText(messages.OCCURRENCE_EDIT_CLOSED),
+  ).toBeVisible();
+  expect(screen.queryByText(messages.SAVE)).toBeNull();
+  expect(screen.getByText(messages.OCCURRENCE_PARTIAL_DETAILS)).toBeVisible();
+});
+
+test("a position conflict shows the raw sighting fields even when a visible encounter has coordinates", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Location" }));
+  axios.patch.mockRejectedValueOnce({ response: { status: 409 } });
+  axios.get.mockResolvedValueOnce({
+    data: {
+      ...data,
+      version: 25,
+      latitude: null,
+      longitude: null,
+      encounters: [{ id: "e1", point: { lat: 42, lng: 71 } }],
+    },
+  });
+  fireEvent.click(screen.getByText(messages.SAVE));
+  fireEvent.click(await screen.findByText(messages.OCCURRENCE_SAVED_VALUES));
+  expect(
+    screen.getByRole("definition", { name: messages.LATITUDE }),
+  ).toHaveTextContent("—");
+  expect(
+    screen.getByRole("definition", { name: messages.LONGITUDE }),
+  ).toHaveTextContent("—");
+  expect(screen.queryByText(/42°/)).toBeNull();
+});
+
+test("missing dimensions explain why an unboxed image cannot be annotated", async () => {
+  axios.get.mockResolvedValue({
+    data: { ...data, photos: [{ ...shared, width: null, boxes: [] }] },
+  });
+  show();
+  expect(
+    await screen.findByText(messages.OCCURRENCE_UNKNOWN_SIZE),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("link", { name: messages.ADD_ANNOTATION }),
+  ).toBeNull();
+});
+
+test("paired return links select the correct encounter on a shared annotation", async () => {
+  const boxes = shared.boxes.map((box) => ({ ...box, id: "same" }));
+  axios.get.mockResolvedValue({
+    data: { ...data, photos: [{ ...shared, boxes }] },
+  });
+  show("?number=occ%2B1&annotationId=same&encounterId=e3");
+  expect(await screen.findByRole("row", { name: /\be3\b/ })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
 });

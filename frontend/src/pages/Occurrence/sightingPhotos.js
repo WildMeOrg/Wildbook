@@ -61,10 +61,13 @@ export function boxesIn(photo, size) {
 }
 
 // Resolve a return link against the current, authorized photo set.
-export function selectedAnnotation(photos, id) {
+export function selectedAnnotation(photos, id, encounterId) {
   if (!id) return null;
   for (const photo of photos) {
-    const box = photo.boxes?.find((item) => item.id === id);
+    const box = photo.boxes?.find(
+      (item) =>
+        item.id === id && (!encounterId || item.encounterId === encounterId),
+    );
     if (box) return { key: photoKey(photo), id: box.encounterId, boxId: id };
   }
   return null;

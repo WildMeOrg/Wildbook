@@ -450,6 +450,7 @@
     "OCCURRENCE_CONTRIBUTORS": "Contributeurs",
     "OCCURRENCE_PARTIAL_DETAILS": "Seules les informations des rencontres accessibles sont affichées. Les champs de l’observation complète sont protégés.",
     "OCCURRENCE_SAVED_VALUES": "Comparer avec les valeurs enregistrées",
+    "OCCURRENCE_EDIT_CLOSED": "L’éditeur s’est fermé car les droits ou les rencontres liées ont changé.",
     "OCCURRENCE_JUMP": "Aller à la photo",
     "OCCURRENCE_BOX_KEYS": "Utilisez les flèches haut et bas pour parcourir les annotations.",
     "OCCURRENCE_UNKNOWN_SIZE": "Les annotations ne peuvent pas être alignées sur cette image.",

@@ -70,7 +70,7 @@ describe("AnnotationSuccessful", () => {
       screen.getByRole("link", { name: "OCCURRENCE_VIEW" }),
     ).toHaveAttribute(
       "href",
-      "/react/occurrence?number=A%20%26%20B&annotationId=a%232",
+      "/react/occurrence?number=A%20%26%20B&annotationId=a%232&encounterId=E%20%2F2",
     );
   });
 
@@ -96,6 +96,8 @@ describe("AnnotationSuccessful", () => {
       />,
     );
 
+    // The annotation overlay is decorative and has no accessible role.
+    // eslint-disable-next-line testing-library/no-node-access
     const canvas = document.querySelector("canvas");
     expect(canvas).toBeInTheDocument();
   });

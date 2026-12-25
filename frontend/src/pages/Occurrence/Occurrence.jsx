@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   LoadState,
@@ -17,11 +17,30 @@ const endpoint = "/api/v3/occurrences/info/detail";
 
 function Sighting({ data, refetch, fresh }) {
   const t = useLabels();
-  const [action, setAction] = useState(null);
+  const [draft, setAction] = useState(null);
+  const [revoked, setRevoked] = useState(false);
   const [showSidebar, setShowSidebar] = useState(
     window.location.hash === "#dynamicproperty",
   );
   const { encounters, partial, editable } = data;
+  // A new link may change visibility without revoking the operation. Keep
+  // those drafts, but immediately drop fields the researcher may no longer edit.
+  const permitted =
+    editable &&
+    !data.detailsRestricted &&
+    (draft?.operation !== "survey" || !partial) &&
+    (draft?.operation !== "date" ||
+      (data.dateEditable &&
+        !partial &&
+        encounters.length === 1 &&
+        encounters[0].id === draft.snapshot.encounters[0].id));
+  const action = permitted ? draft : null;
+  useEffect(() => {
+    if (draft && !permitted) {
+      setAction(null);
+      setRevoked(true);
+    }
+  }, [draft, permitted]);
   const places = distinct(encounters, "verbatimLocality");
   const sites = distinct(encounters, "locationId");
   const location =
@@ -35,7 +54,10 @@ function Sighting({ data, refetch, fresh }) {
       partial && !encounters.length
         ? "—"
         : distinct(encounters, "individualId").length,
-    start: (operation) => setAction({ operation, snapshot: data }),
+    start: (operation) => {
+      setRevoked(false);
+      setAction({ operation, snapshot: data });
+    },
     close: () => setAction(null),
     save: async (values) => {
       await patchDetail(endpoint, { number: data.id }, values);
@@ -64,6 +86,7 @@ function Sighting({ data, refetch, fresh }) {
           </p>
         )}
       </header>
+      {revoked && <p role="alert">{t("OCCURRENCE_EDIT_CLOSED")}</p>}
       <div className="sighting-layout">
         <button
           type="button"
@@ -109,7 +132,7 @@ export default function Occurrence() {
       <RefreshWarning query={query} />
       {query.data && number ? (
         <Sighting
-          key={number + "-" + query.data.editable + "-" + query.data.partial}
+          key={number}
           data={query.data}
           fresh={query.isSuccess && !query.isFetching}
           refetch={query.refetch}

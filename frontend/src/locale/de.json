@@ -450,6 +450,7 @@
     "OCCURRENCE_CONTRIBUTORS": "Mitwirkende",
     "OCCURRENCE_PARTIAL_DETAILS": "Es werden nur Angaben aus zugänglichen Begegnungen angezeigt. Die Felder für die gesamte Sichtung sind geschützt.",
     "OCCURRENCE_SAVED_VALUES": "Mit gespeicherten Werten vergleichen",
+    "OCCURRENCE_EDIT_CLOSED": "Der Editor wurde geschlossen, weil sich Berechtigungen oder verknüpfte Begegnungen geändert haben.",
     "OCCURRENCE_JUMP": "Gehe zu Foto",
     "OCCURRENCE_BOX_KEYS": "Mit den Pfeiltasten nach oben und unten zwischen Markierungen wechseln.",
     "OCCURRENCE_UNKNOWN_SIZE": "Die Markierungen können diesem Bild nicht zugeordnet werden.",

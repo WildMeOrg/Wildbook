@@ -19,6 +19,7 @@ import org.ecocean.Observation;
 import org.ecocean.Occurrence;
 import org.ecocean.User;
 import org.ecocean.Util;
+import org.ecocean.shepherd.core.Shepherd;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -81,7 +82,44 @@ final class OccurrenceFields {
         return count;
     }
 
-    private static String normalized(String name) {
+    // The classic observation servlet can commit a child edit before it updates
+    // the parent. Read scalar rows directly so a shared JDO cache cannot pair
+    // a new revision with an old observation. On a write lock the joined rows.
+    static JSONArray properties(Occurrence occ, Shepherd db, boolean writing) {
+        JSONArray rows = new JSONArray();
+        if (!javax.jdo.JDOHelper.isPersistent(occ)) {
+            if (occ.getObservationArrayList() != null)
+                for (Observation item : occ.getObservationArrayList())
+                    if (item != null) rows.put(new JSONObject().put("id", item.getID())
+                        .put("name", item.getName()).put("value", item.getValue()));
+            return rows;
+        }
+        javax.jdo.Query query = db.getPM().newQuery("javax.jdo.query.SQL",
+            "SELECT v.\"OBSERVATIONID\", v.\"NAME\", v.\"VALUE\" FROM \"OCCURRENCE_OBSERVATIONS\" j " +
+            "JOIN \"OBSERVATION\" v ON v.\"OBSERVATIONID\" = j.\"OBSERVATIONID_EID\" " +
+            "WHERE j.\"OCCURRENCEID_OID\" = ? ORDER BY j.\"IDX\", v.\"OBSERVATIONID\"" +
+            (writing ? " FOR UPDATE OF v, j" : ""));
+        try {
+            for (Object[] row : (List<Object[]>)query.execute(occ.getId()))
+                rows.put(new JSONObject().put("id", row[0]).put("name", row[1]).put("value", row[2]));
+        } finally {
+            query.closeAll();
+        }
+        return rows;
+    }
+
+    static String propertyRevision(JSONArray rows) {
+        if (rows.length() == 0) return "";
+        // Arrays preserve field order, independently of JSONObject iteration order.
+        JSONArray values = new JSONArray();
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.getJSONObject(i);
+            values.put(new JSONArray().put(row.opt("id")).put(row.opt("name")).put(row.opt("value")));
+        }
+        return org.apache.commons.codec.digest.DigestUtils.sha256Hex(values.toString());
+    }
+
+    static String normalized(String name) {
         return name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
     }
 

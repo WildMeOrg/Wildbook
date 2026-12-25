@@ -10,7 +10,11 @@ import ThemeColorContext from "../../ThemeColorProvider";
 import AuthContext from "../../AuthProvider";
 import "./record.css";
 
-function temporaryFailure(error) {
+// Section queries follow the profile revision and access state that opened
+// them. A denied section also triggers a fresh authorization of its profile.
+export const DetailScope = React.createContext(null);
+
+export function temporaryFailure(error) {
   const status = error?.response?.status;
   return (
     status === 408 ||
@@ -23,9 +27,10 @@ function temporaryFailure(error) {
 // Do not keep a private record cached after logout, or carry its data across IDs.
 export function useDetail(endpoint, params, enabled = true) {
   const { isLoggedIn } = useContext(AuthContext) || {};
+  const scope = useContext(DetailScope);
   const revoked = useRef(false);
   const query = useQuery(
-    ["detail", endpoint, params, isLoggedIn],
+    ["detail", endpoint, params, isLoggedIn, scope?.revision],
     async ({ signal }) => {
       const { data } = await axios.get(endpoint, { params, signal });
       if (!data?.success || !data.id) {
@@ -42,6 +47,12 @@ export function useDetail(endpoint, params, enabled = true) {
       refetchOnWindowFocus: false,
       onError: (error) => {
         if (!temporaryFailure(error)) revoked.current = true;
+        if (
+          scope &&
+          params.id === scope.id &&
+          [401, 403].includes(error?.response?.status)
+        )
+          scope.recheck({ cancelRefetch: false });
       },
       onSuccess: () => {
         revoked.current = false;

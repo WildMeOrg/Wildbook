@@ -59,7 +59,11 @@ export default function AnnotationSuccessful({
           href={
             occurrenceUrl(occurrenceId) +
             (annotationId
-              ? "&annotationId=" + encodeURIComponent(annotationId)
+              ? "&annotationId=" +
+                encodeURIComponent(annotationId) +
+                (encounterId
+                  ? "&encounterId=" + encodeURIComponent(encounterId)
+                  : "")
               : "")
           }
         >

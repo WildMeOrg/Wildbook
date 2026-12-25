@@ -127,15 +127,10 @@ final class OccurrenceDetail extends RecordDetail {
             }
         }
         result.put("behaviors", behaviors);
-        JSONArray properties = new JSONArray();
-        if (occ.getObservationArrayList() != null) {
-            for (Observation item : occ.getObservationArrayList()) {
-                if (item != null)
-                    properties.put(new JSONObject().put("id", item.getID())
-                        .put("name", item.getName()).put("value", item.getValue()));
-            }
-        }
+        JSONArray properties = OccurrenceFields.properties(occ, db, false);
         result.put("properties", properties);
+        if (editable && properties.length() > 0)
+            result.put("propertyRevision", OccurrenceFields.propertyRevision(properties));
     }
 
     // Other servers can change the join or reassign an encounter without invalidating
@@ -268,7 +263,15 @@ final class OccurrenceDetail extends RecordDetail {
         HttpServletRequest request, Shepherd db) {
         long version = occ.getVersion();
         String message;
-        switch (required(edit, "operation")) {
+        String operation = required(edit, "operation");
+        if ("observations".equals(operation) || "property".equals(operation)) {
+            JSONArray rows = OccurrenceFields.properties(occ, db, true);
+            if (!OccurrenceFields.propertyRevision(rows).equals(edit.optString("propertyRevision")))
+                return status(409);
+            if (JDOHelper.isPersistent(occ) && !occ.getObservationArrayList().isEmpty())
+                db.getPM().refreshAll(occ.getObservationArrayList());
+        }
+        switch (operation) {
             case "date":
                 Encounter enc = soleMember(occ);
                 if (enc == null || !enc.getId().equals(required(edit, "encounterId"))) return status(409);
@@ -301,11 +304,17 @@ final class OccurrenceDetail extends RecordDetail {
             case "property":
                 String name = required(edit, "name");
                 String value = text(edit, "value");
-                Observation existing = occ.getObservationByName(name);
+                Observation existing = null;
+                for (Observation item : occ.getObservationArrayList()) {
+                    if (item == null || !OccurrenceFields.normalized(name)
+                        .equals(OccurrenceFields.normalized(item.getName()))) continue;
+                    if (existing != null) return status(409).put("error", "duplicate");
+                    existing = item;
+                }
                 if (edit.optBoolean("create") && existing != null)
                     return status(409).put("error", "duplicate");
                 message = change("Observation " + name, existing == null ? null : existing.getValue(), value);
-                if (value == null) occ.removeObservation(name);
+                if (value == null) occ.getObservationArrayList().remove(existing);
                 else if (existing != null) {
                     existing.setValue(value);
                     existing.setDateLastModifiedMilli();
