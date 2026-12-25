@@ -13,6 +13,7 @@ import javax.servlet.http.HttpServletRequest;
 
 import org.apache.http.client.config.RequestConfig;
 import org.ecocean.Encounter;
+import org.ecocean.LocationID;
 import org.ecocean.OpenSearch;
 import org.ecocean.Util;
 import org.ecocean.media.MediaAsset;
@@ -25,7 +26,7 @@ import org.opensearch.client.RequestOptions;
 /** Read projections only for encounters already authorized by the caller in this transaction. */
 final class DetailEncounters {
     private static final int BATCH_SIZE = 250;
-    private static final String ROW_FIELDS =
+    static final String ROW_FIELDS =
         "sex,verbatimLocality,lifeStage,taxonomy,otherCatalogNumbers,behavior,haplotype," +
         "numberMediaAssets,tissueSampleIds,measurements";
     static final String MEDIA_TYPES = "mediaAssets.id,mediaAssets.mimeTypeMajor";
@@ -129,6 +130,32 @@ final class DetailEncounters {
         if (row.optBoolean("hasMedia") && enc.getEventID() != null &&
             enc.getEventID().contains("youtube")) row.put("hasVideo", true);
         return row;
+    }
+
+    static JSONObject position(Encounter enc, JSONObject doc) {
+        JSONObject indexed = doc == null ? null : doc.optJSONObject("locationGeoPoint");
+        if (indexed != null) {
+            JSONObject point = point(indexed.optDouble("lat"), indexed.optDouble("lon"), false);
+            if (point != null) return point;
+        }
+        JSONObject exact = point(enc.getDecimalLatitudeAsDouble(), enc.getDecimalLongitudeAsDouble(), false);
+        if (exact != null || !Util.stringExists(enc.getLocationID())) return exact;
+        JSONObject tree = LocationID.getLocationIDStructure();
+        if (tree == null) return null;
+        String lat = LocationID.getLatitude(enc.getLocationID(), tree);
+        String lon = LocationID.getLongitude(enc.getLocationID(), tree);
+        if (lat == null || lon == null) return null;
+        try {
+            return point(Double.valueOf(lat), Double.valueOf(lon), true);
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
+    }
+
+    private static JSONObject point(Double lat, Double lon, boolean approximate) {
+        if (lat == null || lon == null || !Double.isFinite(lat) || !Double.isFinite(lon) ||
+            Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+        return new JSONObject().put("lat", lat).put("lng", lon).put("approximate", approximate);
     }
 
     private static boolean mayHaveProfilePhoto(JSONObject doc) {

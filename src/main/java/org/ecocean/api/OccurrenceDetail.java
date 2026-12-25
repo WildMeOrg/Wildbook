@@ -80,6 +80,12 @@ final class OccurrenceDetail extends RecordDetail {
             .put("latitude", occ.getDecimalLatitude()).put("longitude", occ.getDecimalLongitude())
             .put("bearing", occ.getBearing()).put("distance", occ.getDistance())
             .put("comments", occ.getCommentsExport());
+        // Legacy sightings can have their own timestamp with no dated encounter.
+        // It may otherwise have been copied from a member this viewer cannot see.
+        if (!partial && occ.getDateTimeLong() != null && visible.stream().noneMatch(e -> e.getYear() > 0))
+            result.put("date", new org.joda.time.DateTime(occ.getDateTimeLong(), org.joda.time.DateTimeZone.UTC)
+                .toString("yyyy-MM-dd HH:mm"));
+        result.put("dateEditable", editable && !partial && soleMember(occ) != null);
         surveyLinks(result, occ, db);
         boolean visibilityEnabled = "true".equals(CommonConfiguration.getProperty("useVisibilityIndex", request));
         result.put("visibilityEnabled", visibilityEnabled);
@@ -103,7 +109,8 @@ final class OccurrenceDetail extends RecordDetail {
         if (occ.getObservationArrayList() != null) {
             for (Observation item : occ.getObservationArrayList()) {
                 if (item != null)
-                    properties.put(new JSONObject().put("name", item.getName()).put("value", item.getValue()));
+                    properties.put(new JSONObject().put("id", item.getID())
+                        .put("name", item.getName()).put("value", item.getValue()));
             }
         }
         result.put("properties", properties);
@@ -168,7 +175,10 @@ final class OccurrenceDetail extends RecordDetail {
 
     private JSONObject addEncounters(JSONObject result, List<Encounter> visible, boolean partial,
         Occurrence occ, HttpServletRequest request, Shepherd db, User viewer) {
-        Map<String, JSONObject> docs = DetailEncounters.indexedRows(visible, false);
+        visible.sort(Comparator.comparing((Encounter enc) -> enc.getYear() > 0 ? enc.getDate() : "")
+            .reversed().thenComparing(Encounter::getId));
+        Map<String, JSONObject> docs = DetailEncounters.indexed(visible, DetailEncounters.ROW_FIELDS +
+            ",locationGeoPoint,verbatimEventDate,occurrenceRemarks,importTaskId," + OccurrenceMedia.INDEX_FIELDS);
         Map<String, Boolean> species = new LinkedHashMap<>();
         Set<String> submitters = new LinkedHashSet<>();
         Set<String> contributors = new LinkedHashSet<>();
@@ -179,7 +189,14 @@ final class OccurrenceDetail extends RecordDetail {
         String project = nameKey(viewer, db);
         JSONArray rows = new JSONArray();
         for (Encounter enc : visible) {
-            JSONObject row = DetailEncounters.row(enc, docs.get(enc.getId()), false);
+            JSONObject doc = docs.get(enc.getId());
+            JSONObject row = DetailEncounters.row(enc, doc, false)
+                .put("verbatimEventDate", doc != null && doc.has("verbatimEventDate") ?
+                    doc.optString("verbatimEventDate", null) : enc.getVerbatimEventDate())
+                .put("remarks", doc != null && doc.has("occurrenceRemarks") ?
+                    doc.optString("occurrenceRemarks", null) : enc.getOccurrenceRemarks())
+                .put("point", DetailEncounters.position(enc, doc));
+            if (result.getBoolean("dateEditable")) row.put("version", enc.getVersion());
             if (enc.getIndividual() != null)
                 row.put("individualName", enc.getIndividual().getDisplayName(project));
             if (Util.stringExists(row.optString("taxonomy"))) species.put(row.getString("taxonomy"), false);
@@ -198,9 +215,9 @@ final class OccurrenceDetail extends RecordDetail {
         JSONArray taxonomies = new JSONArray();
         species.entrySet().stream().sorted(Map.Entry.comparingByValue()).forEach(entry ->
             taxonomies.put(new JSONObject().put("name", entry.getKey()).put("nonSpecific", entry.getValue())));
-        visible.sort(Comparator.comparing(Encounter::getDate).reversed());
         return result.put("species", taxonomies).put("submitters", submitters).put("contributors", contributors)
-            .put("encounters", rows).put("photos", DetailEncounters.gallery(visible, docs, db, request, false));
+            .put("encounters", rows)
+            .put("photos", OccurrenceMedia.gallery(visible, docs, db, request, result.getBoolean("editable")));
     }
 
     private static void addNames(Set<String> names, List<User> users) {
@@ -210,11 +227,38 @@ final class OccurrenceDetail extends RecordDetail {
         }
     }
 
+    private static Encounter soleMember(Occurrence occ) {
+        if (occ.getEncounters() == null || occ.getEncounters().size() != 1) return null;
+        Encounter enc = occ.getEncounters().get(0);
+        // Imports can leave a stale or one-way join. Keep the member visible,
+        // but require a matching reverse link before changing its stored date.
+        return enc != null && occ.getId().equals(enc.getOccurrenceID()) ? enc : null;
+    }
+
     private JSONObject update(Occurrence occ, JSONObject edit, User viewer,
         HttpServletRequest request, Shepherd db, boolean partial) {
         long version = occ.getVersion();
         String message;
         switch (required(edit, "operation")) {
+            case "date":
+                if (partial) return status(403);
+                Encounter enc = soleMember(occ);
+                if (enc == null || !enc.getId().equals(required(edit, "encounterId"))) return status(409);
+                lock(db, "SELECT \"CATALOGNUMBER\" FROM \"ENCOUNTER\" WHERE \"CATALOGNUMBER\" = ? FOR UPDATE",
+                    enc.getId());
+                db.getPM().refresh(enc);
+                if (!verifyMembers(db, occ) || occ.getVersion() != version || soleMember(occ) != enc ||
+                    edit.getLong("encounterVersion") != enc.getVersion()) return status(409);
+                if (!new RecordGrants(request, db, viewer).authorized(enc)) return status(403);
+                OccurrenceFields.date(occ, enc, edit, viewer);
+                // Keep private encounter values in that encounter's own history.
+                message = "Updated the sighting date fields.";
+                break;
+            case "observations":
+                JSONObject outcome = OccurrenceFields.observations(occ, edit, viewer);
+                if (!outcome.optBoolean("success")) return outcome;
+                message = null; // The batch appends its own history.
+                break;
             case "group":
                 message = updateGroup(occ, edit, request);
                 break;
@@ -243,7 +287,7 @@ final class OccurrenceDetail extends RecordDetail {
             default:
                 return status(400);
         }
-        occ.addComments(history(viewer, message));
+        if (message != null) occ.addComments(history(viewer, message));
         occ.setDWCDateLastModified(new org.joda.time.DateTime(Math.max(System.currentTimeMillis(), version + 1))
             .toString("yyyy-MM-dd HH:mm:ss.SSS"));
         return status(200);
@@ -255,9 +299,8 @@ final class OccurrenceDetail extends RecordDetail {
         if (behavior != null && !behavior.equals(occ.getGroupBehavior()) &&
             (behavior.length() > 500 || (!choices.isEmpty() && !choices.contains(behavior))))
             throw new IllegalArgumentException();
-        String count = text(edit, "individualCount");
-        Integer estimate = count == null ? null : Integer.valueOf(count);
-        if (estimate != null && estimate < 0) throw new IllegalArgumentException();
+        Integer estimate = OccurrenceFields.count(edit, "individualCount");
+        Integer adults = edit.has("numAdults") ? OccurrenceFields.count(edit, "numAdults") : occ.getNumAdults();
         String message = change("Group behavior", occ.getGroupBehavior(), behavior) + ". " +
             change("Estimated individuals", occ.getIndividualCount(), estimate);
         if (edit.has("visibilityIndex")) {
@@ -270,6 +313,10 @@ final class OccurrenceDetail extends RecordDetail {
                 throw new IllegalArgumentException();
             message += ". " + change("Visibility index", occ.getVisibilityIndex(), index);
             occ.setVisibilityIndex(index);
+        }
+        if (!Objects.equals(occ.getNumAdults(), adults)) {
+            message += ". " + change("Adults", occ.getNumAdults(), adults);
+            occ.setNumAdults(adults);
         }
         occ.setIndividualCount(estimate);
         occ.setGroupBehavior(behavior);

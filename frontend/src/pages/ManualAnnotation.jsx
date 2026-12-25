@@ -270,8 +270,9 @@ export default function ManualAnnotation() {
     <Container>
       {submissionDone ? (
         <AnnotationSuccessful
+          occurrenceId={searchParams.get("occurrenceId")}
           annotationId={responseData?.id}
-          encounterId={encounterId}
+          encounterId={responseData?.encounterId || encounterId}
           rect={calculateFinalRect(rect, scaleFactor, value)}
           imageData={data}
         />
@@ -363,7 +364,9 @@ export default function ManualAnnotation() {
               <h6>
                 <FormattedMessage id="DRAW_ANNOTATION" />
               </h6>
-              <div
+              <button
+                type="button"
+                className="border-0 bg-transparent p-0"
                 style={{
                   cursor: "pointer",
                   color: theme.primaryColors.primary500,
@@ -385,7 +388,7 @@ export default function ManualAnnotation() {
                 {drawStatus === "DELETE" && (
                   <i className="bi bi-trash ms-2"></i>
                 )}
-              </div>
+              </button>
             </div>
             <div
               id="image-container"

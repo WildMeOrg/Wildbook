@@ -109,6 +109,8 @@ export default function AuthenticatedSwitch({
             <Route path="/encounter" element={<Encounter />} />
 
             <Route path="/occurrence" element={<Occurrence />} />
+            <Route path="/sighting" element={<Occurrence />} />
+            <Route path="/sighting/sighting" element={<Occurrence />} />
             <Route path="/encounter-search" element={<EncounterSearch />} />
             <Route path="/admin/logs" element={<AdminLogs />} />
             <Route path="/manual-annotation" element={<ManualAnnotation />} />

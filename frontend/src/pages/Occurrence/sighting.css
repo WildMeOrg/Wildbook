@@ -1,0 +1,475 @@
+.sighting {
+  max-width: 1120px;
+  margin: auto;
+  color: #303336;
+}
+.sighting a {
+  text-decoration: underline;
+  text-underline-offset: 0.12em;
+}
+.sighting header h1 {
+  font-size: 1.75rem;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.sighting-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 32.14%) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+  margin-top: 20px;
+}
+.sighting-sidebar {
+  display: grid;
+  gap: 16px;
+}
+.sighting-sidebar-toggle {
+  display: none;
+}
+.sighting-card {
+  min-width: 0;
+  position: relative;
+  padding: 12px;
+  border-radius: 16px;
+  box-shadow:
+    0 6px 14px rgb(0 0 0 / 12%),
+    0 2px 5px rgb(0 0 0 / 3%);
+  background: white;
+  scroll-margin-top: 80px;
+}
+.sighting-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 36px 12px 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.sighting-card h2 .bi {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  font-size: 1.1rem;
+  border-radius: 50%;
+  color: var(--record-link);
+  background: var(--record-wash);
+}
+.sighting-encounters h2 {
+  font-size: 1.25rem;
+  margin: 0 0 16px;
+}
+.sighting-encounters h2 .bi {
+  width: 44px;
+  height: 44px;
+  font-size: 1.35rem;
+}
+.sighting-action,
+.sighting-property button,
+.sighting-encounter-id button,
+.sighting-pager button,
+.sighting-options {
+  color: var(--record-link, #007599);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+.sighting-card button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.sighting-action:not(:disabled):hover,
+.sighting-pager button:hover,
+.sighting-options:hover {
+  background: var(--record-wash, #e5f6ff);
+}
+.sighting-action {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  height: 36px;
+  width: 36px;
+  font-size: 1.25rem;
+}
+.sighting .record-facts > div {
+  display: block;
+  padding: 0;
+  margin-top: 4px;
+  border: none;
+}
+.sighting .record-facts :is(dt, dd) {
+  display: inline;
+  font: inherit;
+  color: inherit;
+}
+.sighting .record-facts dt::after {
+  content: ": ";
+}
+.sighting .record-comments,
+.sighting-scroll {
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-line;
+}
+.sighting-map {
+  margin-top: 6px;
+  aspect-ratio: 2;
+  background: #93d8e8;
+  overflow: hidden;
+}
+.sighting-map svg {
+  display: block;
+  width: 100%;
+}
+.sighting-editor .form-label,
+.sighting-editor label {
+  margin-bottom: 4px;
+}
+.sighting-editor fieldset > .mb-3 {
+  margin-bottom: 10px !important;
+}
+.sighting-editor input[readonly] {
+  background: #f3f6f7;
+}
+.sighting-editor .btn {
+  border-color: var(--record-link);
+}
+.sighting-editor .btn-outline-primary {
+  color: var(--record-link);
+}
+.sighting-editor .btn-primary,
+.sighting-editor .btn:hover {
+  background-color: var(--record-link);
+  color: white;
+}
+.sighting-property {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 6px;
+  align-items: end;
+  margin-bottom: 8px;
+}
+.sighting-property label {
+  min-width: 0;
+}
+.sighting-property s {
+  grid-column: 1 / 3;
+  align-self: center;
+}
+.sighting-property button {
+  font-size: 1.1rem;
+  margin-bottom: 8px;
+}
+.sighting-media {
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.sighting-filename,
+.sighting-navigation,
+.sighting-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sighting-filename {
+  margin: 0 4px 6px;
+}
+.sighting-keywords {
+  position: relative;
+  flex-shrink: 0;
+}
+.sighting-keywords summary {
+  color: var(--record-link, #007599);
+}
+.sighting-keywords ul {
+  z-index: 1;
+  position: absolute;
+  top: 100%;
+  right: 0;
+  width: max-content;
+  max-width: min(16rem, 75vw);
+  padding: 12px 20px 12px 30px;
+  max-height: 12rem;
+  overflow: auto;
+  border-radius: 8px;
+  background: white;
+  box-shadow: 0 3px 14px rgb(0 0 0 / 20%);
+}
+.sighting-stage {
+  position: relative;
+  aspect-ratio: 1.38;
+}
+.sighting-large .sighting-stage {
+  aspect-ratio: auto;
+  height: 68vh;
+}
+.sighting-image,
+.sighting-missing-image {
+  display: grid;
+  position: absolute;
+  inset: 0;
+  place-items: center;
+  background: #f1f4f6;
+}
+.sighting-missing-image {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+}
+.sighting-image img,
+.sighting-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.sighting-overlay {
+  pointer-events: none;
+}
+.sighting-overlay rect {
+  fill: transparent;
+  stroke: #ff304d;
+  stroke-dasharray: 6 4;
+  stroke-width: 1.75px;
+  filter: drop-shadow(0 0 1px #fff);
+}
+.sighting-overlay rect[role="button"] {
+  cursor: pointer;
+  pointer-events: all;
+}
+.sighting-overlay rect.selected-box {
+  stroke-dasharray: none;
+  stroke-width: 2px;
+}
+.sighting-overlay rect:focus-visible,
+.sighting-overlay rect:hover {
+  stroke: #ff294a;
+  stroke-width: 3px;
+  filter: drop-shadow(0 0 2px #fff);
+}
+.sighting-annotate,
+.sighting-tools {
+  position: absolute;
+  right: 8px;
+  display: flex;
+  gap: 6px;
+}
+.sighting-annotate {
+  bottom: 8px;
+}
+.sighting-tools {
+  top: 8px;
+}
+.sighting-annotate a,
+.sighting-tools button,
+.sighting-annotate a:hover {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  background: rgb(19 31 39 / 80%);
+  border: 1px solid rgb(255 255 255 / 65%);
+  border-radius: 6px;
+  color: white;
+  text-decoration: none !important;
+}
+.sighting-stage :focus-visible {
+  outline: 3px solid white;
+  outline-offset: 2px;
+}
+.sighting-navigation {
+  margin-top: 8px;
+}
+.sighting-thumbs {
+  display: flex;
+  align-items: center;
+  position: relative;
+  gap: 12px;
+  min-width: 0;
+  padding: 4px;
+  overflow: auto;
+}
+.sighting-thumbs button {
+  flex: 0 0 56px;
+  height: 42px;
+  position: relative;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  padding: 0;
+}
+.sighting-thumbs button[aria-current] {
+  outline: 3px solid var(--record-accent, #00acce);
+}
+.sighting-thumbs button:focus-visible {
+  outline: 3px solid var(--record-ink, #004b66);
+}
+.sighting-thumbs .sighting-overlay rect {
+  stroke-width: 1px;
+}
+.sighting-pager {
+  white-space: nowrap;
+  flex-shrink: 0;
+  gap: 2px;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+.sighting-encounters .table-responsive {
+  border: 1px solid var(--record-line);
+  border-radius: 5px;
+}
+.sighting-encounters .record-table {
+  font-size: 1rem;
+}
+.sighting-encounters .record-table :is(th, td) {
+  min-width: 4.7rem;
+  padding: 8px;
+}
+.sighting-encounters .record-table th {
+  font-weight: 600;
+  color: inherit;
+  background: none;
+  white-space: nowrap;
+}
+.sighting-encounters .record-sort .bi {
+  color: var(--record-muted);
+}
+.sighting-encounters tr:last-child td {
+  border-bottom: none;
+}
+.sighting-encounters tr[aria-current] td {
+  background: var(--record-wash);
+}
+.sighting-encounter-id {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 10rem;
+}
+.sighting-encounter-id button {
+  min-width: 26px;
+  min-height: 26px;
+}
+.sighting-options {
+  font-size: 0.9rem;
+  padding: 0 6px;
+  margin-top: 6px;
+}
+.sighting-options .bi {
+  margin-inline-end: 6px;
+}
+.sighting-filters {
+  margin-block: 1rem;
+}
+.sighting-filters button,
+.sighting-sidebar-toggle {
+  background: white;
+  border: 1px solid var(--record-line);
+  padding: 5px 12px;
+  border-radius: 20px;
+  color: var(--record-ink);
+  font-size: 0.9rem;
+}
+.sighting-filters button[aria-pressed="true"] {
+  border-color: var(--record-link);
+  background: var(--record-wash);
+}
+.sighting-coverage {
+  height: 8px;
+  margin-block: 8px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--record-line);
+}
+.sighting-coverage span {
+  display: block;
+  height: 100%;
+  background: var(--record-link);
+}
+.sighting-detection {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  background: var(--record-wash);
+  color: var(--record-ink);
+  border-radius: 6px;
+  margin-top: 8px;
+  padding: 12px;
+}
+@media (max-width: 991px) {
+  .sighting-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .sighting-sidebar-toggle {
+    display: block;
+    background: var(--record-wash);
+    font-size: 1rem;
+    text-align: start;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .sighting-sidebar-toggle .bi {
+    float: right;
+  }
+  .sighting-collapsed {
+    display: none;
+  }
+  .sighting header h1 {
+    font-size: 1.45rem;
+  }
+  .sighting-encounters h2 {
+    font-size: 1.1rem;
+  }
+  .sighting-map {
+    max-width: 440px;
+  }
+}
+
+.sighting-card:has(> dl:empty:last-child) h2 {
+  margin-bottom: 0;
+}
+@media (max-width: 600px) {
+  .sighting-stage {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr auto;
+    gap: 6px;
+    aspect-ratio: auto;
+  }
+  .sighting-stage > :is(.sighting-image, .sighting-missing-image) {
+    position: relative;
+    grid-column: 1 / -1;
+    aspect-ratio: 1.38;
+  }
+  .sighting-large .sighting-stage > .sighting-image {
+    aspect-ratio: auto;
+  }
+  .sighting-tools,
+  .sighting-annotate {
+    position: static;
+    grid-row: 2;
+  }
+  .sighting-tools {
+    grid-column: 2;
+    justify-content: end;
+  }
+  .sighting-annotate a,
+  .sighting-tools button {
+    background: var(--record-wash, #e5f6ff);
+    color: var(--record-link, #007599);
+    border: none;
+  }
+  .sighting-stage :is(button, a):focus-visible {
+    outline-color: var(--record-link, #007599);
+  }
+}

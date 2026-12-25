@@ -1,13 +1,33 @@
 # React sighting page
 
-## 2026-12-24
+## 2026-12-25 · Sighting details prototype
+
+This revision implements the [Wildbook sighting details design](https://www.figma.com/proto/e7nVtaBNnm3OZSL1PGaKdm/WB---Sighting-Details-Page?node-id=1-11). The bookmark and API URLs are unchanged. Both /react/sighting and /react/sighting/sighting accept the same number parameter. Deploy the Java and React builds together. The existing database schema and OpenSearch mapping are sufficient.
+
+### Reviewing a sighting
+
+- A signed-in researcher who submits an encounter can open the encounter or the linked sighting from the confirmation dialog. Both paths retain rejected-file warnings. Anonymous submissions keep the existing encounter confirmation.
+- Selecting a photo or an annotation reveals the corresponding encounter, including on another table page. The solid box belongs to the selected annotation. Dashed boxes belong to the other visible annotations. Select the image symbol in a row to find its photo. The annotation editors include a return link that selects the saved annotation if it is still visible. If drawing another animal creates a new encounter, its confirmation links to that encounter when authorized. Eight thumbnails load at a time. The gallery has no total image limit.
+- The table shows individual, encounter ID, sex, haplotype and behavior. Open **More columns and filters** for the other columns, text search and identification chart. The haplotype column uses genetic data. Species are listed in Details.
+- Detection and recent uploads awaiting a display image trigger bounded refreshes. The page pauses during edits and in background tabs. Use **Try again** if a detection takes longer.
+- Location shows the sighting coordinates when available. Otherwise it plots visible encounter positions and labels approximate Location ID centers. The regional preview works without a Google Maps key. It uses [Natural Earth 1:110m land](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/) in the [public domain](https://www.naturalearthdata.com/about/terms-of-use/), simplified and rounded to 0.1°. The coastline is for orientation. The displayed coordinates retain their recorded precision.
+
+### Editing and privacy
+
+- The date editor appears for a single authorized encounter with a matching reverse link. It checks both revisions and the encounter ID under database locks. A date change updates the encounter and the sighting timestamp together. A verbatim-only edit preserves the existing timestamp. With multiple encounters, change each date on its encounter page. The summary uses the visible dates and lists any year-only or month-only values separately.
+- The location editor changes the sighting coordinates, bearing and distance. Encounter locations stay on their respective records. The counts for adults and estimated group size are editable. The distinct identified count is calculated from visible encounter links.
+- Save observation labels and values together. Renaming retains the ID and creation time. Use the minus button to mark an entry for removal and the undo button to restore it before saving. New notes append to the sighting history. A duplicate label or stale revision blocks the entire batch.
+- PostgreSQL supplies photo membership, detection status, annotation geometry and keyword labels in batches. A current encounter search document can supply image URLs and dimensions if the asset UUID and revision agree. The query omits the annotation array from the index because it can contain private animals on the same asset.
+- A shared photo shows only the annotations attached to visible encounters. For a non-admin, a linked animal outside those rows suppresses the filename, keywords and links to the whole-image editors. The underlying shared photograph itself is unchanged.
+
+## 2026-12-24 · Original migration
 
 The `feat/react-occurrence` branch replaces the detail page at `/occurrence.jsp?number=<sighting-id>` with `/react/occurrence?number=<sighting-id>`. The JSP redirects existing bookmarks. Deploy the React build and the Java application together. No database or index migration is needed.
 
 ### What changed
 
 - The gallery, encounter table, species, contributors, survey links, observations, behavior history and comments remain available. The overview distinguishes the recorded group estimates from the distinct individuals identified in the visible encounters.
-- Select either segment of the identification chart to filter the table. Two encounters assigned to one animal count as two linked encounters and one identified individual. A restricted table with no visible encounters shows a dash for quantities that cannot be determined.
+- Use the buttons under the identification chart to filter the table. Two encounters assigned to one animal count as two linked encounters and one identified individual. A restricted table with no visible encounters shows a dash for quantities that cannot be determined.
 - The page requests current encounter fields and eligible gallery URLs from OpenSearch in batches of up to 250 authorized IDs. It verifies each returned ID, revision, owner, location and parent link. Missing or outdated documents fall back to the database. Dates retain their recorded precision.
 - Researchers can edit the group, position and observations when authorized. A survey change affects encounter media and requires authorization for **every** encounter. A conflict refreshes the record while keeping the original draft open for comparison.
 
@@ -36,7 +56,7 @@ Use a test catalog with editable records. The branch can be tested independently
 Run the focused Java tests with Docker available for Testcontainers.
 
 ```sh
-mvn -Dtest=OccurrenceDetailTest,OccurrenceSurveyDbTest,DetailEncountersTest,RecordGrantsDbTest,KeywordEditReindexesEncounterDbTest test
+mvn -Dtest=OccurrenceDetailTest,OccurrenceSurveyDbTest,OccurrenceMediaTest,OccurrenceFieldsTest,DetailEncountersTest,RecordGrantsDbTest,KeywordEditReindexesEncounterDbTest test
 cd frontend
-npx jest --ci --runInBand --coverage=false --roots src/__tests__/pages --testPathPattern 'pages/(RecordDetail|Occurrence|Encounter/IdentifySectionReview)'
+npx jest --ci --runInBand --coverage=false --roots src/__tests__/pages --testPathPattern 'pages/(AnnotationSuccessful|ManualAnnotationPage|RecordDetail|Occurrence|ReportAnEncounterPage/(ReportConfirm|ReportAnEncounter|ReportEncounterStore|reportDateTime)|Encounter/IdentifySectionReview)'
 ```

@@ -9,7 +9,7 @@ export async function patchDetail(endpoint, params, edit) {
   if (!data?.success) throw new Error();
 }
 
-function Field({ field }) {
+export function Field({ field }) {
   const t = useLabels();
   const listId = useId();
   const { label, type = "text", options, suggestions, help, ...attrs } = field;

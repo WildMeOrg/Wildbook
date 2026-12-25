@@ -110,6 +110,9 @@ describe("ReportEncounter Component", () => {
     const submitButton = screen.getByRole("button", {
       name: /SUBMIT_ENCOUNTER/i,
     });
+    expect(submitButton).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(submitButton).toBeEnabled();
     fireEvent.click(submitButton);
 
     await waitFor(() => {
@@ -137,11 +140,35 @@ describe("ReportEncounter Component", () => {
     const submitButton = screen.getByRole("button", {
       name: /SUBMIT_ENCOUNTER/i,
     });
+    expect(submitButton).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(submitButton).toBeEnabled();
     fireEvent.click(submitButton);
 
     await waitFor(() => {
       expect(mockSubmitReport).toHaveBeenCalled();
     });
+  });
+
+  test("the signed-in result can open the returned sighting and cannot be submitted twice", async () => {
+    const submitReport = jest.fn().mockResolvedValue({ id: "enc", occurrenceId: "s+1", assets: [] });
+    ReportEncounterStore.mockImplementation(() => ({
+      submitReport,
+      finished: true,
+      success: true,
+      setIsHumanLocal: jest.fn(),
+      validateFields: jest.fn(() => true),
+      isHumanLocal: true,
+      setImageRequired: jest.fn(),
+    }));
+    renderWithProviders(<ReportEncounter />, true);
+    const button = screen.getByRole("button", { name: /SUBMIT_ENCOUNTER/i });
+    fireEvent.click(button);
+    expect(await screen.findByRole("link", { name: "View Sighting" }))
+      .toHaveAttribute("href", "/react/occurrence?number=s%2B1");
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(submitReport).toHaveBeenCalledTimes(1);
   });
 
   test("displays error message when submission fails", async () => {
@@ -163,6 +190,9 @@ describe("ReportEncounter Component", () => {
     const submitButton = screen.getByRole("button", {
       name: /SUBMIT_ENCOUNTER/i,
     });
+    expect(submitButton).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(submitButton).toBeEnabled();
     fireEvent.click(submitButton);
 
     await waitFor(() => {

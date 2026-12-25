@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "react-bootstrap";
 import PropTypes from "prop-types";
 import { useIntl } from "react-intl";
@@ -12,6 +12,9 @@ export function RecordTable({
   title,
   sortBy,
   descending = false,
+  compact = false,
+  selection,
+  onSelect,
 }) {
   const t = useLabels();
   const { locale } = useIntl();
@@ -48,32 +51,47 @@ export function RecordTable({
   const lastPage = Math.max(0, Math.ceil(results.length / PAGE_SIZE) - 1);
   const current = Math.min(page, lastPage);
   const start = current * PAGE_SIZE;
+  // Reveal a row selected in the gallery without resetting paging on every
+  // table update. A deliberate selection can also clear a conflicting search.
+  const revealed = useRef(null);
+  useEffect(() => {
+    if (!selection?.id || selection === revealed.current) return;
+    const index = results.findIndex((row) => row.id === selection.id);
+    if (index < 0 && search && rows.some((row) => row.id === selection.id)) {
+      setSearch("");
+      return;
+    }
+    revealed.current = selection;
+    if (index >= 0) setPage(Math.floor(index / PAGE_SIZE));
+  }, [results, selection, rows, search]);
   if (!rows.length) return <p className="text-secondary mb-0">{t("NONE")}</p>;
 
   return (
     <div>
-      <div className="d-flex align-items-center flex-wrap gap-2 justify-content-between mb-2">
-        <span className="small text-secondary" role="status">
-          {results.length
-            ? t("RECORD_RANGE", {
-                first: start + 1,
-                last: Math.min(results.length, start + PAGE_SIZE),
-                total: results.length,
-              })
-            : t("NO_RESULTS_FOR_SELECTED_VIEW")}
-        </span>
-        <input
-          className="form-control form-control-sm record-search"
-          type="search"
-          aria-label={t("SEARCH") + " " + t(title)}
-          placeholder={t("SEARCH")}
-          value={search}
-          onChange={(event) => {
-            setSearch(event.target.value);
-            setPage(0);
-          }}
-        />
-      </div>
+      {(!compact || rows.length > PAGE_SIZE || search) && (
+        <div className="d-flex align-items-center flex-wrap gap-2 justify-content-between mb-2">
+          <span className="small text-secondary" role="status">
+            {results.length
+              ? t("RECORD_RANGE", {
+                  first: start + 1,
+                  last: Math.min(results.length, start + PAGE_SIZE),
+                  total: results.length,
+                })
+              : t("NO_RESULTS_FOR_SELECTED_VIEW")}
+          </span>
+          <input
+            className="form-control form-control-sm record-search"
+            type="search"
+            aria-label={t("SEARCH") + " " + t(title)}
+            placeholder={t("SEARCH")}
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setPage(0);
+            }}
+          />
+        </div>
+      )}
       <div
         className="table-responsive"
         tabIndex={0}
@@ -128,7 +146,20 @@ export function RecordTable({
           </thead>
           <tbody>
             {results.slice(start, start + PAGE_SIZE).map((row, i) => (
-              <tr key={row.id ?? i}>
+              <tr
+                key={row.id ?? i}
+                aria-current={
+                  selection?.id && selection.id === row.id ? "true" : undefined
+                }
+                onClick={
+                  onSelect
+                    ? (event) => {
+                        if (!event.target.closest("a, button"))
+                          onSelect(row.id);
+                      }
+                    : undefined
+                }
+              >
                 {columns.map((col) => {
                   const value = col.render ? col.render(row) : col.value(row);
                   return (
@@ -171,6 +202,9 @@ RecordTable.propTypes = {
   title: PropTypes.string.isRequired,
   sortBy: PropTypes.string,
   descending: PropTypes.bool,
+  compact: PropTypes.bool,
+  selection: PropTypes.object,
+  onSelect: PropTypes.func,
 };
 
 const types = (row) =>
@@ -182,9 +216,12 @@ const types = (row) =>
   ].filter(Boolean);
 
 export function EncounterTable({
+  tableOptions,
   rows,
   extraColumns,
+  selectColumns,
   showLocality = false,
+  showHaplotype = true,
   anonymous = false,
 }) {
   const t = useLabels();
@@ -235,15 +272,18 @@ export function EncounterTable({
     { label: "ALTERNATE_ID", value: (row) => row.otherCatalogNumbers },
     { label: "SEX", value: (row) => sexLabel(row.sex, t) },
     { label: "BEHAVIOR", value: (row) => row.behavior },
-    { label: "RECORD_HAPLOTYPE", value: (row) => row.haplotype },
+    ...(showHaplotype
+      ? [{ label: "RECORD_HAPLOTYPE", value: (row) => row.haplotype }]
+      : []),
   ];
   return (
     <RecordTable
       rows={rows}
-      columns={columns}
+      columns={selectColumns ? selectColumns(columns) : columns}
       title="ENCOUNTERS"
       sortBy="DATE"
       descending
+      {...tableOptions}
     />
   );
 }

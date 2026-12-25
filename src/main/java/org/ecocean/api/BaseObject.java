@@ -177,6 +177,10 @@ public class BaseObject extends ApiBase {
                 // these are needed for display in results
                 rtn.put("locationId", enc.getLocationID());
                 rtn.put("submissionDate", enc.getDWCDateAdded());
+                // The sighting detail route requires a researcher. Keep anonymous
+                // confirmations and their encounter-only access unchanged.
+                if (currentUser != null && request.isUserInRole("researcher"))
+                    rtn.put("occurrenceId", enc.getOccurrenceID());
                 break;
             case "occurrences":
                 if (currentUser == null) {
@@ -200,6 +204,14 @@ public class BaseObject extends ApiBase {
                     rtn.put("error", "access denied");
                 } else {
                     obj = Annotation.createFromApi(payload, files, myShepherd);
+                    // Another animal on a shared photo can create a new encounter.
+                    // Return the actual parent only when the researcher can open it.
+                    if (obj instanceof Annotation && request.isUserInRole("researcher")) {
+                        List<Encounter> parents = ((Annotation)obj).parentEncounters(myShepherd);
+                        if (parents.size() == 1 &&
+                            new RecordGrants(request, myShepherd, currentUser).authorized(parents.get(0)))
+                            rtn.put("encounterId", parents.get(0).getId());
+                    }
                 }
                 break;
             default:

@@ -40,7 +40,9 @@ class OccurrenceDetailTest {
         when(request.getRemoteUser()).thenReturn("owner");
         when(viewer.getUsername()).thenReturn("owner");
         when(db.getPM()).thenReturn(pm);
-        when(pm.newQuery(eq("javax.jdo.query.SQL"), anyString())).thenReturn(mock(javax.jdo.Query.class));
+        javax.jdo.Query lookup = mock(javax.jdo.Query.class);
+        when(lookup.executeWithArray(any(Object[].class))).thenReturn(List.of());
+        when(pm.newQuery(eq("javax.jdo.query.SQL"), anyString())).thenReturn(lookup);
         javax.jdo.Query tracks = mock(javax.jdo.Query.class);
         when(pm.newQuery(SurveyTrack.class, "occurrences.contains(:occ)")).thenReturn(tracks);
         when(tracks.execute(occ)).thenReturn(List.of());
@@ -90,6 +92,9 @@ class OccurrenceDetailTest {
             verify(hidden, never()).getMedia();
             JSONObject update = new JSONObject().put("version", occ.getVersion()).put("operation", "survey");
             assertEquals(403, api.process(request, db, viewer, update).getInt("statusCode"));
+            assertFalse(result.getBoolean("dateEditable"));
+            assertEquals(403, api.process(request, db, viewer, update.put("operation", "date"))
+                .getInt("statusCode"));
             when(allowed.getSubmitterID()).thenReturn("peer");
             assertEquals(403, api.process(request, db, viewer, null).getInt("statusCode"));
             when(grants.execute("owner")).thenReturn(
@@ -129,6 +134,36 @@ class OccurrenceDetailTest {
             verify(shepherds.constructed().get(1)).commitDBTransactionWithStatus();
             for (Shepherd sh : shepherds.constructed()) verify(sh).rollbackAndClose();
             assertEquals("Cloudy", occ.getObservationByName("weather").getValue());
+        }
+    }
+
+    @Test void dateRequiresTheSameSoleMemberAndBothCurrentVersions() {
+        when(request.isUserInRole("admin")).thenReturn(true);
+        Encounter enc = new Encounter();
+        enc.setCatalogNumber("one");
+        enc.setYear(2012);
+        occ.addEncounterAndUpdateIt(enc);
+        JSONObject edit = new JSONObject().put("operation", "date").put("encounterId", "one")
+            .put("date", "2020-04").put("verbatimEventDate", "After the storm")
+            .put("version", occ.getVersion()).put("encounterVersion", enc.getVersion());
+        try (MockedStatic<CommonConfiguration> config = mockStatic(CommonConfiguration.class)) {
+            config.when(() -> CommonConfiguration.isCatalogEditable("context0")).thenReturn(true);
+            assertEquals(409, api.process(request, db, viewer, edit.put("encounterId", "different"))
+                .getInt("statusCode"));
+            edit.put("encounterId", "one").put("encounterVersion", enc.getVersion() - 1);
+            assertEquals(409, api.process(request, db, viewer, edit).getInt("statusCode"));
+            assertEquals(2012, enc.getYear());
+            edit.put("encounterVersion", enc.getVersion());
+            assertEquals(200, api.process(request, db, viewer, edit).getInt("statusCode"));
+            assertEquals("2020-04", enc.getDate());
+            assertFalse(occ.getCommentsExport().contains("After the storm"));
+            assertTrue(enc.getVersion() > edit.getLong("encounterVersion"));
+            assertEquals(409, api.process(request, db, viewer, edit).getInt("statusCode"));
+            Encounter second = new Encounter();
+            second.setCatalogNumber("two");
+            occ.addEncounterAndUpdateIt(second);
+            edit.put("version", occ.getVersion()).put("encounterVersion", enc.getVersion());
+            assertEquals(409, api.process(request, db, viewer, edit).getInt("statusCode"));
         }
     }
 

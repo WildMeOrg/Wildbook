@@ -10,3 +10,39 @@
 .report-confirm-actions button a {
   min-width: 0;
 }
+
+.report-sighting-success {
+  max-width: 720px;
+  overflow-wrap: anywhere;
+}
+.report-sighting-success .modal-content {
+  border-radius: 12px;
+}
+.report-sighting-success .modal-title {
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+.report-success-images {
+  display: flex;
+  gap: 12px;
+  overflow: auto;
+}
+.report-success-images img {
+  flex: 0 0 144px;
+  width: 144px;
+  height: 100px;
+  background: #f1f4f6;
+  object-fit: contain;
+}
+.report-sighting-success .btn {
+  background: var(--confirm-color);
+  border: 1px solid var(--confirm-color);
+  color: white;
+}
+.report-sighting-success .btn.outline {
+  color: var(--confirm-color);
+  background: white;
+}
+.report-sighting-success .btn:hover {
+  text-decoration: underline;
+}

@@ -238,14 +238,17 @@ Panel.propTypes = {
 };
 
 export function Facts({ entries }) {
+  const id = useId();
   return (
     <dl className="record-facts m-0">
       {entries.map(([key, value]) => (
         <div key={key}>
-          <dt>
+          <dt id={id + key}>
             <FormattedMessage id={key} />
           </dt>
-          <dd className="m-0">{value === "" || value == null ? "—" : value}</dd>
+          <dd className="m-0" aria-labelledby={id + key}>
+            {value === "" || value == null ? "—" : value}
+          </dd>
         </div>
       ))}
     </dl>
@@ -270,7 +273,8 @@ export function Metrics({ entries }) {
   );
 }
 
-export function Comments({ comments, action }) {
+export function CommentText({ comments }) {
+  const t = useLabels();
   // Classic comments contain HTML for merge history and audit entries. Preserve
   // formatting without accepting attributes, links or embedded resources.
   const markup = DOMPurify.sanitize(comments || "", {
@@ -279,18 +283,25 @@ export function Comments({ comments, action }) {
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
   });
+  return markup ? (
+    <div
+      className="record-comments"
+      role="group"
+      aria-label={t("RECORD_COMMENTS")}
+      tabIndex={0}
+      dangerouslySetInnerHTML={{ __html: markup }}
+    />
+  ) : (
+    <span className="text-secondary">
+      <FormattedMessage id="NONE" />
+    </span>
+  );
+}
+
+export function Comments({ comments, action }) {
   return (
     <Panel title="RECORD_COMMENTS" icon="chat-left-text" action={action}>
-      {markup ? (
-        <div
-          className="record-comments"
-          dangerouslySetInnerHTML={{ __html: markup }}
-        />
-      ) : (
-        <span className="text-secondary">
-          <FormattedMessage id="NONE" />
-        </span>
-      )}
+      <CommentText comments={comments} />
     </Panel>
   );
 }

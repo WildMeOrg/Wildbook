@@ -14,6 +14,15 @@ import messages from "../../../locale/en.json";
 import Occurrence from "../../../pages/Occurrence/Occurrence";
 
 jest.mock("axios");
+// Keep the real status rules while shortening the two polling tests.
+jest.mock("../../../pages/Encounter/pollingHelpers", () => ({
+  ...jest.requireActual("../../../pages/Encounter/pollingHelpers"),
+  POLL_INTERVAL_MS: 60,
+  MAX_POLL_CYCLES: 2,
+}));
+jest.mock("../../../SiteSettingsContext", () => ({
+  useSiteSettings: () => ({ data: {} }),
+}));
 jest.unmock("react-intl");
 
 const data = {
@@ -80,7 +89,9 @@ test("missing identifier never requests data", () => {
 
 test("counts distinct animals separately and filters encounter rows by identification", async () => {
   show();
-  expect(await screen.findByRole("heading", { name: "occ+1" })).toBeVisible();
+  expect(
+    await screen.findByRole("heading", { name: "Sighting from South" }),
+  ).toBeVisible();
   expect(
     screen.getByRole("definition", { name: messages.OCCURRENCE_IDENTIFIED }),
   ).toHaveTextContent("1");
@@ -98,17 +109,20 @@ test("counts distinct animals separately and filters encounter rows by identific
     "text-decoration-underline",
   );
   expect(screen.getByText("H2")).toBeVisible();
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.OCCURRENCE_COLUMNS }),
+  );
   fireEvent.click(screen.getByRole("button", { name: /Unidentified/ }));
   expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(2);
-  expect(screen.getByText("South")).toBeVisible();
+  expect(within(screen.getByRole("table")).getByText("South")).toBeVisible();
   expect(screen.queryByText("Leo")).not.toBeInTheDocument();
 });
 
 test("edit preserves unlisted choices and refreshes on success", async () => {
   axios.patch.mockResolvedValue({ data: { success: true } });
   show();
-  fireEvent.click(await screen.findByRole("button", { name: "Edit Overview" }));
-  const form = within(screen.getByRole("dialog"));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Details" }));
+  const form = within(screen.getByRole("form"));
   expect(form.getByLabelText(messages.FILTER_GROUP_BEHAVIOR)).toHaveValue(
     "resting",
   );
@@ -117,7 +131,7 @@ test("edit preserves unlisted choices and refreshes on success", async () => {
   });
   fireEvent.click(form.getByText(messages.SAVE));
   await waitFor(() =>
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    expect(screen.queryByRole("form")).not.toBeInTheDocument(),
   );
   expect(axios.get).toHaveBeenCalledTimes(2);
   expect(axios.patch).toHaveBeenCalledWith(
@@ -127,6 +141,7 @@ test("edit preserves unlisted choices and refreshes on success", async () => {
       version: 23,
       groupBehavior: "resting",
       individualCount: "6",
+      numAdults: "0",
       visibilityIndex: "0",
     },
     { params: { number: "occ+1" } },
@@ -186,4 +201,314 @@ test("duplicate observations allow correction without discarding the draft", asy
   );
   expect(screen.getByText(messages.SAVE)).toBeEnabled();
   expect(axios.get).toHaveBeenCalledTimes(1);
+});
+
+const shared = {
+  assetId: 42,
+  width: 640,
+  height: 480,
+  url: "/transect.jpg",
+  filename: "transect.jpg",
+  keywords: ["Side: Left", "Colony"],
+  canAnnotate: true,
+  encounterId: "e1",
+  encounterIds: ["e1", "e3"],
+  boxes: [
+    {
+      id: "b1",
+      x: 1,
+      y: 3,
+      width: 80,
+      height: 40,
+      theta: 0,
+      encounterId: "e1",
+    },
+    {
+      id: "b2",
+      x: 200,
+      y: 0,
+      width: 120,
+      height: 30,
+      theta: 0.5,
+      encounterId: "e3",
+      iaClass: "50% red",
+    },
+  ],
+};
+
+test("boxes, selected rows, and editor links stay in sync on shared photos", async () => {
+  axios.get.mockResolvedValue({ data: { ...data, photos: [shared] } });
+  show();
+  const tokens = await screen.findAllByRole("button", {
+    name: /^Annotations \d/,
+  });
+  expect(tokens[0]).toHaveAttribute("aria-pressed", "true");
+  fireEvent.keyDown(tokens[1], { key: "Enter" });
+  const row = screen.getByRole("link", { name: "e3" }).closest("tr");
+  expect(row).toHaveAttribute("aria-current", "true");
+  expect(tokens[1]).toHaveAttribute("aria-pressed", "true");
+  const params = new URL(
+    screen.getByRole("link", { name: messages.EDIT_ANNOTATION }).href,
+  ).searchParams;
+  expect(params.get("encounterId")).toBe("e3");
+  expect(params.get("annotationId")).toBe("b2");
+  expect(JSON.parse(decodeURIComponent(params.get("annotation"))).iaClass).toBe(
+    "50% red",
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Show photo for encounter e1" }),
+  );
+  expect(tokens[0]).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.SHOW_ANNOTATIONS }),
+  );
+  expect(
+    screen.queryByRole("link", { name: messages.EDIT_ANNOTATION }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: messages.ADD_ANNOTATION }),
+  ).toHaveAttribute(
+    "href",
+    "/react/manual-annotation?encounterId=e1&assetId=42&occurrenceId=occ%2B1",
+  );
+  fireEvent.click(screen.getByText("2 keywords"));
+  expect(screen.getByText("Side: Left")).toBeVisible();
+  const keywords = screen.getByRole("list", { name: "2 keywords" });
+  expect(keywords).toHaveAttribute("tabindex", "0");
+  fireEvent.keyDown(keywords, { key: "Escape" });
+  expect(screen.getByText("2 keywords")).toHaveFocus();
+  expect(
+    screen.getByRole("group", { name: messages.RECORD_COMMENTS }),
+  ).toHaveAttribute("tabindex", "0");
+});
+
+test("the last of 695 photos can reveal its row on another page and clear a conflicting search", async () => {
+  const encounters = Array.from({ length: 695 }, (_, i) => ({ id: "E-" + i }));
+  const photos = encounters.map((e, i) => ({
+    url: "/photos/" + i,
+    assetId: i,
+    encounterId: e.id,
+  }));
+  axios.get.mockResolvedValue({ data: { ...data, photos, encounters } });
+  show();
+  const search = await screen.findByRole("searchbox");
+  expect(
+    screen.getAllByRole("button", { name: /^Photo \d+ of 695$/ }),
+  ).toHaveLength(8);
+  fireEvent.change(search, { target: { value: "E-0" } });
+  fireEvent.click(screen.getByRole("button", { name: "Previous Images" }));
+  expect(search).toHaveValue("");
+  expect(
+    (await screen.findByRole("link", { name: "E-694" })).closest("tr"),
+  ).toHaveAttribute("aria-current", "true");
+  expect(
+    screen.getByRole("button", { name: "Photo 695 of 695" }),
+  ).toHaveAttribute("aria-current", "true");
+  expect(
+    screen.getAllByRole("button", { name: /^Photo \d+ of 695$/ }).length,
+  ).toBeLessThanOrEqual(8);
+});
+
+test("a mixed-access shared asset never offers annotation tools", async () => {
+  const only = {
+    ...shared,
+    canAnnotate: false,
+    keywords: undefined,
+    boxes: shared.boxes.slice(0, 1),
+  };
+  axios.get.mockResolvedValue({
+    data: {
+      ...data,
+      photos: [only],
+      partial: true,
+      encounters: data.encounters.slice(0, 1),
+    },
+  });
+  show();
+  await screen.findByText(messages.RECORD_PARTIAL);
+  expect(
+    screen.queryByRole("link", { name: messages.EDIT_ANNOTATION }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("link", { name: messages.ADD_ANNOTATION }),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "Edit Date" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Edit Survey" })).toBeNull();
+});
+
+test("single date edit sends the exact encounter ID, both revisions and the recorded precision", async () => {
+  axios.get.mockResolvedValue({
+    data: {
+      ...data,
+      dateEditable: true,
+      encounters: [{ id: "e1", date: "2020", version: 17 }],
+    },
+  });
+  axios.patch.mockResolvedValue({ data: { success: true } });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Date" }));
+  expect(screen.getByLabelText(messages.FILTER_SIGHTING_DATE)).toHaveValue(
+    "2020",
+  );
+  fireEvent.change(screen.getByLabelText(messages.FILTER_SIGHTING_DATE), {
+    target: { value: "2020-02" },
+  });
+  fireEvent.change(screen.getByLabelText(messages.VERBATIM_EVENT_DATE), {
+    target: { value: "Late winter" },
+  });
+  fireEvent.click(screen.getByText(messages.SAVE));
+  await waitFor(() =>
+    expect(axios.patch).toHaveBeenCalledWith(
+      "/api/v3/occurrences/info/detail",
+      {
+        operation: "date",
+        version: 23,
+        encounterId: "e1",
+        encounterVersion: 17,
+        date: "2020-02",
+        verbatimEventDate: "Late winter",
+      },
+      { params: { number: data.id } },
+    ),
+  );
+});
+
+test("observations submit only explicit changes in a single batch with an appended note", async () => {
+  axios.patch.mockResolvedValue({ data: { success: true } });
+  axios.get.mockResolvedValue({
+    data: {
+      ...data,
+      properties: [
+        { id: "p1", name: "Visibility", value: "Clear" },
+        { id: "p2", name: "Wave", value: "1" },
+        { id: "p3", name: "Keep", value: "long text" },
+      ],
+    },
+  });
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Add Observations" }),
+  );
+  const change = (control, value) =>
+    fireEvent.change(control, { target: { value } });
+  change(
+    screen.getAllByLabelText(messages.FILTER_OBSERVATION_NAME)[0],
+    "Water",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove Wave" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add Observations" }));
+  change(
+    screen.getAllByLabelText(messages.FILTER_OBSERVATION_NAME).at(-1),
+    "Cloud",
+  );
+  change(
+    screen.getAllByLabelText(messages.FILTER_OBSERVATION_VALUE).at(-1),
+    "None",
+  );
+  change(
+    screen.getByLabelText(messages.OBSERVATION_COMMENTS),
+    "Second transect",
+  );
+  fireEvent.click(screen.getByText(messages.SAVE));
+  await waitFor(() =>
+    expect(axios.patch.mock.calls[0][1]).toEqual({
+      operation: "observations",
+      version: 23,
+      comment: "Second transect",
+      changes: [
+        { id: "p1", name: "Water", value: "Clear" },
+        { id: "p2", remove: true },
+        { name: "Cloud", value: "None" },
+      ],
+    }),
+  );
+});
+
+test("detection picks up newly linked encounters and stops polling when complete", async () => {
+  axios.get
+    .mockResolvedValueOnce({
+      data: {
+        ...data,
+        encounters: [data.encounters[0]],
+        photos: [
+          {
+            ...shared,
+            detectionStatus: "initiated",
+            boxes: [],
+            encounterIds: ["e1"],
+          },
+        ],
+      },
+    })
+    .mockResolvedValue({
+      data: {
+        ...data,
+        photos: [{ ...shared, detectionStatus: "complete-mlservice" }],
+      },
+    });
+  show();
+  expect(await screen.findByText(messages.DETECTION_IN_PROGRESS)).toBeVisible();
+  expect(await screen.findByRole("link", { name: "e3" })).toBeVisible();
+  expect(screen.queryByText(messages.DETECTION_IN_PROGRESS)).toBeNull();
+  expect(axios.get).toHaveBeenCalledTimes(2);
+});
+
+test("waiting for a safe display image has a retry limit and never links to an original", async () => {
+  axios.get.mockResolvedValue({
+    data: { ...data, photos: [{ ...shared, url: null, previewPending: true }] },
+  });
+  show();
+  const retry = await screen.findByRole("button", {
+    name: messages.RECORD_RETRY,
+  });
+  expect(axios.get).toHaveBeenCalledTimes(3);
+  expect(
+    screen.queryByRole("link", { name: messages.EDIT_ANNOTATION }),
+  ).toBeNull();
+  axios.get.mockResolvedValue({ data: { ...data, photos: [shared] } });
+  fireEvent.click(retry);
+  expect(
+    await screen.findByRole("link", { name: messages.EDIT_ANNOTATION }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: messages.RECORD_RETRY }),
+  ).toBeNull();
+});
+
+test("a return link selects the saved annotation from the visible photos only", async () => {
+  axios.get.mockResolvedValue({
+    data: {
+      ...data,
+      photos: [{ url: "/first.jpg", assetId: 3, encounterId: "e2" }, shared],
+    },
+  });
+  show("?number=occ%2B1&annotationId=b2");
+  const row = (await screen.findByRole("link", { name: "e3" })).closest("tr");
+  expect(row).toHaveAttribute("aria-current", "true");
+  expect(screen.getByRole("button", { name: "Photo 2 of 2" })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  const url = new URL(
+    screen.getByRole("link", { name: messages.EDIT_ANNOTATION }).href,
+  );
+  expect(url.searchParams.get("occurrenceId")).toBe("occ+1");
+  expect(url.searchParams.get("annotationId")).toBe("b2");
+});
+
+test("arrow keys change photos immediately after the enlargement opens", async () => {
+  const photos = [
+    { assetId: 1, encounterId: "e1", url: "/a.jpg" },
+    { assetId: 2, encounterId: "e3", url: "/b.jpg" },
+  ];
+  axios.get.mockResolvedValue({ data: { ...data, photos } });
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: messages.RECORD_VIEW_IMAGE }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.keyDown(dialog, { key: "ArrowLeft" });
+  expect(
+    within(dialog).getByRole("button", { name: "Photo 2 of 2" }),
+  ).toHaveAttribute("aria-current", "true");
 });
