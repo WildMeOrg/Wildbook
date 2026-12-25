@@ -6,6 +6,7 @@ import {
   LoadState,
   RecordPage,
   useLabels,
+  DetailScope,
   RefreshWarning,
   useDetail,
   safeUrl,
@@ -195,8 +196,11 @@ function RecordDialog({ name, data, close, openEdit, highlighted }) {
     ),
     samples:
       data.showSamples &&
-      (samples.isSuccess ? (
-        <Samples data={data} samples={samples.data.samples} />
+      (samples.data ? (
+        <>
+          <RefreshWarning query={samples} />
+          <Samples data={data} samples={samples.data.samples} />
+        </>
       ) : (
         <LoadState query={samples} />
       )),
@@ -264,8 +268,10 @@ function SocialView({ data, kind, mode, choose, together, linked, openEdit }) {
           </button>
         ))}
       </div>
+      {kind === "together" && <RefreshWarning query={together} />}
+      {kind !== "together" && <RefreshWarning query={network} />}
       {kind === "together" ? (
-        !linked || together.isSuccess ? (
+        !linked || together.data ? (
           <SeenTogether
             data={data}
             peers={peers}
@@ -275,7 +281,7 @@ function SocialView({ data, kind, mode, choose, together, linked, openEdit }) {
         ) : (
           <LoadState query={together} />
         )
-      ) : !network.isSuccess ? (
+      ) : !network.data ? (
         <LoadState query={network} />
       ) : kind === "groups" ? (
         <Memberships network={network.data} openEdit={openEdit} />
@@ -292,7 +298,28 @@ function Animal({ data, refetch }) {
   const t = useLabels();
   const location = useLocation();
   const [params] = useSearchParams();
-  const [edit, setEdit] = useState(null);
+  const [draft, setEdit] = useState(null);
+  const [revoked, setRevoked] = useState(false);
+  // A change in encounter visibility need not interrupt a comment or other
+  // permitted edit. Never retain a restricted form when its rights narrow.
+  const valid =
+    data.editable &&
+    (draft?.operation === "taxonomy"
+      ? data.taxonomy?.editable
+      : draft?.operation === "upload" || draft?.operation === "removeFile"
+        ? !!data.files
+        : draft?.operation === "comment"
+          ? data.showComments
+          : draft?.operation === "relationship" || draft?.operation === "name"
+            ? !data.partial || draft.partial
+            : true);
+  const edit = draft && valid ? draft : null;
+  useEffect(() => {
+    if (draft && !valid) {
+      setEdit(null);
+      setRevoked(true);
+    }
+  }, [draft, valid]);
   const [dialog, open] = useState(null);
   const [expanded, expand] = useState(false);
   const [picking, pick] = useState(false);
@@ -307,7 +334,10 @@ function Animal({ data, refetch }) {
     relationships: "diagram",
     together: "diagram",
   });
-  const openEdit = (action) => setEdit({ version: data.version, ...action });
+  const openEdit = (action) => {
+    setRevoked(false);
+    setEdit({ partial: data.partial, version: data.version, ...action });
+  };
   const editName = params.get("edit");
   useEffect(() => {
     const hash = location.hash.slice(1).toLowerCase();
@@ -366,6 +396,7 @@ function Animal({ data, refetch }) {
   return (
     <>
       <article className="individual">
+        {revoked && <p role="alert">{t("IND_EDIT_CLOSED")}</p>}
         <ProfileHeader
           data={data}
           open={open}
@@ -447,7 +478,7 @@ function Animal({ data, refetch }) {
                     endpoint={endpoint}
                     data={data}
                     refetch={refetch}
-                    picking={picking}
+                    picking={picking && !!data.canPickPortrait}
                     endPick={() => pick(false)}
                     table={() => {
                       pick(false);
@@ -543,16 +574,24 @@ export default function Individual() {
     <RecordPage>
       <RefreshWarning query={query} />
       {query.data && (id || number) ? (
-        <Animal
-          key={[
-            query.data.id,
-            !!query.data.anonymous,
-            !!query.data.partial,
-            !!query.data.editable,
-          ].join("-")}
-          data={query.data}
-          refetch={query.refetch}
-        />
+        <DetailScope.Provider
+          value={{
+            id: query.data.id,
+            recheck: query.refetch,
+            revision: [
+              query.data.version,
+              query.data.photoOrder,
+              query.data.partial,
+              query.data.editable,
+            ],
+          }}
+        >
+          <Animal
+            key={query.data.id + "-" + !!query.data.anonymous}
+            data={query.data}
+            refetch={query.refetch}
+          />
+        </DetailScope.Provider>
       ) : (
         <LoadState missing={!id && !number} query={query} />
       )}

@@ -352,6 +352,7 @@
     "IND_UNSTAR": "Retirer le statut d’image représentative",
     "IND_REPRESENTATIVE": "Image représentative",
     "IND_STAR_HELP": "Les étoiles et les mots-clés s’appliquent à chaque rencontre liée à la photo. La photo de profil est choisie pour chaque individu.",
+    "IND_EDIT_CLOSED": "L’éditeur s’est fermé car vos droits d’accès à cet individu ont changé.",
     "IND_GALLERY_CHANGED": "L’ordre des photos a changé. Consultez les pages précédentes pour voir les nouvelles images.",
     "IND_PHOTO_UNAVAILABLE": "Cette photo n’est plus disponible dans la galerie de cet individu.",
     "IND_IMAGE_CHANGED": "La fiche a changé. Vérifiez les nouvelles valeurs et réessayez.",

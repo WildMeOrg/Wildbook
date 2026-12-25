@@ -5,7 +5,7 @@
 - A temporary refresh failure preserves the profile and open draft with a retry notice. Permission loss and removal hide the record. When photos move between pages, the gallery warns of the change and looks up the open asset in the current authorized list. A tag draft stays attached to that asset.
 - Rotated annotation boxes are drawn when they intersect the image and clipped at its edge. Companion previews consider all visible encounters for each of the first eight companions in the sighting. These changes impose no gallery or evidence limit.
 - Diagram labels retain the end of a long identifier. A mother and father linked to each other are shown as a direct relationship unless an explicit maternal or paternal type is recorded. Table search and sorting stay consistent across column layouts.
-- Legacy bookmarks match complete IDs, including comma, semicolon and pipe-delimited aliases. File uploads release the connection during transfer and check access and the revision again before committing. An editor cannot delete a relationship with notes they cannot read. Individual comment history remains available to anyone who can view at least one associated encounter.
+- Legacy bookmarks match complete IDs, including comma, semicolon and pipe-delimited aliases in the historic alternate ID column. Modern name lists use whole values. File uploads check the revision first, release the connection during transfer and recheck access and duplicate filenames before appending. A concurrent comment or different attachment does not interrupt the upload. An editor cannot delete a relationship with notes they cannot read. New automatic entries omit filenames, restricted names, unit names and observation values. Existing comments are unchanged. Individual comment history remains available to anyone who can view at least one associated encounter.
 
 ## 2026-12-24
 
@@ -57,7 +57,7 @@ Use an editable test catalog. Sighting links use the classic URL until the sight
 Run the focused Java tests with Docker available for Testcontainers.
 
 ```sh
-mvn -Dtest=IndividualDetailTest,MarkedIndividualInfoTest,IndividualSetTaxonomyTest,DetailEncountersTest,RecordGrantsDbTest,KeywordEditReindexesEncounterDbTest test
+mvn -Dtest=IndividualDetailTest,IndividualDetailDbTest,MarkedIndividualInfoTest,IndividualSetTaxonomyTest,DetailEncountersTest,RecordGrantsDbTest,KeywordEditReindexesEncounterDbTest test
 cd frontend
 npx jest --ci --runInBand --coverage=false --roots src/__tests__/pages --testPathPattern 'pages/(RecordDetail|Individual|Encounter/IdentifySectionReview)'
 ```

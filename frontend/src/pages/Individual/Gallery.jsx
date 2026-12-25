@@ -116,6 +116,7 @@ export default function Gallery({
   const [jump, setJump] = useState(String(current + 1));
   useEffect(() => setJump(String(current + 1)), [current]);
   const currentTile = useRef(null);
+  const heading = useRef(null);
   const select = (index) => {
     setError(null);
     if (index < 0) {
@@ -163,7 +164,7 @@ export default function Gallery({
             ? "IND_IMAGE_CHANGED"
             : "RECORD_SAVE_FAILED",
       );
-      if ([403, 404, 409].includes(code)) {
+      if ([401, 403, 404, 409].includes(code)) {
         await refresh();
       }
       return false;
@@ -257,7 +258,9 @@ export default function Gallery({
   return (
     <section className="individual-images" aria-label={t("IMAGES")}>
       <div className="image-heading">
-        <h2>{t("IMAGES")}</h2>
+        <h2 tabIndex={-1} ref={heading}>
+          {t("IMAGES")}
+        </h2>
         <IconButton
           icon="info-circle"
           aria-expanded={info}
@@ -349,7 +352,7 @@ export default function Gallery({
           total={total}
           select={select}
           close={() => {
-            const tile = currentTile.current;
+            const tile = currentTile.current || heading.current;
             setCursor(null);
             requestAnimationFrame(() => tile?.focus());
           }}

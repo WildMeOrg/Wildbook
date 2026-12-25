@@ -224,19 +224,22 @@ final class IndividualMedia {
         Map<Integer, Set<String>> links = new HashMap<>();
         Map<Integer, Photo> media = directory(visible, access.db, links);
         filterTypes(media, Map.of(), access.db);
-        Map<JSONObject, Photo> best = new HashMap<>();
-        for (Photo p : media.values()) {
-            for (String parent : links.get(p.id)) {
-                JSONObject peer = peers.get(parent);
-                Photo previous = best.get(peer);
-                if (previous == null || (p.starred && !previous.starred) ||
-                    (p.starred == previous.starred && p.id < previous.id))
-                    best.put(peer, p);
+        List<Photo> ordered = new ArrayList<>(media.values());
+        ordered.sort(Comparator.comparing((Photo p) -> !p.starred).thenComparingInt(p -> p.id));
+        Map<JSONObject, Integer> attempts = new HashMap<>();
+        for (Photo p : ordered) {
+            JSONObject thumb = null;
+            Set<JSONObject> candidates = new LinkedHashSet<>();
+            for (String parent : links.get(p.id)) candidates.add(peers.get(parent));
+            for (JSONObject peer : candidates) {
+                // A missing preview shouldn't mask every alternative. Bound
+                // extra store reads for each of the eight displayed avatars.
+                if (peer.has("image") || attempts.getOrDefault(peer, 0) >= 3) continue;
+                attempts.merge(peer, 1, Integer::sum);
+                if (thumb == null) thumb = thumbnail(p, Map.of(), access);
+                if (thumb.has("url")) peer.put("image", thumb.get("url"));
             }
         }
-        Map<Integer, JSONObject> thumbnails = new HashMap<>();
-        best.forEach((peer, p) -> peer.put("image",
-            thumbnails.computeIfAbsent(p.id, key -> thumbnail(p, Map.of(), access)).opt("url")));
     }
 
     // Stars and tags affect the whole asset. Include ALL feature links and the

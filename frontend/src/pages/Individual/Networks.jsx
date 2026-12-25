@@ -4,6 +4,7 @@ import usePostHeaderQuickSearch from "../../models/usePostHeaderQuickSearch";
 import {
   individualUrl,
   LoadState,
+  RefreshWarning,
   useDetail,
   Panel,
   sexLabel,
@@ -433,6 +434,7 @@ export function Relationships({ data, network, openEdit }) {
         title="IND_RELATIONS"
         rows={network.relationships}
         columns={all ? [...columns, ...extras] : columns}
+        allColumns={[...columns, ...extras]}
         sortBy="RECORD_INDIVIDUAL"
       />
     </Panel>
@@ -496,7 +498,8 @@ export function SocialDiagram({ data, network }) {
           </span>
         </nav>
       )}
-      {path.length > 0 && !exploration.isSuccess ? (
+      {path.length > 0 && <RefreshWarning query={exploration} />}
+      {path.length > 0 && !exploration.data ? (
         <LoadState query={exploration} />
       ) : (
         <ConnectionDiagram

@@ -352,6 +352,7 @@
     "IND_UNSTAR": "Remove representative status",
     "IND_REPRESENTATIVE": "Representative image",
     "IND_STAR_HELP": "Stars and tags apply to every encounter that uses the photo. A profile photo is chosen separately for each individual.",
+    "IND_EDIT_CLOSED": "This editor closed because your access to the individual changed.",
     "IND_GALLERY_CHANGED": "The photo order changed. Check earlier pages for new images.",
     "IND_PHOTO_UNAVAILABLE": "This photo is no longer available in this individual’s gallery.",
     "IND_IMAGE_CHANGED": "This record changed. Review the latest values and try again.",

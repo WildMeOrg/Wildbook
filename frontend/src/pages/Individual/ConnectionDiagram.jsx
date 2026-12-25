@@ -26,7 +26,9 @@ const isFamily = (rel) =>
     rel.type?.toLowerCase(),
   ) ||
   [rel.role, rel.partnerRole].some((role) =>
-    ["mother", "father", "calf"].includes(role?.toLowerCase()),
+    ["mother", "father", "calf", "maternal", "paternal"].includes(
+      role?.toLowerCase(),
+    ),
   );
 
 // Index by ID. Animals can have the same display name, several relationships and

@@ -54,12 +54,29 @@ class IndividualDetailTest {
         assertTrue(IndividualNetwork.canRemove(tie, true));
     }
 
-    @Test void uploadReleasesTheConnectionAndRechecksItsDraftAfterStreaming(@TempDir Path dir)
-        throws Exception {
+    @Test void uploadAndConcurrentCommentBothSurvive(@TempDir Path dir) throws Exception {
+        concurrentUpload("comment", dir);
+    }
+
+    @Test void differentFilenamesSurviveConcurrentUploads(@TempDir Path dir) throws Exception {
+        concurrentUpload("different", dir);
+    }
+
+    @Test void noUploadOverwritesAConcurrentFile(@TempDir Path dir) throws Exception {
+        concurrentUpload("duplicate", dir);
+    }
+
+    @Test void revokingAccessDuringUploadPreventsTheWrite(@TempDir Path dir) throws Exception {
+        concurrentUpload("denied", dir);
+    }
+
+    private void concurrentUpload(String change, Path dir) throws Exception {
         access();
         when(request.getHeader("X-Requested-With")).thenReturn("XMLHttpRequest");
         when(request.isUserInRole("admin")).thenReturn(true);
         var response = mock(javax.servlet.http.HttpServletResponse.class);
+        var body = new java.io.StringWriter();
+        when(response.getWriter()).thenReturn(new java.io.PrintWriter(body));
         var pm = mock(javax.jdo.PersistenceManager.class);
         var lock = mock(javax.jdo.Query.class);
         when(pm.newQuery("javax.jdo.query.SQL", IndividualDetail.LOCK)).thenReturn(lock);
@@ -84,6 +101,7 @@ class IndividualDetailTest {
                  when(sh.getUser(request)).thenReturn(viewer);
                  when(sh.getMarkedIndividual("slow")).thenReturn(animal);
                  when(sh.getPM()).thenReturn(pm);
+                 when(sh.commitDBTransactionWithStatus()).thenReturn(true);
              })) {
             config.when(() -> org.ecocean.CommonConfiguration.isCatalogEditable("context0")).thenReturn(true);
             config.when(() -> org.ecocean.CommonConfiguration.getDataDirectory(null, "context0")).thenReturn(dir.toFile());
@@ -91,15 +109,31 @@ class IndividualDetailTest {
                 assertEquals(1, managers.constructed().size());
                 verify(managers.constructed().get(0)).rollbackAndClose();
                 verifyNoInteractions(lock);
+                if ("denied".equals(change)) when(request.isUserInRole("researcher")).thenReturn(false);
+                if ("duplicate".equals(change)) animal.addDataFile("notes.csv");
+                if ("different".equals(change)) animal.addDataFile("survey.csv");
                 animal.addComments("Another editor saved during the upload");
+                call.getArgument(0, java.io.OutputStream.class).write(42);
                 return 1L;
             });
             IndividualFiles.upload(request, response);
             verify(lock).execute("slow");
-            verify(response).setStatus(409);
+            boolean saved = "comment".equals(change) || "different".equals(change);
+            if ("denied".equals(change)) verify(response).setStatus(403);
+            if ("duplicate".equals(change)) {
+                verify(response).setStatus(409);
+                assertEquals("duplicateFile", new JSONObject(body.toString()).getString("error"));
+            }
+            if (saved) {
+                assertTrue(new JSONObject(body.toString()).getBoolean("success"));
+                assertTrue(animal.getDataFiles().contains("notes.csv"));
+                if ("different".equals(change)) assertTrue(animal.getDataFiles().contains("survey.csv"));
+                assertTrue(animal.getComments().contains("Another editor"));
+                assertFalse(animal.getComments().contains("notes.csv"));
+            }
             verify(managers.constructed().get(1)).rollbackAndClose();
             try (var files = Files.list(dir.resolve("WEB-INF/individuals/slow"))) {
-                assertEquals(0, files.count());
+                assertEquals(saved ? 1 : 0, files.count());
             }
         }
     }
@@ -140,6 +174,8 @@ class IndividualDetailTest {
         assertEquals(List.of("Morning", "Old name"), animal.getNamesList());
         IndividualEditor.name(animal, new JSONObject().put("key", "Default").put("value", "New"), true);
         assertEquals("New", animal.getDefaultName());
+        assertEquals("Updated name", IndividualEditor.name(animal,
+            new JSONObject().put("key","private-catalog").put("value","private-id"), true));
         assertThrows(IllegalArgumentException.class, () -> IndividualEditor.name(animal,
             new JSONObject().put("key", MarkedIndividual.NAMES_KEY_LEGACYINDIVIDUALID).put("value","x"), true));
         assertThrows(IllegalArgumentException.class, () -> IndividualEditor.name(animal,

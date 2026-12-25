@@ -542,3 +542,21 @@ test("collection identifiers remain distinguishable and paired parents imply no 
     "paternal",
   );
 });
+
+test("a change to partial visibility keeps an authorized comment draft", async () => {
+  show();
+  await click(messages.IND_RECORD_HISTORY);
+  fireEvent.click(screen.getByRole("button", { name: "Add Comments" }));
+  const modal = within(await screen.findByRole("dialog"));
+  fireEvent.change(modal.getByRole("textbox"), {
+    target: { value: "The second calf rejoined." },
+  });
+  axios.patch.mockRejectedValueOnce({ response: { status: 409 } });
+  axios.get.mockResolvedValueOnce({
+    data: { ...animal, version: 35, partial: true, files: undefined },
+  });
+  fireEvent.click(modal.getByText(messages.SAVE));
+  await waitFor(() => expect(modal.getByText(messages.CANCEL)).toBeEnabled());
+  expect(modal.getByRole("textbox")).toHaveValue("The second calf rejoined.");
+  expect(modal.getByText(messages.SAVE)).toBeDisabled();
+});

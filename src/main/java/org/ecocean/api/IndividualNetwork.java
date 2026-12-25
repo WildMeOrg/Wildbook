@@ -215,7 +215,7 @@ final class IndividualNetwork {
                 member.setEndDate(end);
             }
         }
-        animal.addComments(history(access.user, (remove ? "Left" : "Updated membership in") + " social unit " + name));
+        animal.addComments(history(access.user, remove ? "Removed social unit membership" : "Updated social unit membership"));
         return status(200);
     }
 

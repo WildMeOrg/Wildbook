@@ -114,7 +114,8 @@ final class IndividualEditor {
                 String props = replace(animal.getDynamicProperties(), field, value);
                 if (!fits(animal, props)) return status(400).put("error", "propertiesTooLong");
                 animal.setDynamicProperties(props);
-                message = change(field, before, value);
+                // The comment board is public on profiles with a public encounter.
+                message = value == null ? "Removed observation" : "Updated observation";
                 break;
             case "comment":
                 message = required(edit, "comment");
@@ -125,7 +126,7 @@ final class IndividualEditor {
                 String file = required(edit, "file");
                 if (animal.getDataFiles() == null || !animal.getDataFiles().contains(file)) return status(404);
                 animal.removeDataFile(file);
-                message = "Removed file reference: " + file;
+                message = "Removed data file reference";
                 break;
             case "membership":
                 return IndividualNetwork.membership(animal, edit, access);
@@ -213,6 +214,10 @@ final class IndividualEditor {
             throw new IllegalArgumentException();
     }
 
+    private static boolean publicName(String key) {
+        return MultiValue.isDefault(key) || MarkedIndividual.NAMES_KEY_ALTERNATEID.equals(key);
+    }
+
     // Keep name order: the first value is the current name in that context.
     static String name(MarkedIndividual animal, JSONObject edit, boolean nicknames) {
         boolean remove = edit.optBoolean("remove");
@@ -251,6 +256,8 @@ final class IndividualEditor {
             all.put(key, new JSONArray(values));
         }
         names.setValues(all);
+        if (!publicName(key) || (oldKey != null && !publicName(oldKey)))
+            return remove ? "Removed name" : "Updated name";
         return change("Name", oldKey == null ? null : oldKey + " = " + old, remove ? null : key + " = " + value);
     }
 }

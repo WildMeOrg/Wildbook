@@ -352,6 +352,7 @@
     "IND_UNSTAR": "Markierung als repräsentatives Bild entfernen",
     "IND_REPRESENTATIVE": "Repräsentatives Bild",
     "IND_STAR_HELP": "Sterne und Schlagwörter gelten für alle Begegnungen mit diesem Foto. Das Profilbild wird für jedes Individuum einzeln gewählt.",
+    "IND_EDIT_CLOSED": "Der Editor wurde geschlossen, weil sich dein Zugriff auf das Individuum geändert hat.",
     "IND_GALLERY_CHANGED": "Die Reihenfolge der Fotos hat sich geändert. Prüfen Sie frühere Seiten auf neue Bilder.",
     "IND_PHOTO_UNAVAILABLE": "Dieses Foto ist in der Galerie dieses Individuums nicht mehr verfügbar.",
     "IND_IMAGE_CHANGED": "Der Datensatz wurde geändert. Prüfen Sie die aktuellen Werte und versuchen Sie es erneut.",

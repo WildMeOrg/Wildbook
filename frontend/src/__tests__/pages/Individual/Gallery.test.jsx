@@ -360,3 +360,51 @@ test("an asset removed during a conflict is never restored from a thumbnail or e
     modal.queryByRole("link", { name: messages.IND_ENCOUNTER_LINK }),
   ).toBeNull();
 });
+
+test("a new encounter for the same photo can fail to load temporarily without erasing a tag", async () => {
+  const { images, profile } = show();
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Photo 1 of 25" }),
+  );
+  const modal = within(await screen.findByRole("dialog"));
+  await userEvent.click(
+    await modal.findByRole("button", { name: messages.ADD_TAG }),
+  );
+  await userEvent.type(modal.getByRole("textbox"), "Silver");
+  const read = axios.get.getMockImplementation();
+  let fail = true;
+  axios.get.mockImplementation((url, options) => {
+    if (
+      fail &&
+      options.params.section === "photo" &&
+      options.params.encounterId === "moved"
+    ) {
+      fail = false;
+      return Promise.reject({ response: { status: 503 } });
+    }
+    return read(url, options);
+  });
+  images[0] = { ...images[0], encounterId: "moved" };
+  profile.photos = images.slice(0, 24);
+  profile.version = 94;
+  axios.patch.mockRejectedValueOnce({ response: { status: 409 } });
+  await userEvent.click(dialogButton(messages.SAVE));
+  await userEvent.click(
+    await modal.findByRole("button", { name: messages.RECORD_RETRY }),
+  );
+  expect(await modal.findByRole("textbox")).toHaveValue("Silver");
+  expect(
+    modal.getByRole("link", { name: messages.IND_ENCOUNTER_LINK }),
+  ).toHaveAttribute("href", "/react/encounter?number=moved");
+});
+
+test("denial of a gallery page rechecks the main profile", async () => {
+  show();
+  await screen.findByRole("button", { name: "Photo 1 of 25" });
+  axios.get.mockRejectedValue({ response: { status: 403 } });
+  await userEvent.click(button(messages.NEXT));
+  await waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "Isla" })).toBeNull(),
+  );
+  expect(screen.getByRole("alert")).toHaveTextContent(messages.ACCESS_DENIED);
+});

@@ -11,6 +11,7 @@ import {
   individualUrl,
   LoadState,
   RefreshWarning,
+  temporaryFailure,
   occurrenceUrl,
   safeUrl,
   useDetail,
@@ -401,10 +402,10 @@ export default function ImageViewer({
     if (
       (assetId != null && draft?.assetId !== assetId) ||
       (photo && !photo.editable) ||
-      (query.isError && !query.retained)
+      (query.isError && !temporaryFailure(query.error))
     )
       setDraft(null);
-  }, [assetId, draft?.assetId, photo, query.isError, query.retained]);
+  }, [assetId, draft?.assetId, photo, query.isError, query.error]);
   const number = offset + index + 1;
   const title = thumb ? t("RECORD_PHOTO", { number, total }) : t("IMAGES");
   const previous = thumb && number > 1 && !busy;

@@ -170,7 +170,9 @@ public final class IndividualFiles {
             db.setAction("IndividualFiles.upload");
             db.beginDBTransaction();
             RecordDetail.lock(db, IndividualDetail.LOCK, id);
-            MarkedIndividual animal = checkUpload(request, response, db, id, name, revision);
+            // Attachments append to the freshly locked record. A concurrent
+            // comment or a different filename cannot be overwritten by this write.
+            MarkedIndividual animal = checkUpload(request, response, db, id, name, null);
             if (animal == null) return;
             if (!target.equals(path(request, db, id, name, false))) throw new IllegalArgumentException();
             // There is no active reference under this name. Keep a previously
@@ -178,7 +180,7 @@ public final class IndividualFiles {
             install(created, target);
             created = target;
             animal.addDataFile(name);
-            animal.addComments(RecordDetail.history(db.getUser(request), "Added file: " + name));
+            animal.addComments(RecordDetail.history(db.getUser(request), "Added data file"));
             if (!db.commitDBTransactionWithStatus()) { response.setStatus(500); return; }
             created = null;
             response.getWriter().write(RecordDetail.status(200).toString());
@@ -197,7 +199,7 @@ public final class IndividualFiles {
     }
 
     private static MarkedIndividual checkUpload(HttpServletRequest request, HttpServletResponse response,
-        Shepherd db, String id, String name, long revision) throws IOException {
+        Shepherd db, String id, String name, Long revision) throws IOException {
         User user = db.getUser(request);
         MarkedIndividual animal = db.getMarkedIndividual(id);
         if (animal != null) db.getPM().refresh(animal);
@@ -206,7 +208,7 @@ public final class IndividualFiles {
             response.setStatus(403);
             return null;
         }
-        if (animal.getVersion() != revision) { response.setStatus(409); return null; }
+        if (revision != null && animal.getVersion() != revision) { response.setStatus(409); return null; }
         if (animal.getDataFiles() != null && animal.getDataFiles().contains(name))
             throw new FileAlreadyExistsException(name);
         return animal;

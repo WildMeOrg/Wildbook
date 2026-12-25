@@ -99,7 +99,8 @@ export function EditDialog({
         "RECORD_SAVE_FAILED";
       setError(message);
       // Keep the draft and its original version until the user closes it.
-      if (message === "RECORD_CONFLICT") await onConflict?.();
+      if (message === "RECORD_CONFLICT" || [401, 403, 404].includes(status))
+        await onConflict?.({ cancelRefetch: true });
       setBusy(false);
     }
   };
