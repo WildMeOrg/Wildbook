@@ -207,16 +207,14 @@ export default function SightingEncounters({ data, refresh, editing }) {
   const t = useLabels();
   const { photos, encounters: rows } = data;
   const [params] = useSearchParams();
-  const [picked, setPicked] = useState(
-    () =>
-      selectedAnnotation(
-        photos,
-        params.get("annotationId"),
-        params.get("encounterId"),
-      ) ??
-      (photos.length
-        ? { key: photoKey(photos[0]), id: photos[0].encounterId }
-        : null),
+  const [picked, setPicked] = useState(null);
+  // Return links can resolve late or move to a different authorized encounter
+  // during detection. A deliberate choice takes precedence over the URL.
+  const target = picked?.deliberate ? picked.boxId : params.get("annotationId");
+  const parent = picked?.deliberate ? picked.id : params.get("encounterId");
+  const match = useMemo(
+    () => selectedAnnotation(photos, target, parent),
+    [photos, target, parent],
   );
   const [filter, setFilter] = useState("all");
   const rowById = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
@@ -230,22 +228,36 @@ export default function SightingEncounters({ data, refresh, editing }) {
     return map;
   }, [photos]);
   // Preserve selection by identity even if detection adds a row or reorders images.
+  const preferred = match ?? picked;
   const index = Math.max(
     0,
-    photos.findIndex((p) => photoKey(p) === picked?.key),
+    photos.findIndex((p) => photoKey(p) === preferred?.key),
   );
   const current = photos[index];
   const detecting = photos.some(isDetecting);
+  const key = current && photoKey(current);
+  const id =
+    current &&
+    preferred &&
+    key === preferred.key &&
+    parents(current).includes(preferred.id)
+      ? preferred.id
+      : current?.encounterId;
+  const boxId = match?.boxId;
   const selection = useMemo(() => {
-    if (!current) return undefined;
-    return picked &&
-      photoKey(current) === picked.key &&
-      parents(current).includes(picked.id)
-      ? picked
-      : { key: photoKey(current), id: current.encounterId };
-  }, [current, picked]);
+    if (!id) return undefined;
+    if (
+      picked &&
+      picked.key === key &&
+      picked.id === id &&
+      picked.boxId === boxId
+    )
+      return picked;
+    // Returning the same object on an unchanged poll also preserves a search.
+    return { key, id, boxId };
+  }, [key, id, boxId, picked]);
   useEffect(() => {
-    if (selection && selection !== picked) setPicked(selection);
+    if (selection && !picked) setPicked(selection);
   }, [selection, picked]);
   const choose = (i, id, boxId) => {
     const photo = photos[i];
@@ -272,7 +284,7 @@ export default function SightingEncounters({ data, refresh, editing }) {
       aria-label={t("OCCURRENCE_ENCOUNTERS")}
     >
       <SightingHeading title="OCCURRENCE_ENCOUNTERS" icon="list-ul" />
-      {params.get("annotationId") && !picked?.boxId && !picked?.deliberate && (
+      {target && !match && (
         <p role="status" className="small">
           {t("OCCURRENCE_MISSING_BOX")}
         </p>

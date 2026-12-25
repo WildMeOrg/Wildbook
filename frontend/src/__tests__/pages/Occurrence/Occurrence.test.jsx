@@ -737,3 +737,50 @@ test("paired return links select the correct encounter on a shared annotation", 
     "true",
   );
 });
+
+test.each([false, true])(
+  "polling follows a reassigned box (deliberate selection %s)",
+  async (deliberate) => {
+    let finish;
+    const pending = new Promise((resolve) => {
+      finish = resolve;
+    });
+    axios.get
+      .mockResolvedValueOnce({
+        data: {
+          ...data,
+          photos: [{ ...shared, detectionStatus: "initiated" }],
+        },
+      })
+      .mockReturnValueOnce(pending);
+    show("?number=occ%2B1&annotationId=b2&encounterId=e3");
+    const selected = await screen.findByRole("button", {
+      name: /^Annotations 2/,
+    });
+    if (deliberate) fireEvent.click(selected);
+    expect(selected).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    finish({
+      data: {
+        ...data,
+        photos: [
+          {
+            ...shared,
+            encounterIds: ["e1", "e2"],
+            boxes: [shared.boxes[0], { ...shared.boxes[1], encounterId: "e2" }],
+          },
+        ],
+      },
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /e2/ })).toHaveAttribute(
+        "aria-current",
+        "true",
+      ),
+    );
+    expect(
+      screen.getByRole("button", { name: /^Annotations 2/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText(messages.OCCURRENCE_MISSING_BOX)).toBeNull();
+  },
+);
