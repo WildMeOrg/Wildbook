@@ -2,6 +2,7 @@ import {
   boxesIn,
   isDetecting,
   upright,
+  selectedAnnotation,
 } from "../../../pages/Occurrence/sightingPhotos";
 import { locations, bounds } from "../../../pages/Occurrence/SightingMap";
 import { dateRange } from "../../../pages/Occurrence/SightingSidebar";
@@ -87,4 +88,16 @@ test("partial dates are not padded into an artificial range", () => {
     "2024-04, 2025, 2024-04-05 21:15 to 2024-04-28",
   );
   expect(dateRange([{}], t)).toBe("");
+});
+
+test("a stale return link recovers a unique reassignment but never guesses among animals", () => {
+  const photos = [{ assetId: 7, boxes: [{ id: "box", encounterId: "new" }] }];
+  expect(selectedAnnotation(photos, "box", "old")).toEqual({
+    key: 7,
+    id: "new",
+    boxId: "box",
+  });
+  photos[0].boxes.push({ id: "box", encounterId: "other" });
+  expect(selectedAnnotation(photos, "box", "old")).toBeNull();
+  expect(selectedAnnotation(photos, "box", "other").id).toBe("other");
 });

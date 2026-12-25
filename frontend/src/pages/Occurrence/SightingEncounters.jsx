@@ -272,6 +272,11 @@ export default function SightingEncounters({ data, refresh, editing }) {
       aria-label={t("OCCURRENCE_ENCOUNTERS")}
     >
       <SightingHeading title="OCCURRENCE_ENCOUNTERS" icon="list-ul" />
+      {params.get("annotationId") && !picked?.boxId && !picked?.deliberate && (
+        <p role="status" className="small">
+          {t("OCCURRENCE_MISSING_BOX")}
+        </p>
+      )}
       {data.partial && !rows.length ? (
         t("OCCURRENCE_RESTRICTED")
       ) : (

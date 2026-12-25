@@ -63,14 +63,20 @@ export function boxesIn(photo, size) {
 // Resolve a return link against the current, authorized photo set.
 export function selectedAnnotation(photos, id, encounterId) {
   if (!id) return null;
+  let fallback = null;
+  let matches = 0;
   for (const photo of photos) {
-    const box = photo.boxes?.find(
-      (item) =>
-        item.id === id && (!encounterId || item.encounterId === encounterId),
-    );
-    if (box) return { key: photoKey(photo), id: box.encounterId, boxId: id };
+    for (const box of photo.boxes || []) {
+      if (box.id !== id) continue;
+      const found = { key: photoKey(photo), id: box.encounterId, boxId: id };
+      if (box.encounterId === encounterId) return found;
+      matches++;
+      fallback = found;
+    }
   }
-  return null;
+  // A reassigned annotation or old bookmark may lack the correct encounter.
+  // Recover only an unambiguous visible match, never guess the animal.
+  return matches === 1 ? fallback : null;
 }
 
 export function editUrl(photo, box, row, occurrenceId) {
