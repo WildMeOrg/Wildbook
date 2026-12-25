@@ -43,13 +43,15 @@ final class OccurrenceDetail extends RecordDetail {
         Occurrence occ = db.getOccurrence(number.trim());
         if (occ == null) return status(404);
         if (edit != null) db.getPM().refresh(occ);
-        if (!verifyMembers(db, occ)) return status(409);
+        String legacyRevision = verifyMembers(db, occ);
+        if (legacyRevision == null) return status(409);
         RecordGrants grants = new RecordGrants(request, db, viewer);
         // A sighting owner or an accessible encounter grants access to the
         // overview. A blank owner on an import must not expose private members.
-        boolean readable = request.isUserInRole("admin") || occ.getEncounters() == null ||
-            occ.getEncounters().isEmpty() || (!User.isUsernameAnonymous(occ.getSubmitterID()) &&
-                grants.canViewOwner(occ.getSubmitterID()));
+        boolean admin = request.isUserInRole("admin");
+        String owner = occ.getSubmitterID();
+        boolean ownerAccess = !User.isUsernameAnonymous(owner) && grants.canViewOwner(owner);
+        boolean readable = admin || ownerAccess;
         List<Encounter> visible = new ArrayList<>();
         if (occ.getEncounters() != null) {
             for (Encounter enc : occ.getEncounters()) {
@@ -61,18 +63,39 @@ final class OccurrenceDetail extends RecordDetail {
         }
         if (!readable) return denied(viewer, occ.getAllAssignedUsers(), db, grants);
         boolean partial = occ.getEncounters() != null && visible.size() < occ.getEncounters().size();
-        // isUserAuthorizedForOccurrence permits an admin or one authorized encounter.
-        boolean editable = catalogEditable(request, db, viewer) &&
-            (request.isUserInRole("admin") || !visible.isEmpty());
+        // Imports can copy comments, coordinates and other fields from any member.
+        // A grant on one encounter alone must not reveal or overwrite those values.
+        boolean restricted = partial && !admin && !ownerAccess;
+        boolean writeEnabled = catalogEditable(request, db, viewer);
+        boolean canAnnotate = writeEnabled && !visible.isEmpty();
+        boolean ownerEdit = ownerAccess && grants.canEdit(owner);
+        boolean editable = writeEnabled && (admin || (!partial && ownerEdit) ||
+            (!visible.isEmpty() && (!partial || ownerEdit)));
         if (edit != null) {
             if (!editable) return status(403);
-            if (edit.getLong("version") != occ.getVersion()) return status(409);
-            return update(occ, edit, viewer, request, db, partial);
+            if (partial && ("date".equals(edit.optString("operation")) ||
+                "survey".equals(edit.optString("operation")))) return status(403);
+            if (edit.getLong("version") != occ.getVersion() ||
+                !legacyRevision.equals(edit.optString("legacyRevision"))) return status(409);
+            return update(occ, edit, viewer, request, db);
         }
 
         JSONObject result = status(200).put("id", occ.getId()).put("version", occ.getVersion())
-            .put("editable", editable).put("partial", partial)
-            .put("groupBehavior", occ.getGroupBehavior()).put("groupComposition", occ.getGroupComposition())
+            .put("editable", editable).put("partial", partial).put("detailsRestricted", restricted)
+            .put("dateEditable", editable && !partial && soleMember(occ) != null);
+        if (editable && !legacyRevision.isEmpty()) result.put("legacyRevision", legacyRevision);
+        if (restricted) {
+            result.put("behaviors", new JSONArray()).put("properties", new JSONArray())
+                .put("visibilityEnabled", false);
+        } else {
+            addDetails(result, occ, visible, partial, editable, request, db);
+        }
+        return addEncounters(result, visible, partial, occ, request, db, viewer, canAnnotate);
+    }
+
+    private void addDetails(JSONObject result, Occurrence occ, List<Encounter> visible, boolean partial,
+        boolean editable, HttpServletRequest request, Shepherd db) {
+        result.put("groupBehavior", occ.getGroupBehavior()).put("groupComposition", occ.getGroupComposition())
             .put("individualCount", occ.getIndividualCount()).put("numAdults", occ.getNumAdults())
             .put("bestEstimate", occ.getBestGroupSizeEstimate())
             .put("minimumEstimate", occ.getMinGroupSizeEstimate())
@@ -85,7 +108,6 @@ final class OccurrenceDetail extends RecordDetail {
         if (!partial && occ.getDateTimeLong() != null && visible.stream().noneMatch(e -> e.getYear() > 0))
             result.put("date", new org.joda.time.DateTime(occ.getDateTimeLong(), org.joda.time.DateTimeZone.UTC)
                 .toString("yyyy-MM-dd HH:mm"));
-        result.put("dateEditable", editable && !partial && soleMember(occ) != null);
         surveyLinks(result, occ, db);
         boolean visibilityEnabled = "true".equals(CommonConfiguration.getProperty("useVisibilityIndex", request));
         result.put("visibilityEnabled", visibilityEnabled);
@@ -114,47 +136,54 @@ final class OccurrenceDetail extends RecordDetail {
             }
         }
         result.put("properties", properties);
-        return addEncounters(result, visible, partial, occ, request, db, viewer);
     }
 
     // Other servers can change the join or reassign an encounter without invalidating
     // DataNucleus's shared cache. Check the sighting and its members in one scalar
     // query before deciding which records to request from OpenSearch or allow edits to.
-    private static boolean verifyMembers(Shepherd db, Occurrence occ) {
-        if (!JDOHelper.isPersistent(occ)) return true;
+    private static String verifyMembers(Shepherd db, Occurrence occ) {
+        if (!JDOHelper.isPersistent(occ)) return "";
         Map<String, Object[]> members = new LinkedHashMap<>();
         Query query = db.getPM().newQuery("javax.jdo.query.SQL",
             "SELECT o.\"SUBMITTERID\", o.\"MODIFIED\", e.\"CATALOGNUMBER\", " +
             "e.\"SUBMITTERID\" AS enc_owner, e.\"MODIFIED\" AS enc_modified, e.\"LOCATIONID\", " +
-            "e.\"OCCURRENCEID\", m.\"CATALOGNUMBER_EID\" FROM \"OCCURRENCE\" o " +
+            "e.\"OCCURRENCEID\", m.\"CATALOGNUMBER_EID\", CAST(o.xmin AS text) AS parent_revision, " +
+            "CAST(e.xmin AS text) AS encounter_revision FROM \"OCCURRENCE\" o " +
             "LEFT JOIN \"OCCURRENCE_ENCOUNTERS\" m ON m.\"OCCURRENCEID_OID\" = o.\"OCCURRENCEID\" " +
             "LEFT JOIN \"ENCOUNTER\" e ON e.\"CATALOGNUMBER\" = m.\"CATALOGNUMBER_EID\" " +
             "WHERE o.\"OCCURRENCEID\" = ?");
         try {
             for (Object[] row : (List<Object[]>)query.execute(occ.getId())) {
-                if (row[2] == null && row[7] != null) return false; // Dangling link.
+                if (row[2] == null && row[7] != null) return null; // Dangling link.
                 members.put((String)row[2], row);
             }
         } finally {
             query.closeAll();
         }
-        if (members.isEmpty()) return false; // Sighting removed during this request.
+        if (members.isEmpty()) return null; // Sighting removed during this request.
         Object[] parent = members.values().iterator().next();
         members.remove(null); // An empty sighting still has an owner and revision.
-        if (!matches(occ, parent, members.keySet())) {
+        // PostgreSQL's row transaction ID supplements missing/day-only revisions.
+        // It changes on same-day writes by other servers, even through classic pages.
+        boolean coarse = DetailEncounters.coarseRevision((String)parent[1]);
+        String revision = coarse ? (String)parent[8] : "";
+        if (coarse || !matches(occ, parent, members.keySet())) {
             db.getPM().refresh(occ);
-            if (!matches(occ, parent, members.keySet())) return false;
+            if (!matches(occ, parent, members.keySet())) return null;
         }
-        if (occ.getEncounters() == null) return true;
+        if (occ.getEncounters() == null) return revision;
         for (Encounter enc : occ.getEncounters()) {
-            if (enc == null) return false;
+            if (enc == null) return null;
             Object[] row = members.get(enc.getId());
-            if (!matches(enc, row)) {
+            if (row == null) return null;
+            boolean coarseMember = DetailEncounters.coarseRevision((String)row[4]);
+            if (coarseMember && members.size() == 1) revision += "/" + row[9];
+            if (coarseMember || !matches(enc, row)) {
                 db.getPM().refresh(enc);
-                if (!matches(enc, row)) return false;
+                if (!matches(enc, row)) return null;
             }
         }
-        return true;
+        return revision;
     }
 
     private static boolean matches(Occurrence occ, Object[] parent, Set<String> members) {
@@ -174,7 +203,7 @@ final class OccurrenceDetail extends RecordDetail {
     }
 
     private JSONObject addEncounters(JSONObject result, List<Encounter> visible, boolean partial,
-        Occurrence occ, HttpServletRequest request, Shepherd db, User viewer) {
+        Occurrence occ, HttpServletRequest request, Shepherd db, User viewer, boolean canAnnotate) {
         visible.sort(Comparator.comparing((Encounter enc) -> enc.getYear() > 0 ? enc.getDate() : "")
             .reversed().thenComparing(Encounter::getId));
         Map<String, JSONObject> docs = DetailEncounters.indexed(visible, DetailEncounters.ROW_FIELDS +
@@ -217,7 +246,7 @@ final class OccurrenceDetail extends RecordDetail {
             taxonomies.put(new JSONObject().put("name", entry.getKey()).put("nonSpecific", entry.getValue())));
         return result.put("species", taxonomies).put("submitters", submitters).put("contributors", contributors)
             .put("encounters", rows)
-            .put("photos", OccurrenceMedia.gallery(visible, docs, db, request, result.getBoolean("editable")));
+            .put("photos", OccurrenceMedia.gallery(visible, docs, db, request, canAnnotate));
     }
 
     private static void addNames(Set<String> names, List<User> users) {
@@ -236,18 +265,18 @@ final class OccurrenceDetail extends RecordDetail {
     }
 
     private JSONObject update(Occurrence occ, JSONObject edit, User viewer,
-        HttpServletRequest request, Shepherd db, boolean partial) {
+        HttpServletRequest request, Shepherd db) {
         long version = occ.getVersion();
         String message;
         switch (required(edit, "operation")) {
             case "date":
-                if (partial) return status(403);
                 Encounter enc = soleMember(occ);
                 if (enc == null || !enc.getId().equals(required(edit, "encounterId"))) return status(409);
                 lock(db, "SELECT \"CATALOGNUMBER\" FROM \"ENCOUNTER\" WHERE \"CATALOGNUMBER\" = ? FOR UPDATE",
                     enc.getId());
                 db.getPM().refresh(enc);
-                if (!verifyMembers(db, occ) || occ.getVersion() != version || soleMember(occ) != enc ||
+                if (!edit.optString("legacyRevision").equals(verifyMembers(db, occ)) ||
+                    occ.getVersion() != version || soleMember(occ) != enc ||
                     edit.getLong("encounterVersion") != enc.getVersion()) return status(409);
                 if (!new RecordGrants(request, db, viewer).authorized(enc)) return status(403);
                 OccurrenceFields.date(occ, enc, edit, viewer);
@@ -267,7 +296,6 @@ final class OccurrenceDetail extends RecordDetail {
                 break;
             case "survey":
                 // A survey change also updates media on every encounter.
-                if (partial) return status(403);
                 message = updateSurvey(occ, edit, db);
                 break;
             case "property":

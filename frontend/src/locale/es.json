@@ -1,5 +1,6 @@
 {
     "RECORD_EDIT": "Editar",
+    "RECORD_REFRESH_FAILED": "No se pudo actualizar el registro. Algunos valores pueden estar desactualizados.",
     "RECORD_RETRY": "Intentar de nuevo",
     "RECORD_MISSING_ID": "No se indicó el ID del registro.",
     "RECORD_NOT_FOUND": "Registro no encontrado",
@@ -447,6 +448,11 @@
     "OCCURRENCE_BEARING": "Rumbo (°)",
     "OCCURRENCE_DISTANCE": "Distancia (m)",
     "OCCURRENCE_CONTRIBUTORS": "Colaboradores",
+    "OCCURRENCE_PARTIAL_DETAILS": "Solo se muestran los datos de los encuentros visibles. Los campos del avistamiento completo están restringidos.",
+    "OCCURRENCE_SAVED_VALUES": "Comparar con los valores guardados",
+    "OCCURRENCE_JUMP": "Ir a la foto",
+    "OCCURRENCE_BOX_KEYS": "Usa las flechas arriba y abajo para moverte entre anotaciones.",
+    "OCCURRENCE_UNKNOWN_SIZE": "Las anotaciones no se pueden alinear con esta imagen.",
     "OCCURRENCE_RESTRICTED": "El acceso a los detalles de los encuentros está restringido.",
     "OCCURRENCE_BEST": "Mejor estimación",
     "OCCURRENCE_MINIMUM": "Estimación mínima",

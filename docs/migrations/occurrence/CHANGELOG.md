@@ -1,5 +1,12 @@
 # React sighting page
 
+## 2026-12-25 · Review updates
+
+- With collaboration security enabled, removing the last encounter leaves the sighting accessible only to its named owner, authorized collaborators and administrators. A sighting with neither encounters nor a named owner requires an administrator. The owner or an edit collaborator can update an empty sighting if catalog editing is enabled.
+- Researchers with access through only some linked encounters see the permitted encounter rows and their associated evidence. Sighting coordinates, notes, properties, group details and survey links require full encounter access, an independent grant from the named sighting owner or administrator access. Date and survey edits still require the entire encounter list.
+- A failed refresh preserves an open draft and offers a retry. An access denial removes the record. After an edit conflict, researchers can compare the draft with the saved values. For older rows with missing or day-only modification times, the API also checks the PostgreSQL row revision and reads current values from the database. New observation labels must be unique. Existing duplicates can be corrected by ID.
+- An image number field supports direct navigation in large galleries. Smaller annotation boxes stay selectable inside larger ones. Rotated boxes are clipped to the displayed image. When original dimensions cannot be verified, the page warns the researcher and omits the overlays. Detection updates preserve the selected photo and table search.
+
 ## 2026-12-25 · Sighting details prototype
 
 This revision implements the [Wildbook sighting details design](https://www.figma.com/proto/e7nVtaBNnm3OZSL1PGaKdm/WB---Sighting-Details-Page?node-id=1-11). The bookmark and API URLs are unchanged. Both /react/sighting and /react/sighting/sighting accept the same number parameter. Deploy the Java and React builds together. The existing database schema and OpenSearch mapping are sufficient.
@@ -16,7 +23,7 @@ This revision implements the [Wildbook sighting details design](https://www.figm
 
 - The date editor appears for a single authorized encounter with a matching reverse link. It checks both revisions and the encounter ID under database locks. A date change updates the encounter and the sighting timestamp together. A verbatim-only edit preserves the existing timestamp. With multiple encounters, change each date on its encounter page. The summary uses the visible dates and lists any year-only or month-only values separately.
 - The location editor changes the sighting coordinates, bearing and distance. Encounter locations stay on their respective records. The counts for adults and estimated group size are editable. The distinct identified count is calculated from visible encounter links.
-- Save observation labels and values together. Renaming retains the ID and creation time. Use the minus button to mark an entry for removal and the undo button to restore it before saving. New notes append to the sighting history. A duplicate label or stale revision blocks the entire batch.
+- Save observation labels and values together. Renaming retains the ID and creation time. Use the minus button to mark an entry for removal and the undo button to restore it before saving. New notes append to the sighting history. A new duplicate label or stale revision blocks the entire batch.
 - PostgreSQL supplies photo membership, detection status, annotation geometry and keyword labels in batches. A current encounter search document can supply image URLs and dimensions if the asset UUID and revision agree. The query omits the annotation array from the index because it can contain private animals on the same asset.
 - A shared photo shows only the annotations attached to visible encounters. For a non-admin, a linked animal outside those rows suppresses the filename, keywords and links to the whole-image editors. The underlying shared photograph itself is unchanged.
 

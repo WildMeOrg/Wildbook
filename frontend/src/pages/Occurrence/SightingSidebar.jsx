@@ -95,6 +95,7 @@ function SightingCard({
           onSave={save}
           onClose={close}
           onConflict={refresh}
+          savedValues={editor.fresh ? children : null}
         />
       ) : (
         children
@@ -108,7 +109,9 @@ function Position({ data }) {
   const points = useMemo(() => locations(data), [data]);
   const coordinates =
     points.length === 1 ? (
-      pointLabel(points[0], t)
+      <bdi dir={points[0].approximate ? "auto" : "ltr"}>
+        {pointLabel(points[0], t)}
+      </bdi>
     ) : points.length > 1 ? (
       <details>
         <summary>{t("OCCURRENCE_POSITIONS", { count: points.length })}</summary>
@@ -118,7 +121,9 @@ function Position({ data }) {
           className="sighting-scroll mb-0 ps-3"
         >
           {points.map((p, i) => (
-            <li key={i}>{pointLabel(p, t)}</li>
+            <li key={i}>
+              <bdi dir={p.approximate ? "auto" : "ltr"}>{pointLabel(p, t)}</bdi>
+            </li>
           ))}
         </ul>
       </details>
@@ -226,7 +231,10 @@ function Observations({ data }) {
   const t = useLabels();
   const remarks = new Map();
   for (const row of data.encounters) {
-    if (row.remarks?.trim()) remarks.set(row.remarks.trim(), row.id);
+    const note = row.remarks?.trim();
+    if (!note) continue;
+    if (!remarks.has(note)) remarks.set(note, []);
+    remarks.get(note).push(row.id);
   }
   return (
     <>
@@ -237,10 +245,21 @@ function Observations({ data }) {
       ))}
       {remarks.size > 0 && (
         <div className="sighting-scroll">
-          {Array.from(remarks, ([note, id]) => (
-            <div className="mb-1" key={id}>
-              <a href={encounterUrl(id)}>{t("OBSERVATION_COMMENTS")}</a>
-              <br />
+          {Array.from(remarks, ([note, ids]) => (
+            <div className="mb-1" key={ids[0]}>
+              <span>{t("OBSERVATION_COMMENTS")}</span>
+              <div className="d-flex gap-2 flex-wrap">
+                {ids.map((id) => (
+                  <a
+                    key={id}
+                    href={encounterUrl(id)}
+                    aria-label={t("OBSERVATION_COMMENTS") + " · " + id}
+                    title={id}
+                  >
+                    {id.length > 16 ? id.slice(0, 8) + "…" : id}
+                  </a>
+                ))}
+              </div>
               {note}
             </div>
           ))}

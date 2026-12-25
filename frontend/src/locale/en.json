@@ -1,5 +1,6 @@
 {
     "RECORD_EDIT": "Edit",
+    "RECORD_REFRESH_FAILED": "We couldn’t refresh this record. Some values may be out of date.",
     "RECORD_RETRY": "Try again",
     "RECORD_MISSING_ID": "No record ID was provided.",
     "RECORD_NOT_FOUND": "Record not found",
@@ -445,6 +446,11 @@
     "OCCURRENCE_BEARING": "Bearing (°)",
     "OCCURRENCE_DISTANCE": "Distance (m)",
     "OCCURRENCE_CONTRIBUTORS": "Contributors",
+    "OCCURRENCE_PARTIAL_DETAILS": "Only details from your visible encounters are shown. Sighting-wide fields are restricted.",
+    "OCCURRENCE_SAVED_VALUES": "Compare with saved values",
+    "OCCURRENCE_JUMP": "Go to photo",
+    "OCCURRENCE_BOX_KEYS": "Use the up and down arrow keys to move between annotations.",
+    "OCCURRENCE_UNKNOWN_SIZE": "Annotations cannot be aligned with this image.",
     "OCCURRENCE_RESTRICTED": "Encounter details are restricted.",
     "OCCURRENCE_BEST": "Best estimate",
     "OCCURRENCE_MINIMUM": "Minimum estimate",

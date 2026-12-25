@@ -97,6 +97,7 @@ final class OccurrenceFields {
         }
         Set<String> touched = new HashSet<>();
         Set<String> incoming = new HashSet<>();
+        Set<String> unchanged = new HashSet<>();
         List<String> messages = new ArrayList<>();
         List<Observation> additions = new ArrayList<>();
         for (int i = 0; i < changes.length(); i++) {
@@ -109,12 +110,18 @@ final class OccurrenceFields {
             }
             String name = required(item, "name"), value = required(item, "value");
             if (name.length() > 255 || value.length() > 2048) return status(400);
-            if (!incoming.add(normalized(name))) return status(409).put("error", "duplicate");
+            String label = normalized(name);
+            // Two historic observations can already have this label. Correcting
+            // their values by ID is safe. Creating another duplicate is not.
+            if (id != null && label.equals(normalized(existing.get(id).getName()))) unchanged.add(label);
+            else if (!incoming.add(label)) return status(409).put("error", "duplicate");
         }
         for (Observation item : occ.getObservationArrayList()) {
             if (item != null && !touched.contains(item.getID()) && incoming.contains(normalized(item.getName())))
                 return status(409).put("error", "duplicate");
         }
+        if (!java.util.Collections.disjoint(incoming, unchanged))
+            return status(409).put("error", "duplicate");
         // Validate the whole set before mutating any persistent row.
         for (int i = 0; i < changes.length(); i++) {
             JSONObject item = changes.getJSONObject(i);

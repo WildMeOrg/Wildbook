@@ -146,6 +146,7 @@ class OccurrenceSurveyDbTest {
             var search = mockConstruction(OpenSearch.class, (mock, ctx) ->
                 when(mock.getRestResponse(any())).thenReturn("{\"hits\":{\"hits\":[]}}"))) {
             config.when(() -> CommonConfiguration.loadProps(request)).thenReturn(site);
+            config.when(() -> CommonConfiguration.isCatalogEditable(CTX)).thenReturn(true);
             JSONObject full = process(props, request, viewer, null);
             assertEquals(2, full.getJSONArray("encounters").length());
             assertFalse(full.getBoolean("partial"));
@@ -172,6 +173,26 @@ class OccurrenceSurveyDbTest {
             JSONObject overview = process(props, request, viewer, null);
             assertEquals(0, overview.getJSONArray("encounters").length());
             assertFalse(overview.getBoolean("editable"));
+            // Legacy setters only store the day. A second write on another server
+            // that same day must invalidate both warm reads and the original draft.
+            assertEquals(1, update.executeUpdate("UPDATE \"ENCOUNTER\" SET \"SUBMITTERID\" = 'owner', " +
+                "\"MODIFIED\" = '2021-01-01', \"SEX\" = 'male' WHERE \"CATALOGNUMBER\" = 'transferred'"));
+            JSONObject first = process(props, request, viewer, null);
+            JSONObject firstRow = first.getJSONArray("encounters").getJSONObject(0);
+            assertEquals("male", firstRow.getString("sex"));
+            assertEquals(1, update.executeUpdate("UPDATE \"ENCOUNTER\" SET \"SEX\" = 'female' " +
+                "WHERE \"CATALOGNUMBER\" = 'transferred'"));
+            JSONObject second = process(props, request, viewer, null);
+            assertEquals("female", second.getJSONArray("encounters").getJSONObject(0).getString("sex"));
+            assertNotEquals(first.getString("legacyRevision"), second.getString("legacyRevision"));
+            edit = new JSONObject().put("operation", "date").put("date", "1999")
+                .put("encounterId", "transferred").put("encounterVersion", firstRow.getLong("version"))
+                .put("version", first.getLong("version")).put("legacyRevision", first.getString("legacyRevision"));
+            assertEquals(409, process(props, request, viewer, edit).getInt("statusCode"));
+
+            assertEquals(1, update.executeUpdate("DELETE FROM \"OCCURRENCE_ENCOUNTERS\" " +
+                "WHERE \"OCCURRENCEID_OID\" = 'access-check'"));
+            assertTrue(process(props, request, viewer, null).getBoolean("editable"));
             assertEquals(1, update.executeUpdate("UPDATE \"OCCURRENCE\" SET \"SUBMITTERID\" = 'other' " +
                 "WHERE \"OCCURRENCEID\" = 'access-check'"));
             assertEquals(403, process(props, request, viewer, null).getInt("statusCode"));

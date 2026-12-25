@@ -72,6 +72,8 @@ export function SuccessfulSighting({ responseData }) {
       show
       centered
       scrollable
+      backdrop="static"
+      keyboard={false}
       dialogClassName="report-sighting-success"
       aria-labelledby="submission-title"
       onHide={() => window.location.assign("/react/report")}

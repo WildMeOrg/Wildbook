@@ -4,6 +4,7 @@ import {
   LoadState,
   RecordPage,
   occurrenceUrl,
+  RefreshWarning,
   useDetail,
   useLabels,
 } from "../RecordDetail/RecordLayout";
@@ -14,7 +15,7 @@ import "./sighting.css";
 
 const endpoint = "/api/v3/occurrences/info/detail";
 
-function Sighting({ data, refetch }) {
+function Sighting({ data, refetch, fresh }) {
   const t = useLabels();
   const [action, setAction] = useState(null);
   const [showSidebar, setShowSidebar] = useState(
@@ -29,6 +30,7 @@ function Sighting({ data, refetch }) {
     action,
     editable,
     refresh: refetch,
+    fresh,
     identified:
       partial && !encounters.length
         ? "—"
@@ -37,7 +39,7 @@ function Sighting({ data, refetch }) {
     close: () => setAction(null),
     save: async (values) => {
       await patchDetail(endpoint, { number: data.id }, values);
-      await refetch();
+      await refetch({ cancelRefetch: true });
     },
   };
   const expanded = showSidebar || !!action;
@@ -52,7 +54,15 @@ function Sighting({ data, refetch }) {
         {!editable && (
           <span className="ms-2 small">{t("RECORD_PERMISSION")}</span>
         )}
-        {partial && <p className="mb-0 mt-1 small">{t("RECORD_PARTIAL")}</p>}
+        {partial && (
+          <p className="mb-0 mt-1 small">
+            {t(
+              data.detailsRestricted
+                ? "OCCURRENCE_PARTIAL_DETAILS"
+                : "RECORD_PARTIAL",
+            )}
+          </p>
+        )}
       </header>
       <div className="sighting-layout">
         <button
@@ -96,8 +106,14 @@ export default function Occurrence() {
   const query = useDetail(endpoint, { number }, Boolean(number));
   return (
     <RecordPage>
-      {query.isSuccess && number ? (
-        <Sighting key={number} data={query.data} refetch={query.refetch} />
+      <RefreshWarning query={query} />
+      {query.data && number ? (
+        <Sighting
+          key={number + "-" + query.data.editable + "-" + query.data.partial}
+          data={query.data}
+          fresh={query.isSuccess && !query.isFetching}
+          refetch={query.refetch}
+        />
       ) : (
         <LoadState missing={!number} query={query} />
       )}

@@ -35,6 +35,8 @@ class OccurrenceMediaTest {
     @Test void incompleteOrNonFiniteBoxesAreSkipped() {
         assertNull(OccurrenceMedia.box(null));
         assertNull(OccurrenceMedia.box(new JSONObject()));
+        assertNotNull(OccurrenceMedia.box(new JSONObject().put("width", 800)
+            .put("height", 100).put("x", -350).put("y", 450).put("theta", Math.PI / 2)));
         assertNull(OccurrenceMedia.box(new JSONObject().put("width", 0).put("height", 5)));
         assertNull(OccurrenceMedia.box(new JSONObject().put("width", "NaN").put("height", 5)));
     }
@@ -57,6 +59,10 @@ class OccurrenceMediaTest {
                 root.resolve("shared.jpg"));
             MediaAsset asset = store.create(path.toFile());
             asset.setId(200201);
+            org.ecocean.media.MediaAssetMetadata dimensions = new org.ecocean.media.MediaAssetMetadata();
+            dimensions.getData().put("attributes", new JSONObject().put("width", 4608)
+                .put("height", 3456).put("contentType", "image/jpeg"));
+            asset.setMetadata(dimensions);
             asset.setSkipAutoIndexing(true);
             asset.addKeyword(new Keyword("colony"));
             asset.addKeyword(new LabeledKeyword("side", "left"));
@@ -90,6 +96,8 @@ class OccurrenceMediaTest {
             assertEquals(1, photos.length());
             JSONObject photo = photos.getJSONObject(0);
             assertEquals("/indexed.jpg", photo.getString("url"));
+            assertEquals(4608, photo.getInt("width"));
+            assertEquals(3456, photo.getInt("height"));
             assertEquals("complete", photo.getString("detectionStatus"));
             assertEquals(List.of("colony", "side: left"), photo.getJSONArray("keywords").toList());
             assertEquals(2, photo.getJSONArray("encounterIds").length());

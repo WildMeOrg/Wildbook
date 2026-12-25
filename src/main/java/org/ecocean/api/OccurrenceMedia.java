@@ -167,11 +167,14 @@ final class OccurrenceMedia {
 
     private static JSONObject image(Photo p, Shepherd db, HttpServletRequest request) {
         JSONObject item = p.indexed;
+        JSONObject photo = new JSONObject();
         if (item != null) {
             if (!"image".equalsIgnoreCase(item.optString("mimeTypeMajor"))) return null;
-            return new JSONObject().put("url", item.getString("url"))
-                .put("filename", item.optString("userFilename", null))
-                .put("width", item.optInt("width")).put("height", item.optInt("height"));
+            photo.put("url", item.getString("url")).put("filename", item.optString("userFilename", null));
+            int width = item.optInt("width"), height = item.optInt("height");
+            if (width > 0 && height > 0) return photo.put("width", width).put("height", height);
+            // Older search documents lack source dimensions. Never position boxes
+            // against a downscaled master using its displayed pixel dimensions.
         }
         MediaAsset asset = MediaAssetFactory.load(p.id, db);
         if (asset == null) return null;
@@ -181,12 +184,13 @@ final class OccurrenceMedia {
         }
         if (Util.stringExists(asset.getMimeTypeMajor()) && !"image".equalsIgnoreCase(asset.getMimeTypeMajor()))
             return null;
-        JSONObject photo = new JSONObject();
         try {
-            URL url = asset.safeURL(db, request, "master");
-            if (url != null) photo.put("url", url.toExternalForm());
+            if (!photo.has("url")) {
+                URL url = asset.safeURL(db, request, "master");
+                if (url != null) photo.put("url", url.toExternalForm());
+            }
             photo.put("width", (int)asset.getWidth()).put("height", (int)asset.getHeight());
-            if (!p.restricted) photo.put("filename", asset.getUserFilename());
+            if (!p.restricted && !photo.has("filename")) photo.put("filename", asset.getUserFilename());
         } catch (RuntimeException brokenStore) {
             // Preserve the link to the encounter when an old image is unavailable.
         }
@@ -200,7 +204,7 @@ final class OccurrenceMedia {
         double x = params.optDouble("x", 0), y = params.optDouble("y", 0);
         double w = params.optDouble("width"), h = params.optDouble("height");
         double theta = params.optDouble("theta", 0);
-        if (x < 0 || y < 0 || w <= 0 || h <= 0 || !Double.isFinite(x + y + w + h + theta)) return null;
+        if (w <= 0 || h <= 0 || !Double.isFinite(x + y + w + h + theta)) return null;
         return new JSONObject().put("x", x).put("y", y).put("width", w).put("height", h).put("theta", theta);
     }
 }

@@ -190,7 +190,7 @@
   z-index: 1;
   position: absolute;
   top: 100%;
-  right: 0;
+  inset-inline-end: 0;
   width: max-content;
   max-width: min(16rem, 75vw);
   padding: 12px 20px 12px 30px;
@@ -231,6 +231,14 @@
 }
 .sighting-overlay {
   pointer-events: none;
+}
+.sighting-unaligned {
+  position: absolute;
+  bottom: 0;
+  inset-inline-start: 0;
+  color: white;
+  background: rgb(19 31 39 / 85%);
+  padding: 0.25rem 0.5rem;
 }
 .sighting-overlay rect {
   fill: transparent;

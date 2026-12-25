@@ -15,7 +15,8 @@ export const isDetecting = (photo) =>
 // Boxes are in upright source pixels, like the Encounter annotation editor.
 export function upright(photo, natural) {
   let { width, height } = photo;
-  if (!(width > 0 && height > 0)) return natural;
+  // A resized derivative is not a reliable coordinate system for source pixels.
+  if (![width, height].every((v) => Number.isFinite(v) && v > 0)) return null;
   if (natural) {
     const aspect = natural.width / natural.height;
     const error = (w, h) => Math.abs(Math.log(w / h / aspect));
@@ -27,25 +28,36 @@ export function upright(photo, natural) {
   return { width, height };
 }
 
+// Test the two axes of each rectangle. Rotation can move an apparently
+// out-of-bounds box entirely inside the photo. Clip it only when drawing.
+function intersects({ x, y, width, height, theta = 0 }, size) {
+  if (
+    ![x, y, width, height, theta].every(Number.isFinite) ||
+    width <= 0 ||
+    height <= 0
+  )
+    return false;
+  if (!x && !y && width === size.width && height === size.height && !theta)
+    return false;
+  const c = Math.cos(theta),
+    s = Math.sin(theta);
+  const dx = x + width / 2 - size.width / 2;
+  const dy = y + height / 2 - size.height / 2;
+  return [
+    [1, 0],
+    [0, 1],
+    [c, s],
+    [-s, c],
+  ].every(([a, b]) => {
+    const imageExtent = Math.abs(a) * size.width + Math.abs(b) * size.height;
+    const boxExtent =
+      Math.abs(a * c + b * s) * width + Math.abs(b * c - a * s) * height;
+    return 2 * Math.abs(a * dx + b * dy) < imageExtent + boxExtent;
+  });
+}
+
 export function boxesIn(photo, size) {
-  if (!size) return [];
-  return (photo.boxes || []).filter(
-    ({ x, y, width, height, theta = 0 }) =>
-      [x, y, width, height, theta].every(Number.isFinite) &&
-      x >= 0 &&
-      y >= 0 &&
-      width > 0 &&
-      height > 0 &&
-      x + width <= size.width + 1 &&
-      y + height <= size.height + 1 &&
-      !(
-        x === 0 &&
-        y === 0 &&
-        width === size.width &&
-        height === size.height &&
-        !theta
-      ),
-  );
+  return size ? (photo.boxes || []).filter((box) => intersects(box, size)) : [];
 }
 
 // Resolve a return link against the current, authorized photo set.

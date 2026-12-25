@@ -19,14 +19,23 @@ test("portrait or resized masters still use upright source pixels", () => {
         boxes: [
           box,
           { ...box, x: -1 },
-          { ...box, x: 799 },
+          { ...box, x: 1800 },
           { x: 0, y: 0, width: 800, height: 1200 },
           { ...box, theta: NaN },
         ],
       },
       size,
     ),
-  ).toEqual([box]);
+  ).toEqual([box, { ...box, x: -1 }]);
+  const rotated = {
+    x: -350,
+    y: 450,
+    width: 800,
+    height: 100,
+    theta: Math.PI / 2,
+  };
+  expect(boxesIn({ boxes: [rotated] }, size)).toEqual([rotated]);
+  expect(upright({}, { width: 500, height: 500 })).toBeNull();
   expect(upright(size, { width: 500, height: 500 })).toBeNull();
 });
 

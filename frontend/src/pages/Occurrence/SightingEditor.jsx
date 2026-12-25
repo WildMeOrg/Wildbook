@@ -94,11 +94,12 @@ function DateFields({ row }) {
           type="date"
           aria-label={t("OCCURRENCE_CALENDAR")}
           value={day.length === 10 ? day : ""}
-          onChange={({ target }) =>
-            setDate(
-              target.value && time ? target.value + " " + time : target.value,
-            )
-          }
+          onChange={({ target }) => {
+            // An incomplete native date emits an empty value. Only the text
+            // input should clear the date or its recorded time.
+            if (target.value)
+              setDate(time ? target.value + " " + time : target.value);
+          }}
         />
       )}
       <small className="form-text d-block mb-2" id={id + "-help"}>
@@ -218,6 +219,7 @@ function ObservationFields({ items, setItems }) {
                 <input
                   className="form-control"
                   aria-label={t("FILTER_OBSERVATION_NAME")}
+                  readOnly={!!item.original && !item.id}
                   value={item.name || ""}
                   maxLength={255}
                   required={!!item.value && item.value !== item.original?.value}
@@ -230,6 +232,7 @@ function ObservationFields({ items, setItems }) {
                 <input
                   className="form-control"
                   aria-label={t("FILTER_OBSERVATION_VALUE")}
+                  readOnly={!!item.original && !item.id}
                   value={item.value || ""}
                   maxLength={2048}
                   required={!!item.name && item.name !== item.original?.name}
@@ -240,6 +243,7 @@ function ObservationFields({ items, setItems }) {
           )}
           <button
             type="button"
+            disabled={!!item.original && !item.id}
             className={item.remove ? "" : "text-danger"}
             aria-label={
               t(item.remove ? "OCCURRENCE_UNDO" : "RECORD_REMOVE") +
@@ -276,6 +280,7 @@ function ObservationFields({ items, setItems }) {
 
 function changes(items) {
   return items.flatMap(({ id, name = "", value = "", original, remove }) => {
+    if (original && !id) return [];
     if (remove) return [{ id, remove: true }];
     if (!id && !name.trim() && !value.trim()) return [];
     if (
@@ -295,6 +300,7 @@ export default function SightingEditor({
   onSave,
   onClose,
   onConflict,
+  savedValues,
 }) {
   const { operation, snapshot } = action;
   const t = useLabels();
@@ -316,6 +322,8 @@ export default function SightingEditor({
     event.preventDefault();
     if (busy || error === "RECORD_CONFLICT") return;
     const values = Object.fromEntries(new FormData(event.currentTarget));
+    if (snapshot.legacyRevision)
+      values.legacyRevision = snapshot.legacyRevision;
     if (operation === "observations") {
       values.changes = changes(items);
       if (!values.changes.length && !values.comment.trim()) return onClose();
@@ -341,7 +349,11 @@ export default function SightingEditor({
               409: "RECORD_CONFLICT",
             }[ex.response?.status] || "RECORD_SAVE_FAILED";
       setError(message);
-      if (message === "RECORD_CONFLICT") await onConflict();
+      if (
+        message === "RECORD_CONFLICT" ||
+        [401, 403, 404].includes(ex.response?.status)
+      )
+        await onConflict({ cancelRefetch: true });
       setBusy(false);
     }
   };
@@ -375,6 +387,12 @@ export default function SightingEditor({
           </Button>
         </div>
       </fieldset>
+      {error === "RECORD_CONFLICT" && !busy && savedValues && (
+        <details className="mt-2">
+          <summary>{t("OCCURRENCE_SAVED_VALUES")}</summary>
+          {savedValues}
+        </details>
+      )}
     </form>
   );
 }

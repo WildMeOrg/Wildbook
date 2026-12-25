@@ -208,8 +208,12 @@ export default function SightingEncounters({ data, refresh, editing }) {
   const t = useLabels();
   const { photos, encounters: rows } = data;
   const [params] = useSearchParams();
-  const [picked, setPicked] = useState(() =>
-    selectedAnnotation(photos, params.get("annotationId")),
+  const [picked, setPicked] = useState(
+    () =>
+      selectedAnnotation(photos, params.get("annotationId")) ??
+      (photos.length
+        ? { key: photoKey(photos[0]), id: photos[0].encounterId }
+        : null),
   );
   const [filter, setFilter] = useState("all");
   const rowById = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
@@ -235,8 +239,11 @@ export default function SightingEncounters({ data, refresh, editing }) {
       photoKey(current) === picked.key &&
       parents(current).includes(picked.id)
       ? picked
-      : { id: current.encounterId };
+      : { key: photoKey(current), id: current.encounterId };
   }, [current, picked]);
+  useEffect(() => {
+    if (selection && selection !== picked) setPicked(selection);
+  }, [selection, picked]);
   const choose = (i, id, boxId) => {
     const photo = photos[i];
     if (!photo) return;
@@ -250,7 +257,7 @@ export default function SightingEncounters({ data, refresh, editing }) {
       (filter === "identified") !== !!rowById.get(next)?.individualId
     )
       setFilter("all");
-    setPicked({ key: photoKey(photo), id: next, boxId });
+    setPicked({ key: photoKey(photo), id: next, boxId, deliberate: true });
   };
   const select = (id) => {
     if (firstPhoto.has(id))

@@ -239,9 +239,12 @@ const shared = {
 test("boxes, selected rows, and editor links stay in sync on shared photos", async () => {
   axios.get.mockResolvedValue({ data: { ...data, photos: [shared] } });
   show();
-  const tokens = await screen.findAllByRole("button", {
+  const painted = await screen.findAllByRole("button", {
     name: /^Annotations \d/,
   });
+  // The last-painted rectangle receives pointer clicks when boxes overlap.
+  expect(painted[1]).toHaveAttribute("width", "80");
+  const tokens = [painted[1], painted[0]];
   expect(tokens[0]).toHaveAttribute("aria-pressed", "true");
   fireEvent.keyDown(tokens[1], { key: "Enter" });
   const row = screen.getByRole("link", { name: "e3" }).closest("tr");
@@ -307,6 +310,12 @@ test("the last of 695 photos can reveal its row on another page and clear a conf
   expect(
     screen.getAllByRole("button", { name: /^Photo \d+ of 695$/ }).length,
   ).toBeLessThanOrEqual(8);
+  const jump = screen.getByLabelText(messages.OCCURRENCE_JUMP);
+  fireEvent.change(jump, { target: { value: "349" } });
+  fireEvent.submit(jump.closest("form"));
+  expect(
+    (await screen.findByRole("link", { name: "E-348" })).closest("tr"),
+  ).toHaveAttribute("aria-current", "true");
 });
 
 test("a mixed-access shared asset never offers annotation tools", async () => {
@@ -510,5 +519,138 @@ test("arrow keys change photos immediately after the enlargement opens", async (
   fireEvent.keyDown(dialog, { key: "ArrowLeft" });
   expect(
     within(dialog).getByRole("button", { name: "Photo 2 of 2" }),
+  ).toHaveAttribute("aria-current", "true");
+});
+
+test("a failed conflict refresh keeps the draft, then shows the saved values for comparison", async () => {
+  axios.get
+    .mockResolvedValueOnce({ data })
+    .mockRejectedValueOnce({ response: { status: 503 } })
+    .mockResolvedValueOnce({ data: { ...data, version: 25, latitude: 12.4 } });
+  axios.patch.mockRejectedValueOnce({ response: { status: 409 } });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Location" }));
+  fireEvent.change(screen.getByLabelText(messages.LATITUDE), {
+    target: { value: "28.75" },
+  });
+  fireEvent.click(screen.getByText(messages.SAVE));
+  expect(await screen.findByText(messages.RECORD_REFRESH_FAILED)).toBeVisible();
+  expect(screen.getByLabelText(messages.LATITUDE)).toHaveValue(28.75);
+  fireEvent.click(screen.getByText(messages.RECORD_RETRY));
+  fireEvent.click(await screen.findByText(messages.OCCURRENCE_SAVED_VALUES));
+  expect(screen.getByLabelText(messages.LATITUDE)).toHaveValue(28.75);
+  expect(screen.getByText("12.4°, -20°", { selector: "bdi" })).toBeVisible();
+  expect(axios.patch).toHaveBeenCalledTimes(1);
+});
+
+test("a temporarily empty calendar preserves the time and the legacy revision travels with the edit", async () => {
+  axios.get.mockResolvedValue({
+    data: {
+      ...data,
+      dateEditable: true,
+      legacyRevision: "73/88",
+      encounters: [{ id: "e1", date: "2021-01-02 14:30", version: 11 }],
+    },
+  });
+  axios.patch.mockResolvedValue({ data: { success: true } });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Date" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.OCCURRENCE_CALENDAR }),
+  );
+  const day = screen.getByLabelText(messages.OCCURRENCE_CALENDAR, {
+    selector: "input",
+  });
+  fireEvent.change(day, { target: { value: "" } });
+  fireEvent.change(day, { target: { value: "2021-01-12" } });
+  fireEvent.click(screen.getByText(messages.SAVE));
+  await waitFor(() =>
+    expect(axios.patch).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        legacyRevision: "73/88",
+        date: "2021-01-12 14:30",
+      }),
+      expect.anything(),
+    ),
+  );
+});
+
+test("identical remarks keep both source links under a single note", async () => {
+  axios.get.mockResolvedValue({
+    data: {
+      ...data,
+      encounters: [
+        { id: "first", remarks: "Spyhopping" },
+        { id: "second", remarks: "Spyhopping" },
+      ],
+    },
+  });
+  show();
+  expect(await screen.findByText("Spyhopping")).toBeVisible();
+  for (const id of ["first", "second"]) {
+    expect(
+      screen.getByRole("link", {
+        name: messages.OBSERVATION_COMMENTS + " · " + id,
+      }),
+    ).toHaveAttribute("href", "/react/encounter?number=" + id);
+  }
+});
+
+test("detection retains the initial image and a table search when another photo arrives first", async () => {
+  const rows = [
+    ...data.encounters,
+    ...Array.from({ length: 16 }, (_, i) => ({ id: "more" + i })),
+  ];
+  let complete;
+  const finished = new Promise((resolve) => {
+    complete = resolve;
+  });
+  axios.get
+    .mockResolvedValueOnce({
+      data: {
+        ...data,
+        encounters: rows,
+        photos: [{ ...shared, detectionStatus: "initiated" }],
+      },
+    })
+    .mockReturnValueOnce(finished);
+  show();
+  const search = await screen.findByRole("searchbox");
+  fireEvent.change(search, { target: { value: "more9" } });
+  await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+  complete({
+    data: {
+      ...data,
+      encounters: rows,
+      photos: [{ assetId: 9, encounterId: "e2", url: "/new.jpg" }, shared],
+    },
+  });
+  expect(
+    await screen.findByRole("button", { name: "Photo 2 of 2" }),
+  ).toHaveAttribute("aria-current", "true");
+  expect(search).toHaveValue("more9");
+});
+
+test("compact and expanded tables place the selected encounter on the same date-sorted page", async () => {
+  const rows = [
+    { id: "e1", date: "1999" },
+    ...Array.from({ length: 20 }, (_, i) => ({
+      id: "past" + i,
+      date: String(2000 + i),
+    })),
+  ];
+  axios.get.mockResolvedValue({
+    data: { ...data, encounters: rows, photos: [{ ...shared, boxes: [] }] },
+  });
+  show();
+  const row = (await screen.findByRole("link", { name: "e1" })).closest("tr");
+  expect(row).toHaveAttribute("aria-current", "true");
+  expect(screen.queryByText("past19")).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.OCCURRENCE_COLUMNS }),
+  );
+  expect(
+    screen.getByRole("link", { name: "e1" }).closest("tr"),
   ).toHaveAttribute("aria-current", "true");
 });

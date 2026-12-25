@@ -77,11 +77,14 @@ final class DetailEncounters {
         return result;
     }
 
+    static boolean coarseRevision(String modified) {
+        return modified == null || modified.trim().length() <= 10;
+    }
+
     static boolean current(Encounter enc, JSONObject doc) {
         // Some classic setters save just YYYY-MM-DD. That is not precise enough
         // to tell whether another edit on the same day has reached the index.
-        String modified = enc.getDWCDateLastModified();
-        if (modified != null && modified.trim().length() <= 10) return false;
+        if (coarseRevision(enc.getDWCDateLastModified())) return false;
         return doc != null && enc.getId().equals(doc.optString("id")) &&
             doc.optLong("version", -1) > 0 && enc.getVersion() == doc.optLong("version", -1) &&
             Objects.equals(enc.getLocationID(), doc.optString("locationId", null)) &&

@@ -22,49 +22,82 @@ function Overlay({ size, boxes, active, select, rowById, thumbnail }) {
       aria-hidden={thumbnail || undefined}
       aria-label={thumbnail ? undefined : t("ANNOTATIONS")}
     >
-      {boxes.map((box, i) => {
-        const { x, y, width, height, theta = 0, encounterId, id } = box;
-        const selected =
-          active?.id === id && active.encounterId === encounterId;
-        const row = rowById.get(encounterId);
-        const label = [row?.individualName || row?.individualId, encounterId]
-          .filter(Boolean)
-          .join(" · ");
-        const choose = () => select(box);
-        return (
-          <rect
-            key={id + "-" + i}
-            className={selected ? "selected-box" : ""}
-            x={x}
-            y={y}
-            width={width}
-            height={height}
-            transform={
-              "rotate(" +
-              [(theta * 180) / Math.PI, x + width / 2, y + height / 2].join(
-                " ",
-              ) +
-              ")"
-            }
-            vectorEffect="non-scaling-stroke"
-            {...(!thumbnail && {
-              role: "button",
-              tabIndex: 0,
-              "aria-label": t("ANNOTATIONS") + " " + (i + 1) + " · " + label,
-              "aria-pressed": selected,
-              onClick: choose,
-              onKeyDown: (event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  choose();
+      <svg width={size.width} height={size.height} overflow="hidden">
+        {boxes
+          .map((box, i) => ({ box, i }))
+          // Paint smaller animals last so a surrounding box cannot catch their clicks.
+          .sort(
+            (a, b) => b.box.width * b.box.height - a.box.width * a.box.height,
+          )
+          .map(({ box, i }) => {
+            const { x, y, width, height, theta = 0, encounterId, id } = box;
+            const selected =
+              active?.id === id && active.encounterId === encounterId;
+            const row = rowById.get(encounterId);
+            const label = [
+              row?.individualName || row?.individualId,
+              encounterId,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            const choose = () => select(box);
+            return (
+              <rect
+                key={id + "-" + encounterId}
+                className={selected ? "selected-box" : ""}
+                x={x}
+                y={y}
+                width={width}
+                height={height}
+                transform={
+                  "rotate(" +
+                  [(theta * 180) / Math.PI, x + width / 2, y + height / 2].join(
+                    " ",
+                  ) +
+                  ")"
                 }
-              },
-            })}
-          >
-            {!thumbnail && <title>{label}</title>}
-          </rect>
-        );
-      })}
+                vectorEffect="non-scaling-stroke"
+                {...(!thumbnail && {
+                  role: "button",
+                  tabIndex:
+                    boxes.length <= WINDOW || selected || (!active && !i)
+                      ? 0
+                      : -1,
+                  "aria-description":
+                    boxes.length > WINDOW
+                      ? t("OCCURRENCE_BOX_KEYS")
+                      : undefined,
+                  "data-index": i,
+                  "aria-label":
+                    t("ANNOTATIONS") + " " + (i + 1) + " · " + label,
+                  "aria-pressed": selected,
+                  onClick: choose,
+                  onKeyDown: (event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      choose();
+                    } else if (
+                      event.key === "ArrowUp" ||
+                      event.key === "ArrowDown"
+                    ) {
+                      event.preventDefault();
+                      const next =
+                        (i +
+                          boxes.length +
+                          (event.key === "ArrowUp" ? -1 : 1)) %
+                        boxes.length;
+                      event.currentTarget.parentNode
+                        .querySelector('[data-index="' + next + '"]')
+                        ?.focus();
+                    }
+                  },
+                })}
+              >
+                {!thumbnail && <title>{label}</title>}
+              </rect>
+            );
+          })}
+      </svg>
     </svg>
   );
 }
@@ -125,6 +158,11 @@ function Image({
           />
         )}
       </span>
+      {!thumbnail && show && !size && !!photo.boxes?.length && (
+        <span className="sighting-unaligned" role="status">
+          {t("OCCURRENCE_UNKNOWN_SIZE")}
+        </span>
+      )}
       {annotate && size && (
         <div className="sighting-annotate">
           {active && show && (
@@ -153,6 +191,51 @@ function Image({
         </div>
       )}
     </>
+  );
+}
+
+function PhotoNumber({ index, count, choose, status }) {
+  const t = useLabels();
+  const [draft, setDraft] = useState(null);
+  useEffect(() => setDraft(null), [index]);
+  if (count <= WINDOW)
+    return (
+      <span role="status" aria-label={status}>
+        {index + 1}/{count}
+      </span>
+    );
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        const number = Number(draft);
+        if (Number.isInteger(number) && number >= 1 && number <= count)
+          choose(number - 1);
+        setDraft(null);
+      }}
+      className="d-flex align-items-center gap-1"
+    >
+      <input
+        type="number"
+        className="form-control form-control-sm"
+        min="1"
+        max={count}
+        required
+        style={{ width: String(count).length + 6 + "ch" }}
+        aria-label={t("OCCURRENCE_JUMP")}
+        value={draft ?? index + 1}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setDraft(e.target.value)}
+      />
+      <span role="status" aria-label={status}>
+        /{count}
+      </span>
+      {draft !== null && (
+        <button type="submit" aria-label={t("OCCURRENCE_JUMP")}>
+          <i className="bi bi-check2" aria-hidden="true" />
+        </button>
+      )}
+    </form>
   );
 }
 
@@ -259,7 +342,14 @@ export default function SightingMedia({
   const status = t("RECORD_PHOTO", { number: index + 1, total: count });
   const step = (delta) => choose((index + count + delta) % count);
   const keyboard = (event) => {
-    if (count < 2 || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (
+      count < 2 ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.target.closest("input")
+    )
+      return;
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       event.preventDefault();
       step(event.key === "ArrowRight" ? 1 : -1);
@@ -310,7 +400,7 @@ export default function SightingMedia({
         </div>
       </div>
       {count > 1 && (
-        <div className="sighting-navigation">
+        <div className="sighting-navigation" dir="ltr">
           <Thumbnails
             index={index}
             photos={photos}
@@ -327,9 +417,12 @@ export default function SightingMedia({
             >
               <i className="bi bi-chevron-left" aria-hidden="true" />
             </button>
-            <span role="status" aria-label={status}>
-              {index + 1}/{count}
-            </span>
+            <PhotoNumber
+              index={index}
+              count={count}
+              choose={choose}
+              status={status}
+            />
             <button
               type="button"
               aria-label={t("NEXT") + " " + t("IMAGES")}

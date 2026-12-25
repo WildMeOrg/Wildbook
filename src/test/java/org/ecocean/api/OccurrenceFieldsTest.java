@@ -57,6 +57,21 @@ class OccurrenceFieldsTest {
                 OccurrenceFields.count(new JSONObject().put("numAdults", invalid), "numAdults"));
     }
 
+    @Test void existingDuplicateLabelsAllowValueChangesButNoNewCollisions() {
+        Observation one = new Observation("Weather", "Clear", occ, occ.getId());
+        Observation two = new Observation("Weather", "Rain", occ, occ.getId());
+        occ.addObservation(one);
+        occ.getObservationArrayList().add(two);
+        JSONArray changes = new JSONArray().put(new JSONObject()
+            .put("id", one.getID()).put("name", "Weather").put("value", "Cloudy"));
+        JSONObject edit = new JSONObject().put("changes", changes).put("comment", "");
+        assertTrue(OccurrenceFields.observations(occ, edit, viewer).getBoolean("success"));
+        assertEquals("Cloudy", one.getValue());
+        assertEquals("Rain", two.getValue());
+        changes.put(new JSONObject().put("name", " WEATHER ").put("value", "Stormy"));
+        assertEquals("duplicate", OccurrenceFields.observations(occ, edit, viewer).getString("error"));
+    }
+
     @Test void batchChangesPreserveMetadataAndHistoryAndNeverReplaceAnotherProperty() {
         when(viewer.getUsername()).thenReturn("owner");
         Observation one = new Observation("Weather", "Clear", occ, occ.getId());

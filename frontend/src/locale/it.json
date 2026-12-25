@@ -1,5 +1,6 @@
 {
     "RECORD_EDIT": "Modifica",
+    "RECORD_REFRESH_FAILED": "Impossibile aggiornare la scheda. Alcuni valori potrebbero essere obsoleti.",
     "RECORD_RETRY": "Riprova",
     "RECORD_MISSING_ID": "Manca l’identificativo del record.",
     "RECORD_NOT_FOUND": "Record non trovato",
@@ -447,6 +448,11 @@
     "OCCURRENCE_BEARING": "Rilevamento angolare (°)",
     "OCCURRENCE_DISTANCE": "Distanza (m)",
     "OCCURRENCE_CONTRIBUTORS": "Collaboratori",
+    "OCCURRENCE_PARTIAL_DETAILS": "Sono mostrati solo i dati degli incontri accessibili. I campi dell’intero avvistamento sono riservati.",
+    "OCCURRENCE_SAVED_VALUES": "Confronta con i valori salvati",
+    "OCCURRENCE_JUMP": "Vai alla foto",
+    "OCCURRENCE_BOX_KEYS": "Usa le frecce su e giù per spostarti tra le annotazioni.",
+    "OCCURRENCE_UNKNOWN_SIZE": "Le annotazioni non possono essere allineate a questa immagine.",
     "OCCURRENCE_RESTRICTED": "L’accesso ai dettagli degli incontri è limitato.",
     "OCCURRENCE_BEST": "Stima migliore",
     "OCCURRENCE_MINIMUM": "Stima minima",

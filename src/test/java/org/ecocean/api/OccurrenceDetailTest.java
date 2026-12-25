@@ -74,6 +74,9 @@ class OccurrenceDetailTest {
         when(allowed.getSubmitterID()).thenReturn("owner");
         when(hidden.getSubmitterID()).thenReturn("private");
         occ.setEncounters(new ArrayList<>(List.of(allowed, hidden)));
+        occ.setComments("Sensitive reference");
+        occ.setDecimalLatitude(14.123);
+        occ.setGroupComposition("Restricted group");
         javax.jdo.Query grants = mock(javax.jdo.Query.class);
         when(pm.newQuery(eq(Collaboration.class), anyString())).thenReturn(grants);
         when(grants.execute("owner")).thenReturn(List.of());
@@ -85,16 +88,30 @@ class OccurrenceDetailTest {
                 .thenReturn("true");
             JSONObject result = api.process(request, db, viewer, null);
             assertTrue(result.getBoolean("partial"));
-            assertTrue(result.getBoolean("editable"));
+            assertFalse(result.getBoolean("editable"));
+            assertTrue(result.getBoolean("detailsRestricted"));
+            assertFalse(result.has("latitude"));
+            assertFalse(result.has("groupComposition"));
+            assertFalse(result.has("comments"));
+            assertFalse(result.toString().contains("Sensitive reference"));
             assertEquals(1, result.getJSONArray("encounters").length());
             assertEquals("Orcinus orca", result.getJSONArray("species").getJSONObject(0).getString("name"));
             assertFalse(result.toString().contains("hidden"));
             verify(hidden, never()).getMedia();
             JSONObject update = new JSONObject().put("version", occ.getVersion()).put("operation", "survey");
             assertEquals(403, api.process(request, db, viewer, update).getInt("statusCode"));
+            assertEquals(403, api.process(request, db, viewer, update.put("operation", "position"))
+                .getInt("statusCode"));
+            occ.setSubmitterID("owner");
+            result = api.process(request, db, viewer, null);
+            assertTrue(result.getBoolean("editable"));
+            assertFalse(result.getBoolean("detailsRestricted"));
+            assertEquals(14.123, result.getDouble("latitude"));
+            assertEquals("Sensitive reference", result.getString("comments"));
             assertFalse(result.getBoolean("dateEditable"));
             assertEquals(403, api.process(request, db, viewer, update.put("operation", "date"))
                 .getInt("statusCode"));
+            occ.setSubmitterID("private");
             when(allowed.getSubmitterID()).thenReturn("peer");
             assertEquals(403, api.process(request, db, viewer, null).getInt("statusCode"));
             when(grants.execute("owner")).thenReturn(

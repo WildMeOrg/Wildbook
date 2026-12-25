@@ -1,5 +1,6 @@
 {
     "RECORD_EDIT": "Bearbeiten",
+    "RECORD_REFRESH_FAILED": "Der Datensatz konnte nicht aktualisiert werden. Einige Werte sind möglicherweise veraltet.",
     "RECORD_RETRY": "Erneut versuchen",
     "RECORD_MISSING_ID": "Es wurde keine Datensatz-ID angegeben.",
     "RECORD_NOT_FOUND": "Datensatz nicht gefunden",
@@ -447,6 +448,11 @@
     "OCCURRENCE_BEARING": "Peilung (°)",
     "OCCURRENCE_DISTANCE": "Entfernung (m)",
     "OCCURRENCE_CONTRIBUTORS": "Mitwirkende",
+    "OCCURRENCE_PARTIAL_DETAILS": "Es werden nur Angaben aus zugänglichen Begegnungen angezeigt. Die Felder für die gesamte Sichtung sind geschützt.",
+    "OCCURRENCE_SAVED_VALUES": "Mit gespeicherten Werten vergleichen",
+    "OCCURRENCE_JUMP": "Gehe zu Foto",
+    "OCCURRENCE_BOX_KEYS": "Mit den Pfeiltasten nach oben und unten zwischen Markierungen wechseln.",
+    "OCCURRENCE_UNKNOWN_SIZE": "Die Markierungen können diesem Bild nicht zugeordnet werden.",
     "OCCURRENCE_RESTRICTED": "Der Zugriff auf die Details der Begegnungen ist eingeschränkt.",
     "OCCURRENCE_BEST": "Beste Schätzung",
     "OCCURRENCE_MINIMUM": "Untere Schätzung",
