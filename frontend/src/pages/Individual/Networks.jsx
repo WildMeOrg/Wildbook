@@ -11,7 +11,8 @@ import {
 } from "../RecordDetail/RecordLayout";
 import { RecordTable } from "../RecordDetail/RecordTable";
 import { EditButton, Field } from "../RecordDetail/EditDialog";
-import { SightingLink } from "./EncounterHistory";
+import { SharedSightings } from "./EncounterHistory";
+import { IconButton } from "./ViewSwitch";
 import ConnectionDiagram, { directionArrow } from "./ConnectionDiagram";
 
 const animalLink = (p) => (
@@ -26,7 +27,7 @@ const groupLink = (group) =>
 const range = (row) =>
   row.start || row.end ? [row.start || "…", row.end || "…"].join(" – ") : "";
 
-export function SeenTogether({ data, peers, network }) {
+export function SeenTogether({ data, peers, network, view }) {
   const t = useLabels();
   const columns = [
     { label: "RECORD_INDIVIDUAL", value: (p) => p.name, render: animalLink },
@@ -34,14 +35,11 @@ export function SeenTogether({ data, peers, network }) {
       label: "IND_SHARED",
       value: (p) => p.sightings.length,
       render: (p) => (
-        <details>
-          <summary>{p.sightings.length}</summary>
-          {p.sightings.map((s) => (
-            <div key={s.id}>
-              <SightingLink id={s.id} researcher={data.researcher} />
-            </div>
-          ))}
-        </details>
+        <SharedSightings
+          peer={p}
+          researcher={data.researcher}
+          summary={p.sightings.length}
+        />
       ),
     },
     { label: "SEX", value: (p) => sexLabel(p.sex, t) },
@@ -58,7 +56,11 @@ export function SeenTogether({ data, peers, network }) {
       : []),
   ];
   return (
-    <Panel title="IND_TOGETHER" icon="diagram-3">
+    <Panel
+      title="IND_COOCCURRENCES"
+      icon="intersect"
+      id={view === "table" ? "cooccurrenceTable" : "cooccurrenceDiagram"}
+    >
       <p className="text-secondary">{t("IND_SHARED_HELP")}</p>
       {network.isError && (
         <p role="alert" className="small">
@@ -68,20 +70,21 @@ export function SeenTogether({ data, peers, network }) {
           </Button>
         </p>
       )}
-      <ConnectionDiagram
-        data={data}
-        network={network.data}
-        companions={peers}
-      />
-      <div className="mt-4">
+      {view === "diagram" ? (
+        <ConnectionDiagram
+          data={data}
+          network={network.data}
+          companions={peers}
+        />
+      ) : (
         <RecordTable
-          title="IND_TOGETHER"
+          title="IND_COOCCURRENCES"
           rows={peers}
           columns={columns}
           sortBy="IND_SHARED"
           descending
         />
-      </div>
+      )}
     </Panel>
   );
 }
@@ -96,7 +99,7 @@ const dateFields = (item) => [
   { label: "FILTER_TO", type: "date", name: "end", defaultValue: item?.end },
 ];
 
-function Memberships({ network, openEdit }) {
+export function Memberships({ network, openEdit }) {
   const t = useLabels();
   const edit = (item, remove = false) =>
     openEdit({
@@ -170,7 +173,8 @@ function Memberships({ network, openEdit }) {
     });
   return (
     <Panel
-      title="IND_UNITS"
+      title="IND_MEMBERSHIPS"
+      id="socialGroups"
       icon="people"
       action={
         network.editable && (
@@ -183,7 +187,7 @@ function Memberships({ network, openEdit }) {
       }
     >
       <RecordTable
-        title="IND_UNITS"
+        title="IND_MEMBERSHIPS"
         rows={network.memberships}
         columns={columns}
         sortBy="FILTER_SOCIAL_UNIT"
@@ -304,7 +308,8 @@ function RelationshipFields({ data, network, item }) {
   );
 }
 
-function Relationships({ data, network, openEdit }) {
+export function Relationships({ data, network, openEdit }) {
+  const [all, showAll] = useState(false);
   const t = useLabels();
   const edit = (item, remove = false) =>
     openEdit({
@@ -363,6 +368,8 @@ function Relationships({ data, network, openEdit }) {
     { label: "FILTER_FROM", value: (r) => r.start },
     { label: "FILTER_TO", value: (r) => r.end },
     { label: "SEX", value: (r) => sexLabel(r.partner.sex, t) },
+  ];
+  const extras = [
     { label: "ALTERNATE_ID", value: (r) => r.partner.alternateId },
     ...(data.allowNicknames
       ? [{ label: "IND_NICKNAME", value: (r) => r.partner.nickname }]
@@ -381,17 +388,19 @@ function Relationships({ data, network, openEdit }) {
       label: "RECORD_EDIT",
       render: (item) =>
         item.partner.editable ? (
-          <>
-            <EditButton
-              context={item.partner.name}
+          <span className="text-nowrap">
+            <IconButton
+              icon="pencil"
+              label={t("RECORD_EDIT") + " " + item.partner.name}
               onClick={() => edit(item)}
             />
-            <EditButton
-              remove
-              context={item.partner.name}
+            <IconButton
+              icon="trash"
+              className="text-danger"
+              label={t("RECORD_REMOVE") + " " + item.partner.name}
               onClick={() => edit(item, true)}
             />
-          </>
+          </span>
         ) : (
           t("RECORD_PERMISSION")
         ),
@@ -399,6 +408,7 @@ function Relationships({ data, network, openEdit }) {
   return (
     <Panel
       title="IND_RELATIONS"
+      id="relationshipTable"
       icon="link-45deg"
       action={
         network.editable && (
@@ -406,10 +416,21 @@ function Relationships({ data, network, openEdit }) {
         )
       }
     >
+      {network.relationships.length > 0 && (
+        <label className="small mb-2">
+          <input
+            type="checkbox"
+            className="form-check-input me-1"
+            checked={all}
+            onChange={(e) => showAll(e.target.checked)}
+          />
+          {t("IND_ALL_COLUMNS")}
+        </label>
+      )}
       <RecordTable
         title="IND_RELATIONS"
         rows={network.relationships}
-        columns={columns}
+        columns={all ? [...columns, ...extras] : columns}
         sortBy="RECORD_INDIVIDUAL"
       />
     </Panel>
@@ -418,7 +439,7 @@ function Relationships({ data, network, openEdit }) {
 
 // Follow one visible animal at a time. Each step is independently authorized,
 // without building the whole population graph or inferring kinship across links.
-export function Social({ data, network, openEdit }) {
+export function SocialDiagram({ data, network }) {
   const t = useLabels();
   const [path, setPath] = useState([]);
   const focal = { id: data.id, name: data.displayName };
@@ -433,59 +454,55 @@ export function Social({ data, network, openEdit }) {
     const index = chain.findIndex((p) => p.id === node.id);
     setPath(
       index < 0
-        ? [...path, { id: node.id, name: node.name }]
+        ? [...path, { id: node.id, name: node.name, sex: node.sex }]
         : path.slice(0, index),
     );
   }
   return (
-    <div className="d-grid gap-4 individual-social">
-      <Panel title="IND_SOCIAL" icon="diagram-3">
-        <p className="text-secondary">{t("IND_SOCIAL_HELP")}</p>
-        {path.length > 0 && (
-          <nav
-            aria-label={t("IND_SOCIAL")}
-            className="d-flex align-items-baseline flex-wrap mb-3"
-          >
-            {chain.slice(0, -1).map((node) => (
-              <React.Fragment key={node.id}>
-                <Button
-                  className="record-edit"
-                  variant="link"
-                  onClick={() => explore(node)}
-                >
-                  {node.name}
-                </Button>
-                <span aria-hidden="true" className="text-secondary">
-                  ›
-                </span>
-              </React.Fragment>
-            ))}
-            <span className="ms-2 fw-bold" aria-current="page">
-              {animalLink(selected)}
-            </span>
-          </nav>
-        )}
-        {path.length > 0 && !exploration.isSuccess ? (
-          <LoadState query={exploration} />
-        ) : (
-          <ConnectionDiagram
-            key={selected.id}
-            explore={explore}
-            data={
-              path.length
-                ? { displayName: selected.name, id: selected.id }
-                : data
-            }
-            network={path.length ? exploration.data : network}
-          />
-        )}
-      </Panel>
-      {!path.length && (
-        <>
-          <Relationships network={network} data={data} openEdit={openEdit} />
-          <Memberships network={network} openEdit={openEdit} />
-        </>
+    <Panel title="IND_SOCIAL" icon="diagram-3" id="socialDiagram">
+      <p className="text-secondary">{t("IND_SOCIAL_HELP")}</p>
+      {path.length > 0 && (
+        <nav
+          aria-label={t("IND_SOCIAL")}
+          className="d-flex align-items-baseline flex-wrap mb-3"
+        >
+          {chain.slice(0, -1).map((node) => (
+            <React.Fragment key={node.id}>
+              <Button
+                className="record-edit"
+                variant="link"
+                onClick={() => explore(node)}
+              >
+                {node.name}
+              </Button>
+              <span aria-hidden="true" className="text-secondary">
+                ›
+              </span>
+            </React.Fragment>
+          ))}
+          <span className="ms-2 fw-bold" aria-current="page">
+            {animalLink(selected)}
+          </span>
+        </nav>
       )}
-    </div>
+      {path.length > 0 && !exploration.isSuccess ? (
+        <LoadState query={exploration} />
+      ) : (
+        <ConnectionDiagram
+          key={selected.id}
+          explore={explore}
+          data={
+            path.length
+              ? {
+                  displayName: selected.name,
+                  id: selected.id,
+                  sex: selected.sex,
+                }
+              : data
+          }
+          network={path.length ? exploration.data : network}
+        />
+      )}
+    </Panel>
   );
 }

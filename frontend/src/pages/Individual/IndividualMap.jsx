@@ -98,6 +98,7 @@ function Plot({ groups, edges, selected, choose, connect }) {
   const id = useId().replace(/:/g, "");
   const compact = useCompactDiagram();
   const box = extent(groups);
+  const dense = groups.length > (compact ? 35 : 100);
   const xSpan = box.east - box.west;
   const ySpan = box.north - box.south;
   const x0 = compact ? 96 : 108;
@@ -114,7 +115,7 @@ function Plot({ groups, edges, selected, choose, connect }) {
   return (
     <div className="record-plot-frame">
       <svg
-        className="position-plot"
+        className={"position-plot" + (dense ? " dense" : "")}
         viewBox={`0 0 ${compact ? 360 : 800} 382`}
         role="group"
         aria-label={t("IND_PLOT")}
@@ -189,14 +190,14 @@ function Plot({ groups, edges, selected, choose, connect }) {
             <title>
               {p.id} · {p.rows.length}
             </title>
-            <circle r="17" className="position-halo" />
+            <circle r={dense ? 7 : 17} className="position-halo" />
             <circle
-              r={p.rows.length > 1 ? 13 : 8}
+              r={dense ? (p.first ? 7 : 4) : p.rows.length > 1 ? 13 : 8}
               className={
                 p.first ? "first" : p.approximate ? "approximate" : "exact"
               }
             />
-            {p.rows.length > 1 && (
+            {!dense && p.rows.length > 1 && (
               <text
                 textAnchor="middle"
                 y="4"
@@ -379,18 +380,29 @@ export default function IndividualMap({ encounters }) {
   );
   return (
     <Panel title="MAP" icon="geo-alt" id="individualMap" action={toggle}>
-      <p className="small text-secondary">
-        {t("IND_MAPPED", {
-          mapped: total,
-          total: encounters.length,
-          restricted,
-        })}
-      </p>
       {!groups.length ? (
-        <p className="text-secondary m-0">{t("IND_NO_POSITIONS")}</p>
+        <>
+          <p className="text-secondary m-0">{t("IND_NO_POSITIONS")}</p>{" "}
+          <p className="small text-secondary">
+            {t("IND_MAPPED", {
+              mapped: total,
+              total: encounters.length,
+              restricted,
+            })}
+          </p>
+        </>
       ) : (
         <>
-          <div className="d-flex flex-wrap gap-3 mb-3 align-items-center">
+          {key && !plot ? (
+            <GeographicMap {...props} apiKey={key} setPlot={setPlot} />
+          ) : (
+            <>
+              <h3 className="h6">{t("IND_PLOT")}</h3>
+              <Plot {...props} />
+              <p className="small text-secondary mt-2">{t("IND_PLOT_SCALE")}</p>
+            </>
+          )}
+          <div className="d-flex flex-wrap gap-3 mt-3 align-items-center">
             <span className="map-legend first">{t("IND_FIRST_POINT")}</span>
             <span className="map-legend exact">{t("IND_COORDINATES")}</span>
             <span className="map-legend approximate">{t("IND_APPROX")}</span>
@@ -402,15 +414,13 @@ export default function IndividualMap({ encounters }) {
               label={t("IND_CONNECT")}
             />
           </div>
-          {key && !plot ? (
-            <GeographicMap {...props} apiKey={key} setPlot={setPlot} />
-          ) : (
-            <>
-              <h3 className="h6">{t("IND_PLOT")}</h3>
-              <Plot {...props} />
-              <p className="small text-secondary mt-2">{t("IND_PLOT_SCALE")}</p>
-            </>
-          )}
+          <p className="small text-secondary mt-2">
+            {t("IND_MAPPED", {
+              mapped: total,
+              total: encounters.length,
+              restricted,
+            })}
+          </p>
           <p className="small text-secondary mt-2">{t("IND_MAP_HELP")}</p>
           {shown && (
             <div className="d-flex align-items-center gap-2" role="status">

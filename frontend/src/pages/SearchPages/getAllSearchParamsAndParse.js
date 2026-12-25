@@ -6,7 +6,7 @@ const helperFunction = async (searchParams, store, setFilterPanel) => {
 
   let didAddFilter = false;
 
-  for (const [key, _] of Object.entries(params)) {
+  for (const key of Object.keys(params)) {
     if (key === "username") {
       store.addFilter(
         "assignedUsername",
@@ -35,6 +35,15 @@ const helperFunction = async (searchParams, store, setFilterPanel) => {
     }
     if (key === "searchQueryId") {
       store.getFiltersFromStorage();
+    }
+    if (key === "locationID" && params.locationID) {
+      store.addFilter(
+        "locationId",
+        "filter",
+        { terms: { locationId: [params.locationID] } },
+        "Location ID",
+      );
+      didAddFilter = true;
     }
     if (key === "individualIDExact") {
       store.addFilter(

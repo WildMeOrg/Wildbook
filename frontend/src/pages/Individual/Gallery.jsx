@@ -1,0 +1,310 @@
+import React, { useEffect, useRef, useState } from "react";
+import { Button } from "react-bootstrap";
+import {
+  LoadState,
+  useLabels,
+  useDetail,
+  safeUrl,
+} from "../RecordDetail/RecordLayout";
+import { patchDetail } from "../RecordDetail/EditDialog";
+import { Icon, IconButton } from "./ViewSwitch";
+import ImageViewer, { Picture } from "./ImageViewer";
+
+function Star({ photo, busy, save }) {
+  const t = useLabels();
+  if (!photo.editable)
+    return photo.representative ? (
+      <span
+        className="photo-star"
+        role="img"
+        aria-label={t("IND_REPRESENTATIVE")}
+        title={t("IND_REPRESENTATIVE")}
+      >
+        <Icon name="star-fill" />
+      </span>
+    ) : null;
+  return (
+    <IconButton
+      className="photo-star"
+      aria-pressed={!!photo.representative}
+      icon={photo.representative ? "star-fill" : "star"}
+      label={t("IND_REPRESENTATIVE")}
+      title={
+        t(photo.representative ? "IND_UNSTAR" : "IND_STAR") +
+        " · " +
+        t("IND_STAR_HELP")
+      }
+      aria-disabled={busy}
+      onClick={() =>
+        save(photo, { operation: "representative", add: !photo.representative })
+      }
+    />
+  );
+}
+
+export default function Gallery({
+  data,
+  endpoint,
+  refetch,
+  picking,
+  endPick,
+  table,
+}) {
+  const t = useLabels();
+  const [page, setPage] = useState(0);
+  const [cursor, setCursor] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState();
+  const [info, setInfo] = useState(false);
+  const query = useDetail(
+    endpoint,
+    { id: data.id, section: "gallery", page },
+    page > 0,
+  );
+  const result = page === 0 ? data : query.isSuccess ? query.data : null;
+  const photos = result?.photos ?? [];
+  const total = result?.photoCount ?? data.photoCount ?? data.photos.length;
+  const size = result?.photoPageSize || data.photoPageSize || 24;
+  const current = result?.photoPage ?? page;
+  const offset = current * size;
+  // Keep the selected ID through a refresh. Only a page crossing chooses
+  // the first or last item by position on arrival.
+  const position =
+    cursor === "first"
+      ? 0
+      : cursor === "last"
+        ? photos.length - 1
+        : photos.findIndex((p) => p.assetId === cursor);
+  const id = photos[position]?.assetId;
+  useEffect(() => {
+    if (id != null && (cursor === "first" || cursor === "last")) setCursor(id);
+  }, [id, cursor]);
+  const currentTile = useRef(null);
+  const select = (index) => {
+    setError(null);
+    if (index < 0) {
+      setPage(current - 1);
+      setCursor("last");
+    } else if (index >= photos.length) {
+      setPage(current + 1);
+      setCursor("first");
+    } else setCursor(photos[index].assetId);
+  };
+  const save = async (photo, values, refreshPhoto) => {
+    if (busy) return false;
+    setBusy(true);
+    setError(null);
+    if (cursor !== null) setCursor(photo.assetId);
+    // A shared asset may change without this individual's revision changing.
+    // Refresh in place so a failed tag edit doesn't discard the open form.
+    const refresh = () =>
+      Promise.all([refetch(), page > 0 && query.refetch(), refreshPhoto?.()]);
+    try {
+      await patchDetail(
+        endpoint,
+        { id: data.id },
+        {
+          version: data.version,
+          assetId: photo.assetId,
+          assetVersion: photo.assetVersion,
+          encounterId: photo.encounterId,
+          ...values,
+        },
+      );
+      if (values.operation === "portrait") endPick();
+      await refresh();
+      return true;
+    } catch (failure) {
+      const code = failure.response?.status;
+      setError(
+        failure.response?.data?.error === "invalidTag"
+          ? "IND_TAG_HELP"
+          : code === 409
+            ? "IND_IMAGE_CHANGED"
+            : "RECORD_SAVE_FAILED",
+      );
+      if ([403, 404, 409].includes(code)) {
+        await refresh();
+      }
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const step = (direction) => {
+    if (
+      busy ||
+      (direction === -1
+        ? current === 0
+        : !result || offset + photos.length >= total)
+    )
+      return;
+    setError(null);
+    setPage(current + direction);
+  };
+  const pages = Math.ceil(total / size);
+  const controls = pages > 1 && (
+    <div className="image-pagination">
+      <span aria-live="polite">
+        {result &&
+          t("RECORD_RANGE", {
+            first: offset + 1,
+            last: offset + photos.length,
+            total,
+          })}
+      </span>
+      {pages > 2 && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const next = Number(e.currentTarget.elements.page.value);
+            if (!busy && Number.isInteger(next) && next > 0 && next <= pages) {
+              setError(null);
+              setPage(next - 1);
+            }
+          }}
+        >
+          <label>
+            {t("PAGE")}{" "}
+            <input
+              type="number"
+              min={1}
+              max={pages}
+              required
+              name="page"
+              key={current}
+              defaultValue={current + 1}
+              disabled={busy}
+            />
+          </label>
+          <IconButton
+            type="submit"
+            icon="arrow-return-left"
+            label={t("IND_GO_TO_PAGE")}
+            disabled={busy}
+          />
+        </form>
+      )}
+      <IconButton
+        label={t("PREVIOUS")}
+        icon="chevron-left"
+        aria-disabled={busy || current === 0}
+        onClick={() => step(-1)}
+      />
+      <IconButton
+        label={t("NEXT")}
+        icon="chevron-right"
+        aria-disabled={busy || !result || offset + photos.length >= total}
+        onClick={() => step(1)}
+      />
+    </div>
+  );
+  const alert = error && (
+    <p role="alert" className="alert alert-warning my-2">
+      {t(error)}
+    </p>
+  );
+  return (
+    <section className="individual-images" aria-label={t("IMAGES")}>
+      <div className="image-heading">
+        <h2>{t("IMAGES")}</h2>
+        <IconButton
+          icon="info-circle"
+          aria-expanded={info}
+          label={t("IND_IMAGE_HELP")}
+          onClick={() => setInfo(!info)}
+        />
+        {controls}
+      </div>
+      {info && (
+        <p className="text-secondary small">
+          {t("IND_GALLERY_HELP")} {t("IND_STAR_HELP")}
+        </p>
+      )}
+      {picking && (
+        <div className="portrait-instruction">
+          <strong>{t("IND_CHOOSE_PORTRAIT")}</strong>
+          {data.pinned && (
+            <Button
+              size="sm"
+              variant="outline-secondary"
+              disabled={busy}
+              onClick={() =>
+                save({}, { operation: "portrait", automatic: true })
+              }
+            >
+              {t("IND_AUTO_PORTRAIT")}
+            </Button>
+          )}
+          <Button size="sm" variant="link" disabled={busy} onClick={endPick}>
+            {t("CANCEL")}
+          </Button>
+        </div>
+      )}
+      {cursor === null && alert}
+      {!result ? (
+        <LoadState query={query} />
+      ) : !photos.length ? (
+        <div className="text-secondary p-3">
+          {t("NO_IMAGE_AVAILABLE")}{" "}
+          <Button size="sm" variant="outline-secondary" onClick={table}>
+            {t("IND_TABLE")}
+          </Button>
+        </div>
+      ) : (
+        <div className="individual-gallery" aria-busy={busy}>
+          {photos.map((photo, i) => {
+            const label = t("RECORD_PHOTO", { number: offset + i + 1, total });
+            return (
+              <div
+                className="individual-tile"
+                key={photo.assetId}
+                role="group"
+                aria-label={label}
+              >
+                <button
+                  type="button"
+                  ref={i === position ? currentTile : undefined}
+                  className="individual-image"
+                  disabled={busy || (picking && !safeUrl(photo.url))}
+                  aria-label={label}
+                  aria-pressed={
+                    picking
+                      ? data.portrait?.assetId === photo.assetId
+                      : undefined
+                  }
+                  onClick={() =>
+                    picking ? save(photo, { operation: "portrait" }) : select(i)
+                  }
+                >
+                  <Picture photo={photo} boxes crop />
+                </button>
+                {!picking && <Star photo={photo} busy={busy} save={save} />}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {cursor !== null && (
+        <ImageViewer
+          data={data}
+          endpoint={endpoint}
+          photos={photos}
+          index={position}
+          offset={offset}
+          total={total}
+          select={select}
+          close={() => {
+            const tile = currentTile.current;
+            setCursor(null);
+            requestAnimationFrame(() => tile?.focus());
+          }}
+          busy={busy}
+          save={save}
+          alert={alert}
+          loading={!result && <LoadState query={query} />}
+        />
+      )}
+    </section>
+  );
+}

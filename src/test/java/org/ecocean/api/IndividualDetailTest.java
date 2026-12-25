@@ -31,6 +31,18 @@ class IndividualDetailTest {
         return new IndividualAccess(request, db, viewer);
     }
 
+    @Test void annotationsRequireValidNontrivialDimensionsAndKeepTheRotation() {
+        JSONObject box = new JSONObject().put("x", 15).put("y", 5)
+            .put("width", 70).put("height", 120).put("theta", Math.PI / 2);
+        assertNull(IndividualMedia.box(box, 200, 100));
+        assertEquals(Math.PI / 2, IndividualMedia.box(box, 100, 200).getDouble("theta"));
+        assertNull(IndividualMedia.box(box.put("x", -1), 100, 200));
+        assertNull(IndividualMedia.box(new JSONObject().put("width", 100).put("height", 200), 100, 200));
+        assertTrue(IndividualMedia.plainTag("Fluke"));
+        for (String invalid : List.of("profilephoto", "NoProfilePhoto", "Right Side", "<html>", "A\nB"))
+            assertFalse(IndividualMedia.plainTag(invalid));
+    }
+
     @Test void twoRapidProfileEditsHaveDistinctRevisions() {
         animal.addComments("one");
         long version = animal.getVersion();

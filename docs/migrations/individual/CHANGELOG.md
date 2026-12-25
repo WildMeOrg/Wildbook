@@ -4,12 +4,26 @@
 
 The `feat/react-individual` branch redirects `/individuals.jsp?id=<individual-id>` to `/react/individual?id=<individual-id>`. The plural React path and bookmarked `?number=` links also work. Legacy numbers resolve to a unique canonical ID. An ambiguous alternate ID does not select an arbitrary animal. Deploy the React build and Java application together. No database or index migration is needed.
 
-### What changed
+### Individual page and [Figma prototype](https://www.figma.com/proto/JGtPrpc2AAdElo1GqXnaPH/WB---Individuals-Details-Page?node-id=1-11)
 
-- The profile includes names and name history, taxonomy, photos, observations, encounter history, map, lab results, relationships, social units and the comment board. A chart filters encounters by recorded year, including a separate category for undated encounters.
-- **Seen together** counts distinct shared sightings. Repeated encounters in a sighting contribute once per pair. Select a node to inspect the evidence. The social diagram distinguishes explicit relationships from shared membership, allows exploration of another animal, and supports filtering and keyboard navigation. Shared membership alone does not imply kinship or overlapping membership dates.
+The **Encounters** tab opens a four-column gallery when the individual has eligible photos. It opens the table otherwise. The gallery, table and map share a portrait and details sidebar. The clock button opens history and comments. The sidebar also links to names, samples, observations and collaborating researchers. On phones, the sidebar collapses above the content.
+
+**Social** has three sections. Social relationships and co-occurrences each have a diagram and a sortable, searchable table. Group memberships have their own editable table. The prototype does not specify this layout. The sections follow the records and controls on the classic Flukebook page. Select any animal in the relationship diagram to inspect its recorded roles and follow its connections one individual at a time. A breadcrumb returns to any previous individual. Both diagrams support paging, zoom and a legend. On a large network, search across all matching individuals.
+
+#### Images
+
+- Every distinct eligible image is reachable. Pages contain up to 24 thumbnails. Enter a page number to skip ahead in a long gallery. Arrow keys in the viewer cross page boundaries. The annotation and details controls work independently.
+- Photos are ordered by encounter date. For duplicate assets, the latest visible encounter supplies the metadata and the selected individual's annotations. Signed-in viewers can see the bounding boxes. The full photo details are fetched only when opened.
+- Multiple photos can carry the existing `ProfilePhoto` star. Anyone with full edit access to an individual can also pin one portrait or restore automatic selection. The automatic choice favors a visible star and then a recent photo. A `NoProfilePhoto` tag always takes precedence. Selecting a portrait never changes another individual's choice. The portrait uses an integer asset ID in the existing `SystemValue` store.
+- Stars and plain tags affect the entire asset. Editing requires access to edit and view every linked encounter. Restricted siblings suppress the tags and editing controls. Viewpoint and labeled keywords stay in the encounter workflow. A conflict refreshes the photo and profile so the editor can review and retry a draft.
+- The image panel lists visible companions from the same sighting. Up to eight previews are loaded for this panel. That limit does not affect the companion list, the gallery or the evidence tables.
+
+#### Evidence and performance
+
+- The profile includes names and name history, taxonomy, photos, observations, encounter history, map, lab results, relationships, social units and the comment board. The table starts with the six prototype columns. **Show all columns** reveals the additional legacy fields. A chart filters by recorded year, including a separate category for undated encounters. Status uses reported living status or a recorded death date. With neither, it is unknown.
+- **Co-occurrences** counts distinct shared sightings. Repeated encounters in a sighting contribute once per pair. Select a node to inspect the evidence. The social diagram distinguishes explicit relationships from shared membership, allows exploration of another animal, and supports filtering and keyboard navigation. Shared membership alone does not imply kinship or overlapping membership dates.
 - The map distinguishes recorded coordinates from location centers. Arrows connect fully dated, unambiguous observations. They do not establish a travel route. Marker and cluster labels count encounters. If Google Maps cannot load, a coordinate plot and table remain available.
-- After checking live access, the API requests encounter fields from OpenSearch in batches of 250. Missing, stale or incompletely dated index versions fall back to the database. Social relationships, sighting joins, per-image privacy settings and detailed lab records use live data. DataNucleus imports sometimes store the sighting link on only one side. A valid encounter reference or unique inverse link supplies the evidence.
+- After checking live access, the API searches OpenSearch in batches of up to 250 authorized encounter IDs. Each hit must match a requested ID, the live owner and location, parent links and revision. Missing, stale or incompletely dated index versions fall back to the database. Social relationships, sighting joins, per-image privacy settings and detailed lab records use live data. DataNucleus imports sometimes store the sighting link on only one side. A valid encounter reference or unique inverse link supplies the evidence. The gallery uses indexed media types and batch queries for live photo links and exclusions. Each request compares live membership, owner, location and revisions with cached objects. Social diagrams check peer visibility by owner and location in batches. The group list and diagrams skip the detailed relationship table's haplotype lookup.
 
 ### Precision and access
 
@@ -29,7 +43,9 @@ Use an editable test catalog. Sighting links use the classic URL until the sight
 2. Filter the history by year. Select a map point and compare its encounters with the table. Compare direct relationships, shared units and shared sightings for an animal recorded twice at the same sighting.
 3. Check a public profile, a private profile and one with mixed permissions. Compare the available fields as a guest, a view-only collaborator and an editor.
 4. In two windows, try saving a stale draft. With full permissions, upload, download, unlink and replace a data file. Verify the content of the replacement.
-5. In the test environment, reload with the map service or OpenSearch unavailable. The record, table and coordinate plot should remain usable.
+5. For a profile with more than 24 photos, cross a page boundary from the viewer. Compare the profile portrait with the stars. Check that a hidden image stays hidden even if it was previously pinned. Check a photo shared with a private encounter as a partial editor.
+6. Open the classic bookmarks `#relationshipTable`, `#cooccurrenceTable`, `#socialGroups` and `#commentBoard`. Check both social views on a phone and in a desktop browser.
+7. In the test environment, reload with the map service or OpenSearch unavailable. The record, table and coordinate plot should remain usable.
 
 Run the focused Java tests with Docker available for Testcontainers.
 

@@ -26,10 +26,24 @@ import static org.ecocean.api.RecordDetail.*;
 final class IndividualNetwork {
     private IndividualNetwork() {}
 
-    static JSONObject read(MarkedIndividual animal, IndividualAccess access, JSONObject result, boolean details) {
+    static JSONObject read(MarkedIndividual animal, IndividualAccess access, JSONObject result, String section) {
+        boolean details = !"connections".equals(section);
+        boolean groupsOnly = "memberships".equals(section);
         if (!details) result.put("editable", false);
+        List<SocialUnit> units = units(animal, access);
+        // Group editing does not need the relationship table's partner histories or haplotypes.
+        List<Relationship> ties = groupsOnly ? List.of() : access.db.getAllRelationshipsReferencing(animal);
+        Set<String> ids = new LinkedHashSet<>();
+        for (SocialUnit unit : units)
+            for (Membership member : unit.getAllMembers())
+                if (member.getMarkedIndividual() != null) ids.add(member.getMarkedIndividual().getId());
+        for (Relationship rel : ties) ids.add(partnerId(rel, animal));
+        ids.remove(animal.getId());
+        ids.remove(null);
+        access.checkPartners(ids);
+
         JSONArray memberships = new JSONArray();
-        for (SocialUnit unit : units(animal, access)) {
+        for (SocialUnit unit : units) {
             JSONArray members = new JSONArray();
             for (Membership member : unit.getAllMembers()) {
                 MarkedIndividual peer = member.getMarkedIndividual();
@@ -45,7 +59,8 @@ final class IndividualNetwork {
                 first = false;
             }
         }
-        result.put("memberships", memberships).put("relationships", relationships(animal, access, details));
+        result.put("memberships", memberships);
+        if (!groupsOnly) result.put("relationships", relationships(animal, ties, access, details));
         if (result.optBoolean("editable")) {
             String context = access.db.getContext();
             result.put("roles", CommonConfiguration.getIndexedPropertyValues("relationshipRole", context))
@@ -87,12 +102,13 @@ final class IndividualNetwork {
         return null;
     }
 
-    private static JSONArray relationships(MarkedIndividual animal, IndividualAccess access, boolean details) {
+    private static JSONArray relationships(MarkedIndividual animal, List<Relationship> ties,
+        IndividualAccess access, boolean details) {
         JSONArray rows = new JSONArray();
         Map<String, JSONObject> partners = new LinkedHashMap<>();
         List<Encounter> visible = new ArrayList<>();
         boolean showNotes = details && access.researchDetails(animal);
-        for (Relationship rel : access.db.getAllRelationshipsReferencing(animal)) {
+        for (Relationship rel : ties) {
             String id = partnerId(rel, animal);
             if (!Util.stringExists(id) || id.equals(animal.getId())) continue;
             MarkedIndividual peer = access.db.getMarkedIndividual(id);

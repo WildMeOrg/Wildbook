@@ -1,39 +1,50 @@
 import React, { lazy, Suspense, useEffect, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
-import { Col, Row, Tab, Tabs } from "react-bootstrap";
+import { Modal, Nav, Tab } from "react-bootstrap";
 import axios from "axios";
 import {
   LoadState,
-  Metrics,
-  RecordHeader,
   RecordPage,
   useLabels,
   useDetail,
+  safeUrl,
 } from "../RecordDetail/RecordLayout";
-import { EditDialog, patchDetail } from "../RecordDetail/EditDialog";
-import RecordGallery from "../RecordDetail/RecordGallery";
-import { Profile, Names, AdditionalDetails } from "./Profile";
-import EncounterHistory, { yearRange } from "./EncounterHistory";
-import { SeenTogether, Social } from "./Networks";
+import {
+  EditDialog,
+  patchDetail,
+  Properties,
+} from "../RecordDetail/EditDialog";
+import Gallery from "./Gallery";
+import {
+  Profile,
+  Names,
+  History,
+  Files,
+  Researchers,
+  alternateNames,
+} from "./Profile";
+import EncounterHistory from "./EncounterHistory";
+import {
+  SeenTogether,
+  SocialDiagram,
+  Memberships,
+  Relationships,
+} from "./Networks";
+import ViewSwitch, { Icon, IconButton } from "./ViewSwitch";
 import Samples from "./Samples";
 import "./individual.css";
 
 const IndividualMap = lazy(() => import("./IndividualMap"));
 const endpoint = "/api/v3/individuals/info/detail";
-const anchors = {
-  "#individualMap": "map",
-  "#tissueSamples": "samples",
-  "#socialDiagram": "social",
-  "#relationshipTable": "social",
-  "#coOccurrence": "together",
-  "#cooccurrence": "together",
-  "#cooccurrenceDiagram": "together",
-  "#cooccurrenceTable": "together",
-  "#socialRelationships": "social",
-  "#dynamicproperty": "details",
-  "#commentBoard": "details",
-  "#files": "details",
-};
+const socialAnchors = new Map([
+  ["socialdiagram", ["relationships", "diagram"]],
+  ["socialrelationships", ["relationships", "diagram"]],
+  ["relationshiptable", ["relationships", "table"]],
+  ["socialgroups", ["groups", "table"]],
+  ["cooccurrence", ["together", "diagram"]],
+  ["cooccurrencediagram", ["together", "diagram"]],
+  ["cooccurrencetable", ["together", "table"]],
+]);
 
 async function upload(data, file, version) {
   const form = new FormData();
@@ -46,164 +57,445 @@ async function upload(data, file, version) {
   if (!response.data?.success) throw new Error();
 }
 
+const dialogs = {
+  names: "IND_NAMES",
+  samples: "BIOLOGICAL_SAMPLES",
+  observations: "RECORD_PROPERTIES",
+  researchers: "IND_RESEARCHERS",
+  history: "IND_RECORD_HISTORY",
+};
+
+function ProfileHeader({ data, open, pick }) {
+  const t = useLabels();
+  const portrait = data.portrait || data.photos[0];
+  const address = safeUrl(portrait?.url);
+  const [broken, setBroken] = useState();
+  const aliases = alternateNames(data);
+  return (
+    <header className="individual-header">
+      <div className="individual-avatar">
+        {address && address !== broken ? (
+          <img src={address} alt="" onError={() => setBroken(address)} />
+        ) : (
+          <Icon name="image" />
+        )}
+        {data.editable && data.canPickPortrait && (
+          <IconButton
+            icon="pencil-fill"
+            label={t("IND_CHOOSE_PORTRAIT")}
+            onClick={pick}
+          />
+        )}
+      </div>
+      <div className="individual-title">
+        <h1>{data.displayName || data.id}</h1>
+        <div className="individual-alias">
+          {t(aliases.length ? "ALTERNATE_ID" : "INDIVIDUAL_ID")}
+          {" · "}
+          <button
+            type="button"
+            className="individual-link"
+            onClick={() => open("names")}
+            title={t("IND_NAMES")}
+          >
+            {aliases.length
+              ? aliases.slice(0, 3).join(", ") +
+                (aliases.length > 3 ? " …" : "")
+              : data.id}
+          </button>
+        </div>
+        {data.partial && (
+          <div className="text-secondary small">{t("RECORD_PARTIAL")}</div>
+        )}
+      </div>
+      {data.showComments && (
+        <IconButton
+          className="individual-history"
+          icon="clock-history"
+          label={t("IND_RECORD_HISTORY")}
+          onClick={() => open("history")}
+        />
+      )}
+    </header>
+  );
+}
+
+function Sidebar({ data, expanded, toggle, open, openEdit }) {
+  const t = useLabels();
+  const links = [
+    ["names", "tags", true],
+    ["samples", "droplet", data.showSamples],
+    ["observations", "journal-text", !data.anonymous && data.properties],
+    ["researchers", "people", data.researchers?.length > 0],
+  ];
+  return (
+    <aside aria-label={t("IND_DETAILS")}>
+      <button
+        type="button"
+        className="individual-collapse"
+        aria-expanded={expanded}
+        aria-controls="individual-summary"
+        onClick={toggle}
+      >
+        <Icon name="list-ul" />
+        {t("IND_DETAILS")}
+        <Icon name={expanded ? "chevron-up" : "chevron-down"} />
+      </button>
+      <div id="individual-summary" className={expanded ? "is-expanded" : ""}>
+        <Profile data={data} openEdit={openEdit} />
+        {!data.anonymous && data.files && (
+          <Files data={data} openEdit={openEdit} />
+        )}
+        <div className="individual-links">
+          {links
+            .filter(([, , enabled]) => enabled)
+            .map(([key, icon]) => (
+              <button key={key} type="button" onClick={() => open(key)}>
+                <Icon name={icon} />
+                {t(dialogs[key])}
+              </button>
+            ))}
+          {!data.anonymous && (
+            <a
+              href={
+                "/react/encounter-search?individualIDExact=" +
+                encodeURIComponent(data.id)
+              }
+            >
+              <Icon name="box-arrow-up-right" />
+              {t("IND_OPEN_SEARCH")}
+            </a>
+          )}
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+function RecordDialog({ name, data, close, openEdit, highlighted }) {
+  const t = useLabels();
+  const samples = useDetail(
+    endpoint,
+    { id: data.id, version: data.version, section: "samples" },
+    name === "samples" && !!data.showSamples,
+  );
+  const content = {
+    names: <Names data={data} openEdit={openEdit} />,
+    history: data.showComments && <History data={data} openEdit={openEdit} />,
+    observations: !data.anonymous && (
+      <Properties
+        properties={data.properties}
+        editable={data.editable}
+        openEdit={openEdit}
+        highlighted={highlighted}
+      />
+    ),
+    researchers: !!data.researchers?.length && (
+      <Researchers researchers={data.researchers} />
+    ),
+    samples:
+      data.showSamples &&
+      (samples.isSuccess ? (
+        <Samples data={data} samples={samples.data.samples} />
+      ) : (
+        <LoadState query={samples} />
+      )),
+  };
+  if (!content[name]) return null;
+  return (
+    <Modal
+      show
+      onHide={close}
+      size={name === "samples" ? "xl" : "lg"}
+      centered
+      scrollable
+      className="individual-dialog"
+      aria-labelledby="individual-dialog-title"
+    >
+      <Modal.Header closeButton closeLabel={t("CLOSE")}>
+        <Modal.Title id="individual-dialog-title">
+          {t(dialogs[name])}
+        </Modal.Title>
+      </Modal.Header>
+      <Modal.Body>{content[name]}</Modal.Body>
+    </Modal>
+  );
+}
+
+function SocialView({ data, kind, mode, choose, together, linked, openEdit }) {
+  const t = useLabels();
+  const peers = together.data?.companions || [];
+  const hasPeers =
+    kind === "together" && mode === "diagram" && peers.length > 0;
+  const network = useDetail(
+    endpoint,
+    {
+      id: data.id,
+      version: data.version,
+      section:
+        kind === "groups"
+          ? "memberships"
+          : mode === "table" && kind === "relationships"
+            ? "network"
+            : "connections",
+    },
+    !data.anonymous && (kind !== "together" || hasPeers),
+  );
+  const destinations = [
+    ...(!data.anonymous ? [["relationships", "IND_SOCIAL"]] : []),
+    ["together", "IND_COOCCURRENCES"],
+    ...(!data.anonymous ? [["groups", "IND_MEMBERSHIPS"]] : []),
+  ];
+  return (
+    <>
+      <div
+        role="group"
+        aria-label={t("FILTER_SOCIAL")}
+        className="individual-social-nav"
+      >
+        {destinations.map(([value, key]) => (
+          <button
+            type="button"
+            key={value}
+            onClick={() => choose(value)}
+            aria-pressed={kind === value}
+          >
+            {t(key)}
+          </button>
+        ))}
+      </div>
+      {kind === "together" ? (
+        !linked || together.isSuccess ? (
+          <SeenTogether
+            data={data}
+            peers={peers}
+            network={network}
+            view={mode}
+          />
+        ) : (
+          <LoadState query={together} />
+        )
+      ) : !network.isSuccess ? (
+        <LoadState query={network} />
+      ) : kind === "groups" ? (
+        <Memberships network={network.data} openEdit={openEdit} />
+      ) : mode === "diagram" ? (
+        <SocialDiagram data={data} network={network.data} />
+      ) : (
+        <Relationships data={data} network={network.data} openEdit={openEdit} />
+      )}
+    </>
+  );
+}
+
 function Animal({ data, refetch }) {
   const t = useLabels();
   const location = useLocation();
   const [params] = useSearchParams();
   const [edit, setEdit] = useState(null);
-  const [active, setActive] = useState("history");
+  const [dialog, open] = useState(null);
+  const [expanded, expand] = useState(false);
+  const [picking, pick] = useState(false);
+  const [page, setPage] = useState("encounters");
+  const [encounters, showEncounters] = useState(
+    data.photoCount || data.photos.length ? "gallery" : "table",
+  );
+  const [social, showSocial] = useState(
+    data.anonymous ? "together" : "relationships",
+  );
+  const [modes, setModes] = useState({
+    relationships: "diagram",
+    together: "diagram",
+  });
   const openEdit = (action) => setEdit({ version: data.version, ...action });
-  const hasDetails =
-    !data.anonymous || data.showComments || data.researchers?.length > 0;
-
+  const editName = params.get("edit");
   useEffect(() => {
-    const target =
-      anchors[location.hash] ||
-      (params.get("edit") === "dynamicproperty" && "details");
-    if (
-      target &&
-      !(data.anonymous && ["map", "social"].includes(target)) &&
-      !(target === "details" && !hasDetails) &&
-      !(target === "samples" && !data.showSamples)
+    const hash = location.hash.slice(1).toLowerCase();
+    const [kind, mode] = socialAnchors.get(hash) || [];
+    if (kind && (kind === "together" || !data.anonymous)) {
+      setPage("social");
+      showSocial(kind);
+      setModes((m) => ({ ...m, [kind]: mode }));
+      open(null);
+      pick(false);
+    } else if (hash === "individualmap" && !data.anonymous) {
+      setPage("encounters");
+      showEncounters("map");
+      open(null);
+      pick(false);
+    } else if (hash === "encounterhistory" || hash === "encounters") {
+      setPage("encounters");
+      showEncounters("table");
+      open(null);
+      pick(false);
+    } else if (hash === "tissuesamples" && data.showSamples) {
+      open("samples");
+    } else if (hash === "commentboard" && data.showComments) {
+      open("history");
+    } else if (
+      (hash === "dynamicproperty" || editName === "dynamicproperty") &&
+      !data.anonymous
     ) {
-      setActive(target);
-      const frame = requestAnimationFrame(() => {
-        const id = location.hash.slice(1);
-        const section =
-          document.getElementById(id) ||
-          document.getElementById("individual-sections-tab-" + target);
-        section?.scrollIntoView?.({ block: "start" });
-      });
+      open("observations");
+    } else if (hash === "files" && !data.anonymous) {
+      expand(true);
+      open(null);
+      const frame = requestAnimationFrame(() =>
+        document.getElementById("files")?.scrollIntoView?.({ block: "start" }),
+      );
       return () => cancelAnimationFrame(frame);
     }
-  }, [location.hash, params, data.anonymous, data.showSamples, hasDetails]);
+  }, [
+    location.hash,
+    editName,
+    data.anonymous,
+    data.showSamples,
+    data.showComments,
+  ]);
 
-  const [first, last] = yearRange(data.encounters);
   const linked = new Set(
     data.encounters.map((row) => row.occurrenceId).filter(Boolean),
   ).size;
-  // Include the parent version in section keys. Editing never reuses a stale diagram.
-  const section = { id: data.id, version: data.version };
   const together = useDetail(
     endpoint,
-    { ...section, section: "companions" },
-    linked > 0,
+    { id: data.id, version: data.version, section: "companions" },
+    linked > 0 &&
+      (page === "social" ? social === "together" : encounters === "table"),
   );
-  const peers = together.data?.companions || [];
-  const network = useDetail(
-    endpoint,
-    { ...section, section: active === "together" ? "connections" : "network" },
-    !data.anonymous &&
-      (active === "social" || (active === "together" && peers.length > 0)),
-  );
-  const samples = useDetail(
-    endpoint,
-    { ...section, section: "samples" },
-    data.showSamples && active === "samples",
-  );
-  const hasPhotos = data.photos.length > 0;
-  const search = !data.anonymous && (
-    <a
-      href={`/react/encounter-search?individualIDExact=${encodeURIComponent(data.id)}`}
-    >
-      {t("IND_OPEN_SEARCH")}{" "}
-      <i aria-hidden="true" className="bi bi-box-arrow-up-right small" />
-    </a>
-  );
+
   return (
     <>
-      <RecordHeader
-        kind="RECORD_INDIVIDUAL"
-        title={data.displayName}
-        id={data.id}
-        data={data}
-      >
-        {search}
-      </RecordHeader>
-      <Metrics
-        entries={[
-          ["ENCOUNTERS", data.encounters.length],
-          ["IND_SIGHTINGS", linked],
-          ["IND_FIRST_YEAR", first],
-          ["IND_LAST_YEAR", last],
-        ]}
-      />
-      <Row className="g-4 mb-4">
-        {hasPhotos && (
-          <Col lg={5}>
-            <RecordGallery photos={data.photos} />
-          </Col>
-        )}
-        <Col lg={hasPhotos ? 7 : 12}>
-          <Row className="g-4 h-100">
-            <Col md={hasPhotos ? 12 : 6}>
-              <Profile data={data} openEdit={openEdit} />
-            </Col>
-            <Col md={hasPhotos ? 12 : 6}>
-              <Names data={data} openEdit={openEdit} />
-            </Col>
-          </Row>
-        </Col>
-      </Row>
-      <Tabs
-        id="individual-sections"
-        variant="pills"
-        activeKey={active}
-        onSelect={setActive}
-        mountOnEnter
-        unmountOnExit
-        transition={false}
-        className="individual-sections mb-3"
-      >
-        <Tab eventKey="history" title={t("IND_HISTORY")}>
-          <EncounterHistory data={data} peers={peers} query={together} />
-        </Tab>
-        {!data.anonymous && (
-          <Tab eventKey="map" title={t("MAP")}>
-            <Suspense fallback={<span role="status">{t("LOADING")}</span>}>
-              <IndividualMap encounters={data.encounters} />
-            </Suspense>
-          </Tab>
-        )}
-        <Tab eventKey="together" title={t("IND_TOGETHER")}>
-          {!linked || together.isSuccess ? (
-            <SeenTogether data={data} peers={peers} network={network} />
-          ) : (
-            <LoadState query={together} />
-          )}
-        </Tab>
-        {!data.anonymous && (
-          <Tab eventKey="social" title={t("IND_SOCIAL")}>
-            {network.isSuccess ? (
-              <Social data={data} network={network.data} openEdit={openEdit} />
+      <article className="individual">
+        <ProfileHeader
+          data={data}
+          open={open}
+          pick={() => {
+            setPage("encounters");
+            showEncounters("gallery");
+            pick(true);
+          }}
+        />
+        <Tab.Container
+          id="individual-sections"
+          activeKey={page}
+          onSelect={(key) => {
+            if (key === "social" || key === "encounters") {
+              pick(false);
+              setPage(key);
+            }
+          }}
+          mountOnEnter
+          unmountOnExit
+        >
+          <div className="individual-toolbar">
+            <Nav
+              variant="pills"
+              className="individual-pills"
+              aria-label={t("RECORD_INDIVIDUAL")}
+            >
+              <Nav.Item>
+                <Nav.Link as="button" eventKey="encounters">
+                  {t("ENCOUNTERS")}
+                </Nav.Link>
+              </Nav.Item>
+              <Nav.Item>
+                <Nav.Link as="button" eventKey="social">
+                  {t("FILTER_SOCIAL")}
+                </Nav.Link>
+              </Nav.Item>
+            </Nav>
+            {page === "encounters" ? (
+              <ViewSwitch
+                modes={
+                  data.anonymous
+                    ? ["table", "gallery"]
+                    : ["table", "gallery", "map"]
+                }
+                view={encounters}
+                choose={(value) => {
+                  showEncounters(value);
+                  pick(false);
+                }}
+                label={t("ENCOUNTERS")}
+              />
             ) : (
-              <LoadState query={network} />
+              social !== "groups" && (
+                <ViewSwitch
+                  modes={["diagram", "table"]}
+                  view={modes[social]}
+                  label={t(
+                    social === "together" ? "IND_COOCCURRENCES" : "IND_SOCIAL",
+                  )}
+                  choose={(value) => setModes({ ...modes, [social]: value })}
+                  captions
+                />
+              )
             )}
-          </Tab>
-        )}
-        {data.showSamples && (
-          <Tab eventKey="samples" title={t("BIOLOGICAL_SAMPLES")}>
-            {samples.isSuccess ? (
-              <Samples data={data} samples={samples.data.samples} />
-            ) : (
-              <LoadState query={samples} />
-            )}
-          </Tab>
-        )}
-        {hasDetails && (
-          <Tab eventKey="details" title={t("MORE_DETAILS")}>
-            <AdditionalDetails
+          </div>
+          <div className="individual-layout">
+            <Sidebar
               data={data}
+              expanded={expanded}
+              toggle={() => expand(!expanded)}
+              open={open}
               openEdit={openEdit}
-              highlighted={
-                params.get("edit") === "dynamicproperty"
-                  ? params.get("name")
-                  : null
-              }
             />
-          </Tab>
-        )}
-      </Tabs>
+            <Tab.Content>
+              <Tab.Pane eventKey="encounters" transition={false}>
+                {encounters === "gallery" ? (
+                  <Gallery
+                    endpoint={endpoint}
+                    data={data}
+                    refetch={refetch}
+                    picking={picking}
+                    endPick={() => pick(false)}
+                    table={() => {
+                      pick(false);
+                      showEncounters("table");
+                    }}
+                  />
+                ) : encounters === "map" && !data.anonymous ? (
+                  <Suspense
+                    fallback={<span role="status">{t("LOADING")}</span>}
+                  >
+                    <IndividualMap encounters={data.encounters} />
+                  </Suspense>
+                ) : (
+                  <EncounterHistory
+                    data={data}
+                    sightings={linked}
+                    peers={together.data?.companions || []}
+                    query={together}
+                  />
+                )}
+              </Tab.Pane>
+              <Tab.Pane eventKey="social" transition={false}>
+                <SocialView
+                  data={data}
+                  kind={social}
+                  mode={modes[social]}
+                  choose={showSocial}
+                  linked={linked}
+                  together={together}
+                  openEdit={openEdit}
+                />
+              </Tab.Pane>
+            </Tab.Content>
+          </div>
+        </Tab.Container>
+      </article>
+      {dialog && !edit && (
+        <RecordDialog
+          name={dialog}
+          data={data}
+          openEdit={openEdit}
+          highlighted={
+            editName === "dynamicproperty" ? params.get("name") : null
+          }
+          close={() => open(null)}
+        />
+      )}
+
       {edit && (
         <EditDialog
           {...edit}
@@ -250,7 +542,11 @@ export default function Individual() {
   return (
     <RecordPage>
       {query.isSuccess && (id || number) ? (
-        <Animal key={query.data.id} data={query.data} refetch={query.refetch} />
+        <Animal
+          key={query.data.id + "-" + !!query.data.anonymous}
+          data={query.data}
+          refetch={query.refetch}
+        />
       ) : (
         <LoadState missing={!id && !number} query={query} />
       )}

@@ -4,7 +4,8 @@ import { EncounterTable } from "../RecordDetail/RecordTable";
 import {
   individualUrl,
   occurrenceUrl,
-  Panel,
+  encounterUrl,
+  Metrics,
   useLabels,
 } from "../RecordDetail/RecordLayout";
 
@@ -97,13 +98,45 @@ function Frequency({ rows, selected, choose }) {
   );
 }
 
-export function SightingLink({ id, researcher }) {
+// Retain complete identifiers as accessible names, tooltips and link targets.
+const compactId = (id) =>
+  /^[a-f0-9]{8}-[a-f0-9-]{27}$/i.test(id) ? id.slice(0, 8) + "…" : id;
+
+export function SightingLink({ id, researcher, compact = false }) {
   return !id ? null : researcher ? (
-    <a className="record-id" href={occurrenceUrl(id)}>
-      {id}
+    <a
+      className="record-id"
+      title={id}
+      aria-label={id}
+      href={occurrenceUrl(id)}
+    >
+      {compact ? compactId(id) : id}
     </a>
   ) : (
-    <span className="record-id">{id}</span>
+    <span title={id} className="record-id">
+      {compact ? compactId(id) : id}
+    </span>
+  );
+}
+
+// Large histories can share hundreds of sightings per pair. Create the
+// links only while an evidence list is open.
+export function SharedSightings({ peer, researcher, summary }) {
+  const [expanded, expand] = useState(false);
+  return (
+    <details onToggle={(event) => expand(event.currentTarget.open)}>
+      <summary>{summary}</summary>
+      {expanded && (
+        <div className="connection-evidence">
+          {peer.sightings.map((s) => (
+            <div key={s.id}>
+              <SightingLink id={s.id} researcher={researcher} />{" "}
+              {s.locations?.join(", ")}
+            </div>
+          ))}
+        </div>
+      )}
+    </details>
   );
 }
 
@@ -132,9 +165,48 @@ function PeerList({ items }) {
   );
 }
 
-export default function EncounterHistory({ data, peers, query }) {
+export default function EncounterHistory({ data, peers, query, sightings }) {
   const t = useLabels();
   const [selected, choose] = useState(undefined);
+  const [allColumns, setAllColumns] = useState(false);
+  const [chart, setChart] = useState(false);
+  const [first, last] = yearRange(data.encounters);
+  const pickColumns = (columns) => {
+    const order = [
+      "DATE",
+      "LOCATION",
+      "ENCOUNTER_ID",
+      "RECORD_SIGHTING",
+      "IND_COOCCURRENCES",
+      "BEHAVIOR",
+    ];
+    const primary = order
+      .map((key) => columns.find((col) => col.label === key))
+      .filter(Boolean);
+    if (allColumns)
+      return [
+        ...primary,
+        ...columns.filter((col) => !order.includes(col.label)),
+      ];
+    return primary.map((col) =>
+      col.label !== "ENCOUNTER_ID"
+        ? col
+        : {
+            ...col,
+            label: "ENCOUNTER",
+            render: (row) => (
+              <a
+                className="record-id"
+                href={encounterUrl(row.id)}
+                title={row.id}
+                aria-label={row.id}
+              >
+                {compactId(row.id)}
+              </a>
+            ),
+          },
+    );
+  };
   const groups = useMemo(() => {
     const index = new Map();
     peers.forEach((peer) =>
@@ -153,8 +225,44 @@ export default function EncounterHistory({ data, peers, query }) {
     return groups.get(row.occurrenceId) || [];
   }
   return (
-    <Panel title="IND_HISTORY" icon="calendar3">
-      <Frequency rows={data.encounters} selected={selected} choose={choose} />
+    <section
+      className="record-card individual-encounters"
+      id="encounterHistory"
+      aria-label={t("IND_HISTORY")}
+    >
+      <Metrics
+        entries={[
+          ["ENCOUNTERS", data.encounters.length],
+          ["IND_SIGHTINGS", sightings],
+          ["IND_FIRST_YEAR", first],
+          ["IND_LAST_YEAR", last],
+        ]}
+      />
+      <div className="individual-data-options">
+        <button
+          type="button"
+          aria-expanded={chart}
+          onClick={() => {
+            setChart(!chart);
+            choose(undefined);
+          }}
+        >
+          <i className="bi bi-bar-chart me-1" aria-hidden="true" />
+          {t("IND_YEAR_COUNTS")}
+        </button>
+        <label className="small">
+          <input
+            className="form-check-input me-1"
+            type="checkbox"
+            checked={allColumns}
+            onChange={(e) => setAllColumns(e.target.checked)}
+          />
+          {t("IND_ALL_COLUMNS")}
+        </label>
+      </div>
+      {chart && (
+        <Frequency rows={data.encounters} selected={selected} choose={choose} />
+      )}
       {query.isError && (
         <p role="alert">
           {t("IND_COMPANIONS_ERROR")}{" "}
@@ -166,22 +274,28 @@ export default function EncounterHistory({ data, peers, query }) {
       <EncounterTable
         key={String(selected)}
         rows={rows}
+        showLocality
+        selectColumns={pickColumns}
         anonymous={data.anonymous}
         showHaplotype={data.showSamples}
         extraColumns={[
+          ...(!data.anonymous
+            ? [{ label: "LOCATION_ID", value: (r) => r.locationId }]
+            : []),
           {
             label: "RECORD_SIGHTING",
             value: (r) => r.occurrenceId,
             render: (r) =>
               r.occurrenceId ? (
                 <SightingLink
+                  compact={!allColumns}
                   id={r.occurrenceId}
                   researcher={data.researcher}
                 />
               ) : null,
           },
           {
-            label: "IND_TOGETHER",
+            label: "IND_COOCCURRENCES",
             value: (r) =>
               members(r)
                 .map((peer) => peer.name || peer.id)
@@ -197,6 +311,6 @@ export default function EncounterHistory({ data, peers, query }) {
           },
         ]}
       />
-    </Panel>
+    </section>
   );
 }

@@ -184,6 +184,7 @@ const types = (row) =>
 export function EncounterTable({
   rows,
   extraColumns,
+  selectColumns,
   showLocality = false,
   showHaplotype = true,
   anonymous = false,
@@ -243,7 +244,7 @@ export function EncounterTable({
   return (
     <RecordTable
       rows={rows}
-      columns={columns}
+      columns={selectColumns ? selectColumns(columns) : columns}
       title="ENCOUNTERS"
       sortBy="DATE"
       descending

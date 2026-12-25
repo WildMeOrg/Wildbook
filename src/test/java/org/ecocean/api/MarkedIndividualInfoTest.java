@@ -22,7 +22,12 @@ import org.ecocean.Occurrence;
 import org.ecocean.Role;
 import org.ecocean.User;
 import org.ecocean.genetics.TissueSample;
+import org.ecocean.Keyword;
 import org.ecocean.media.Feature;
+import org.ecocean.media.FeatureType;
+import org.ecocean.media.MediaAsset;
+import org.ecocean.media.MediaAssetMetadata;
+import org.ecocean.media.URLAssetStore;
 import org.ecocean.servlet.ServletUtilities;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.shepherd.core.TestPMFUtil;
@@ -688,7 +693,7 @@ class MarkedIndividualInfoTest {
             assertEquals(json.getString("comments"), signedIn.getString("comments"));
             assertFalse(signedIn.has("files"));
             assertFalse(signedIn.getBoolean("editable"));
-            for (String section : java.util.List.of("network", "connections", "samples")) {
+            for (String section : java.util.List.of("network", "connections", "memberships", "samples")) {
                 when(request.getParameter("section")).thenReturn(section);
                 assertEquals(401, handler.process(request, db, null, null).getInt("statusCode"));
             }
@@ -723,6 +728,258 @@ class MarkedIndividualInfoTest {
             JSONObject admin = handler.process(request, db, user, null);
             assertTrue(admin.getBoolean("showComments"));
             assertTrue(admin.getString("comments").contains("Unlinked history"));
+        } finally {
+            db.rollbackAndClose();
+        }
+    }
+
+    @Test void aReassignmentOutsideTheApplicationRevokesAccessOnTheNextRead() throws Exception {
+        String encounterId;
+        Shepherd seed = new Shepherd("context0", props);
+        try {
+            seed.beginDBTransaction();
+            Encounter enc = new Encounter();
+            enc.setSubmitterID(seededOwnerUsername);
+            enc.setSkipAutoIndexing(true);
+            enc.setCatalogNumber("test-reassignment");
+            encounterId = enc.getId();
+            MarkedIndividual animal = new MarkedIndividual("Reassigned", enc);
+            animal.setId("test-reassigned");
+            animal.setSkipAutoIndexing(true);
+            enc.setIndividual(animal);
+            seed.getPM().makePersistent(animal);
+            assertTrue(seed.commitDBTransactionWithStatus());
+        } finally {
+            seed.rollbackAndClose();
+        }
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getParameter("id")).thenReturn("test-reassigned");
+        when(request.getParameter("section")).thenReturn("companions");
+        when(request.getUserPrincipal()).thenReturn(() -> seededOwnerUsername);
+        when(request.getRemoteUser()).thenReturn(seededOwnerUsername);
+        when(request.isUserInRole("researcher")).thenReturn(true);
+        for (boolean revoked : new boolean[]{ false, true }) {
+            if (revoked) {
+                try (java.sql.Connection con = java.sql.DriverManager.getConnection(
+                    postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+                    java.sql.PreparedStatement change = con.prepareStatement(
+                        "UPDATE \"ENCOUNTER\" SET \"SUBMITTERID\" = ? WHERE \"CATALOGNUMBER\" = ?")) {
+                    change.setString(1, strangerUsername);
+                    change.setString(2, encounterId);
+                    assertEquals(1, change.executeUpdate());
+                }
+            }
+            Shepherd db = new Shepherd("context0", props);
+            try {
+                db.beginDBTransaction();
+                JSONObject result = new IndividualDetail().process(request, db, db.getUser(seededOwnerUsername), null);
+                assertEquals(revoked ? 403 : 200, result.getInt("statusCode"));
+                IndividualAccess access = new IndividualAccess(request, db, db.getUser(seededOwnerUsername));
+                access.checkPartners(java.util.Set.of("test-reassigned"));
+                assertEquals(!revoked, access.view(db.getMarkedIndividual("test-reassigned")));
+            } finally {
+                db.rollbackAndClose();
+            }
+        }
+        // An unlinked encounter no longer grants access to the profile history.
+        // Reuse the warmed cache, as when a second host merges or moves a record.
+        try (java.sql.Connection con = java.sql.DriverManager.getConnection(
+            postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+            java.sql.PreparedStatement unlink = con.prepareStatement(
+                "DELETE FROM \"MARKEDINDIVIDUAL_ENCOUNTERS\" WHERE \"INDIVIDUALID_OID\" = ?")) {
+            unlink.setString(1, "test-reassigned");
+            assertEquals(1, unlink.executeUpdate());
+        }
+        Shepherd db = new Shepherd("context0", props);
+        try {
+            db.beginDBTransaction();
+            when(request.getParameter("section")).thenReturn(null);
+            JSONObject profile = new IndividualDetail().process(request, db, db.getUser(seededOwnerUsername), null);
+            assertFalse(profile.getBoolean("showComments"));
+            assertFalse(profile.getBoolean("editable"));
+            assertEquals(0, profile.getJSONArray("encounters").length());
+        } finally {
+            db.rollbackAndClose();
+        }
+    }
+
+    private static void linkPhoto(Shepherd db, Encounter enc, MediaAsset asset, FeatureType type, int x) {
+        Feature box = new Feature(type, new JSONObject().put("x", x).put("y", 5)
+            .put("width", 80).put("height", 120).put("theta", 0.3));
+        asset.addFeature(box);
+        Annotation annotation = new Annotation(null, box);
+        annotation.setSkipAutoIndexing(true);
+        box.setAnnotation(annotation);
+        db.getPM().makePersistentAll(asset, annotation);
+        enc.addAnnotation(annotation);
+    }
+
+    @Test void reloadingAfterAConflictReturnsCurrentProfileAndSharedAssetRevisions() throws Exception {
+        Shepherd seed = new Shepherd("context0", props);
+        try {
+            seed.beginDBTransaction();
+            Encounter enc = new Encounter();
+            enc.setSubmitterID(seededOwnerUsername);
+            enc.setSkipAutoIndexing(true);
+            enc.setCatalogNumber("test-version");
+            MarkedIndividual animal = new MarkedIndividual("Versioned", enc);
+            animal.setId("versioned-photo");
+            animal.setSkipAutoIndexing(true);
+            enc.setIndividual(animal);
+            URLAssetStore store = new URLAssetStore("revision-store");
+            FeatureType type = new FeatureType("test.revision");
+            seed.getPM().makePersistentAll(animal, store, type);
+            MediaAsset asset = store.create("https://example.org/revision");
+            asset.setSkipAutoIndexing(true);
+            asset.addLabel("_original");
+            linkPhoto(seed, enc, asset, type, 5);
+            assertTrue(seed.commitDBTransactionWithStatus());
+        } finally {
+            seed.rollbackAndClose();
+        }
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getParameter("id")).thenReturn("versioned-photo");
+        when(request.getRemoteUser()).thenReturn(seededOwnerUsername);
+        when(request.isUserInRole("researcher")).thenReturn(true);
+        int assetId = 0;
+        long version = 0, revision = 0;
+        try (MockedConstruction<org.ecocean.OpenSearch> search = mockConstruction(org.ecocean.OpenSearch.class)) {
+            for (boolean reloading : new boolean[]{ false, true }) {
+                if (reloading) {
+                    try (java.sql.Connection con = java.sql.DriverManager.getConnection(
+                        postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+                        java.sql.Statement change = con.createStatement()) {
+                        assertEquals(1, change.executeUpdate("UPDATE \"MEDIAASSET\" SET \"REVISION\" = \"REVISION\" + 1" +
+                            " WHERE \"ID\" = " + assetId));
+                        assertEquals(1, change.executeUpdate("UPDATE \"MARKEDINDIVIDUAL\" SET \"VERSION\" = \"VERSION\" + 1" +
+                            " WHERE \"INDIVIDUALID\" = 'versioned-photo'"));
+                    }
+                }
+                Shepherd db = new Shepherd("context0", props);
+                try {
+                    db.beginDBTransaction();
+                    JSONObject profile = new IndividualDetail().process(request, db, db.getUser(seededOwnerUsername), null);
+                    JSONObject photo = profile.getJSONArray("photos").getJSONObject(0);
+                    if (reloading) {
+                        assertEquals(version + 1, profile.getLong("version"));
+                        assertEquals(revision + 1, photo.getLong("assetVersion"));
+                    } else {
+                        version = profile.getLong("version");
+                        revision = photo.getLong("assetVersion");
+                        assetId = photo.getInt("assetId");
+                    }
+                } finally {
+                    db.rollbackAndClose();
+                }
+            }
+        }
+    }
+
+    @Test void galleryPagesUseLiveLinksExclusionsAndIndividualBoxesDuringAnIndexOutage() throws Exception {
+        Shepherd db = new Shepherd("context0", props);
+        try (MockedConstruction<org.ecocean.OpenSearch> search =
+             mockConstruction(org.ecocean.OpenSearch.class, (mock, ctx) ->
+                when(mock.getRestResponse(any())).thenThrow(new java.io.IOException()))) {
+            db.beginDBTransaction();
+            MarkedIndividual animal = db.getMarkedIndividual(seededIndivId);
+            Encounter owner = animal.getEncounters().firstElement();
+            Encounter sibling = db.getMarkedIndividual(hiddenPartnerId).getEncounters().firstElement();
+            Encounter publicEnc = db.getMarkedIndividual(mixedIndivId).getEncounters().stream()
+                .filter(e -> e.getSubmitterID() == null).findFirst().orElseThrow();
+            owner.setLivingStatus("alive");
+            owner.setDistinguishingScar("Notched fluke");
+            FeatureType box = new FeatureType("org.ecocean.boundingBox");
+            URLAssetStore store = new URLAssetStore("test-photos");
+            Keyword star = new Keyword("ProfilePhoto");
+            Keyword exclude = new Keyword("noprofilephoto");
+            db.getPM().makePersistentAll(box, store, star, exclude);
+            java.util.List<MediaAsset> images = new ArrayList<>();
+            for (int i = 1; i <= 27; i++) {
+                MediaAsset asset = store.create("https://example.org/" + i);
+                asset.addLabel("_original");
+                asset.setSkipAutoIndexing(true);
+                MediaAssetMetadata metadata = new MediaAssetMetadata();
+                metadata.getData().put("attributes", new JSONObject().put("width", 400).put("height", 300)
+                    .put("contentType", i == 27 ? "video/mp4" : "image/jpeg"));
+                asset.setMetadata(metadata);
+                if (i == 25 || i == 26) asset.addKeyword(star);
+                if (i == 26) asset.addKeyword(exclude);
+                linkPhoto(db, owner, asset, box, 16);
+                if (i == 1) {
+                    linkPhoto(db, sibling, asset, box, 201);
+                } else if (i == 2) {
+                    linkPhoto(db, publicEnc, asset, box, 215);
+                }
+                images.add(asset);
+                db.getPM().flush();
+            }
+            MediaAsset first = images.get(0);
+            HttpServletRequest request = mock(HttpServletRequest.class);
+            when(request.getUserPrincipal()).thenReturn(() -> seededOwnerUsername);
+            when(request.getRemoteUser()).thenReturn(seededOwnerUsername);
+            when(request.isUserInRole("researcher")).thenReturn(true);
+            when(request.getParameter("id")).thenReturn(seededIndivId);
+            User viewer = db.getUser(seededOwnerUsername);
+            IndividualDetail handler = new IndividualDetail();
+            // Two peers may use the same group image. Both get a preview,
+            // without borrowing a private image from another sighting.
+            Encounter another = db.getMarkedIndividual(focalIndivIdWithViewableCompanion)
+                .getEncounters().firstElement();
+            linkPhoto(db, another, images.get(1), box, 244);
+            db.getPM().flush();
+            JSONObject preview1 = new JSONObject();
+            JSONObject preview2 = new JSONObject();
+            IndividualMedia.previews(java.util.Map.of(publicEnc.getId(), preview1, another.getId(), preview2),
+                new IndividualAccess(request, db, viewer));
+            assertEquals("https://example.org/2", preview1.getString("image"));
+            assertEquals(preview1.getString("image"), preview2.getString("image"));
+
+            JSONObject profile = handler.process(request, db, viewer, null);
+            assertEquals(25, profile.getInt("photoCount"));
+            assertEquals(24, profile.getJSONArray("photos").length());
+            assertEquals(images.get(24).getIdInt(), profile.getJSONObject("portrait").getInt("assetId"));
+            assertEquals("alive", profile.getString("livingStatus"));
+            assertEquals("Notched fluke", profile.getJSONArray("scars").getString(0));
+            JSONObject shared = profile.getJSONArray("photos").getJSONObject(0);
+            assertFalse(shared.getBoolean("editable"));
+            assertEquals(1, shared.getJSONArray("boxes").length());
+            assertEquals(16, shared.getJSONArray("boxes").getJSONObject(0).getInt("x"));
+            when(request.getParameter("section")).thenReturn("gallery");
+            when(request.getParameter("page")).thenReturn("1");
+            JSONObject page = handler.process(request, db, viewer, null);
+            assertEquals(1, page.getJSONArray("photos").length());
+            assertTrue(page.getJSONArray("photos").getJSONObject(0).getBoolean("representative"));
+            when(request.getParameter("section")).thenReturn("photo");
+            when(request.getParameter("encounterId")).thenReturn(owner.getId());
+            when(request.getParameter("assetId")).thenReturn(Integer.toString(first.getIdInt()));
+            assertFalse(handler.process(request, db, viewer, null).getJSONObject("photo").has("tags"));
+            JSONObject edit = new JSONObject().put("operation", "representative").put("add", true)
+                .put("version", animal.getVersion()).put("encounterId", owner.getId()).put("assetId", first.getIdInt())
+                .put("assetVersion", first.getVersion());
+            assertEquals(403, handler.process(request, db, viewer, edit).getInt("statusCode"));
+            // A portrait belongs only to this individual. It cannot override an exclusion.
+            edit.put("operation", "portrait");
+            assertTrue(handler.process(request, db, viewer, edit).getBoolean("success"));
+            db.getPM().flush();
+            when(request.getParameter("section")).thenReturn(null);
+            assertEquals(first.getIdInt(), handler.process(request, db, viewer, null).getJSONObject("portrait").getInt("assetId"));
+            first.addKeyword(exclude);
+            db.getPM().flush();
+            assertEquals(images.get(24).getIdInt(), handler.process(request, db, viewer, null).getJSONObject("portrait").getInt("assetId"));
+            when(request.getParameter("section")).thenReturn("photo");
+            assertEquals(404, handler.process(request, db, viewer, null).getInt("statusCode"));
+
+            HttpServletRequest guest = mock(HttpServletRequest.class);
+            when(guest.getParameter("id")).thenReturn(mixedIndivId);
+            when(guest.getParameter("section")).thenReturn("photo");
+            when(guest.getParameter("assetId")).thenReturn(Integer.toString(images.get(1).getIdInt()));
+            when(guest.getParameter("encounterId")).thenReturn(publicEnc.getId());
+            JSONObject anon = handler.process(guest, db, null, null).getJSONObject("photo");
+            assertFalse(anon.getBoolean("editable"));
+            for (String field : java.util.List.of("boxes", "tags", "locationId", "verbatimEventDate"))
+                assertFalse(anon.has(field));
+            when(guest.getParameter("encounterId")).thenReturn(owner.getId());
+            assertEquals(404, handler.process(guest, db, null, null).getInt("statusCode"));
         } finally {
             db.rollbackAndClose();
         }

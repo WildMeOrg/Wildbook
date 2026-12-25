@@ -1,14 +1,44 @@
 import React, { useId, useState } from "react";
-import { Col, Form, Row } from "react-bootstrap";
-import { EditButton, Properties } from "../RecordDetail/EditDialog";
+import { Dropdown, Form } from "react-bootstrap";
+import { useIntl } from "react-intl";
+import { Icon, IconButton } from "./ViewSwitch";
+import { EditButton } from "../RecordDetail/EditDialog";
 import {
   Comments,
-  Facts,
   Panel,
   safeUrl,
   sexLabel,
   useLabels,
 } from "../RecordDetail/RecordLayout";
+
+export function alternateNames(data) {
+  return [
+    ...new Set(
+      [
+        ...data.names
+          .filter((entry) => entry.key === "Alternate ID")
+          .flatMap((entry) => entry.values),
+        data.alternateId,
+      ].filter(Boolean),
+    ),
+  ];
+}
+
+function ScarList({ scars }) {
+  const t = useLabels();
+  if (scars.length < 3) return scars.join(", ");
+  return (
+    <>
+      {scars[0]}
+      <details>
+        <summary>
+          {t("MORE_DETAILS")} (+{scars.length - 1})
+        </summary>
+        {scars.slice(1).join(", ")}
+      </details>
+    </>
+  );
+}
 
 export function Profile({ data, openEdit }) {
   const t = useLabels();
@@ -73,53 +103,85 @@ export function Profile({ data, openEdit }) {
         <p className="small text-secondary">{t("IND_LIFE_DATES_HELP")}</p>
       ),
     });
+  const aliases = alternateNames(data);
+  const status =
+    data.death || data.livingStatus === "dead"
+      ? "IND_DEAD"
+      : data.livingStatus === "alive"
+        ? "IND_ALIVE"
+        : "UNKNOWN";
   return (
     <Panel
-      title="RECORD_OVERVIEW"
-      icon="binoculars"
+      title="IND_DETAILS"
+      icon="list-ul"
       action={
         data.editable && (
-          <EditButton context={t("RECORD_OVERVIEW")} onClick={editProfile} />
+          <IconButton
+            icon="pencil-fill"
+            className="individual-pencil"
+            label={t("RECORD_EDIT") + " " + t("IND_DETAILS")}
+            onClick={editProfile}
+          />
         )
       }
     >
-      <Facts
-        entries={[
-          ...(tax
-            ? [
-                [
-                  "TAXONOMY",
-                  <div
-                    key="species"
-                    className="d-flex align-items-baseline justify-content-between gap-2"
-                  >
-                    <div>
-                      <em>
-                        {tax.value ||
-                          tax.derived ||
-                          tax.mixed?.join(", ") ||
-                          "—"}
-                      </em>
-                      {!tax.value && (tax.derived || tax.mixed) && (
-                        <span className="small text-secondary d-block">
-                          {t(tax.mixed ? "IND_MIXED_TAXONOMY" : "IND_DERIVED")}
-                        </span>
-                      )}
-                    </div>
-                    {tax.editable && (
-                      <EditButton context={t("TAXONOMY")} onClick={editTax} />
-                    )}
-                  </div>,
-                ],
-              ]
-            : []),
-          ["SEX", sexLabel(data.sex, t)],
-          ["FILTER_BIRTH", data.birth],
-          ["FILTER_DEATH", data.death],
-          ...(data.legacyId ? [["IND_LEGACY_ID", data.legacyId]] : []),
-          ...(data.alternateId ? [["ALTERNATE_ID", data.alternateId]] : []),
-        ]}
-      />
+      <dl className="individual-facts">
+        {tax && (
+          <div>
+            <dt>{t("TAXONOMY")}</dt>
+            <dd>
+              <em>
+                {tax.value || tax.derived || tax.mixed?.join(", ") || "—"}
+              </em>
+              {tax.editable && (
+                <IconButton
+                  icon="pencil"
+                  className="individual-inline"
+                  label={t("RECORD_EDIT") + " " + t("TAXONOMY")}
+                  onClick={editTax}
+                />
+              )}
+              {!tax.value && (tax.derived || tax.mixed) && (
+                <span className="small text-secondary d-block">
+                  {t(tax.mixed ? "IND_MIXED_TAXONOMY" : "IND_DERIVED")}
+                </span>
+              )}
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>{t("SEX")}</dt>
+          <dd>{sexLabel(data.sex, t)}</dd>
+        </div>
+        <div>
+          <dt>{t("FILTER_BIRTH")}</dt>
+          <dd>{data.birth || "—"}</dd>
+        </div>
+        {data.death && (
+          <div>
+            <dt>{t("FILTER_DEATH")}</dt>
+            <dd>{data.death}</dd>
+          </div>
+        )}
+        <div>
+          <dt>{t("IND_STATE")}</dt>
+          <dd title={t("IND_STATUS_HELP")}>{t(status)}</dd>
+        </div>
+        {data.scars?.length > 0 && (
+          <div>
+            <dt>{t("DISTINGUISHING_SCAR")}</dt>
+            <dd>
+              <ScarList scars={data.scars} />
+            </dd>
+          </div>
+        )}
+        {aliases.length > 0 && (
+          <div>
+            <dt>{t("ALTERNATE_ID")}</dt>
+            <dd>{aliases.join(", ")}</dd>
+          </div>
+        )}
+      </dl>
     </Panel>
   );
 }
@@ -229,6 +291,23 @@ export function Names({ data, openEdit }) {
         )
       }
     >
+      <div className="mb-2">
+        {t("INDIVIDUAL_ID")} · <span className="record-id">{data.id}</span>
+        {data.legacyId && (
+          <div>
+            {t("IND_LEGACY_ID")} · {data.legacyId}
+          </div>
+        )}
+        {data.alternateId &&
+          !data.names.some(
+            (n) =>
+              n.key === "Alternate ID" && n.values.includes(data.alternateId),
+          ) && (
+            <div>
+              {t("ALTERNATE_ID")} · {data.alternateId}
+            </div>
+          )}
+      </div>
       {!data.names.length && (
         <span className="text-secondary">{t("NONE")}</span>
       )}
@@ -254,7 +333,25 @@ export function Names({ data, openEdit }) {
   );
 }
 
-function Files({ data, openEdit }) {
+function fileIcon(name) {
+  const ext = name.split(".").pop().toLowerCase();
+  if (["xls", "xlsx", "csv", "tsv"].includes(ext))
+    return "file-earmark-spreadsheet";
+  if (["jpg", "jpeg", "gif", "png", "webp", "tiff"].includes(ext))
+    return "file-earmark-image";
+  return ext === "pdf" ? "file-earmark-pdf" : "file-earmark-text";
+}
+
+export function Files({ data, openEdit }) {
+  const intl = useIntl();
+  const size = (bytes) => {
+    const level = bytes < 1000 ? 0 : bytes < 1e6 ? 1 : bytes < 1e9 ? 2 : 3;
+    return (
+      intl.formatNumber(bytes / 1000 ** level, { maximumFractionDigits: 1 }) +
+      " " +
+      ["B", "kB", "MB", "GB"][level]
+    );
+  };
   const t = useLabels();
   const add = () =>
     openEdit({
@@ -274,53 +371,78 @@ function Files({ data, openEdit }) {
     <Panel
       title="IND_FILES"
       id="files"
-      icon="paperclip"
+      icon="folder2-open"
       action={
         data.editable && (
-          <EditButton add context={t("IND_FILES")} onClick={add} />
+          <IconButton
+            icon="plus-lg"
+            label={t("ADD") + " " + t("IND_FILES")}
+            className="individual-pencil"
+            onClick={add}
+          />
         )
       }
     >
-      {!data.files.length && t("NONE")}
-      {data.files.map((file) => (
-        <div
-          className="d-flex justify-content-between gap-2 align-items-baseline"
-          key={file}
-        >
-          <a
-            href={
-              "/api/v3/individuals/info/file?" +
-              new URLSearchParams({ id: data.id, name: file })
-            }
-          >
-            {file}
-          </a>
-          {data.editable && (
-            <EditButton
-              remove
-              context={file}
-              onClick={() =>
-                openEdit({
-                  title: "IND_FILES",
-                  operation: "removeFile",
-                  remove: true,
-                  values: { file },
-                  children: (
-                    <p>
-                      {file} · {t("IND_UNLINK_FILE")}
-                    </p>
-                  ),
-                })
-              }
-            />
-          )}
-        </div>
-      ))}
+      {!data.files.length && (
+        <span className="text-secondary">{t("NONE")}</span>
+      )}
+      {data.files.map((file) => {
+        const path =
+          "/api/v3/individuals/info/file?" +
+          new URLSearchParams({ id: data.id, name: file });
+        const bytes = data.fileSizes?.[file];
+        return (
+          <div className="individual-file" key={file}>
+            <Icon name={fileIcon(file)} />
+            <div>
+              <a href={path}>{file}</a>
+              {Number.isFinite(bytes) && (
+                <div className="small text-secondary">{size(bytes)}</div>
+              )}
+            </div>
+            <Dropdown align="end">
+              <Dropdown.Toggle
+                variant="link"
+                className="individual-file-menu"
+                aria-label={t("IND_ACTIONS") + " " + file}
+              >
+                <Icon name="three-dots-vertical" />
+              </Dropdown.Toggle>
+              <Dropdown.Menu>
+                <Dropdown.Item href={path}>{t("IND_DOWNLOAD")}</Dropdown.Item>
+                {data.editable && (
+                  <Dropdown.Item
+                    as="button"
+                    type="button"
+                    className="text-danger"
+                    aria-label={t("RECORD_REMOVE") + " " + file}
+                    onClick={() =>
+                      openEdit({
+                        title: "IND_FILES",
+                        operation: "removeFile",
+                        remove: true,
+                        values: { file },
+                        children: (
+                          <p>
+                            {file} · {t("IND_UNLINK_FILE")}
+                          </p>
+                        ),
+                      })
+                    }
+                  >
+                    {t("RECORD_REMOVE")}
+                  </Dropdown.Item>
+                )}
+              </Dropdown.Menu>
+            </Dropdown>
+          </div>
+        );
+      })}
     </Panel>
   );
 }
 
-function Researchers({ researchers }) {
+export function Researchers({ researchers }) {
   return (
     <Panel title="IND_RESEARCHERS" icon="people">
       {researchers.map((person) => (
@@ -352,7 +474,7 @@ function Researchers({ researchers }) {
   );
 }
 
-export function AdditionalDetails({ data, openEdit, highlighted }) {
+export function History({ data, openEdit }) {
   const t = useLabels();
   const comment = data.editable && (
     <EditButton
@@ -377,38 +499,11 @@ export function AdditionalDetails({ data, openEdit, highlighted }) {
     />
   );
   return (
-    <Row className="g-4">
-      {!data.anonymous && data.properties && (
-        <Col lg={6}>
-          <Properties
-            properties={data.properties}
-            editable={data.editable}
-            openEdit={openEdit}
-            highlighted={highlighted}
-          />
-        </Col>
-      )}
-      {!data.anonymous && data.files && (
-        <Col lg={6}>
-          <Files data={data} openEdit={openEdit} />
-        </Col>
-      )}
-      {data.researchers?.length > 0 && (
-        <Col lg={6}>
-          <Researchers researchers={data.researchers} />
-        </Col>
-      )}
-      {data.showComments && (
-        <Col
-          lg={data.anonymous && !data.researchers?.length ? 12 : 6}
-          id="commentBoard"
-        >
-          <Comments
-            comments={data.comments === "None" ? "" : data.comments}
-            action={comment}
-          />
-        </Col>
-      )}
-    </Row>
+    <div id="commentBoard">
+      <Comments
+        comments={data.comments === "None" ? "" : data.comments}
+        action={comment}
+      />
+    </div>
   );
 }

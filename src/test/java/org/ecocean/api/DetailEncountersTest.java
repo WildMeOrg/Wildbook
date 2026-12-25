@@ -56,32 +56,37 @@ class DetailEncountersTest {
         assertEquals("female", DetailEncounters.row(e, new JSONObject(), false).getString("sex"));
     }
 
-    @Test void multiGetIsBoundedAndRetainsValidRowsWhenALaterBatchFails() throws Exception {
+    @Test void idSearchIsBoundedAndRetainsOnlyAuthorizedHitsWhenALaterBatchFails() throws Exception {
         List<Encounter> visible = new ArrayList<>();
         for (int i = 0; i < 251; i++) visible.add(encounter("e" + i));
         List<Integer> sizes = new ArrayList<>();
         try (MockedConstruction<OpenSearch> search = mockConstruction(OpenSearch.class,
             (mock, context) -> when(mock.getRestResponse(any())).thenAnswer(call -> {
                 Request request = call.getArgument(0);
-                assertEquals("encounter/_mget", request.getEndpoint());
+                assertEquals("encounter/_search", request.getEndpoint());
                 assertFalse(request.getParameters().get("_source_includes").contains("viewUsers"));
-                JSONArray ids = new JSONObject(EntityUtils.toString(request.getEntity()))
-                    .getJSONArray("ids");
+                JSONObject body = new JSONObject(EntityUtils.toString(request.getEntity()));
+                JSONArray ids = body.getJSONObject("query").getJSONObject("ids").getJSONArray("values");
+                assertEquals(ids.length(), body.getInt("size"));
+                assertFalse(body.getBoolean("track_total_hits"));
                 sizes.add(ids.length());
                 if (sizes.size() == 2) throw new IOException();
                 JSONArray docs = new JSONArray();
-                for (int i = 0; i < ids.length(); i++) {
+                // Omit e0, spoof e1, include an unrequested hit, and return the rest in reverse.
+                docs.put(new JSONObject().put("_id", "hidden").put("_source", doc("hidden")));
+                for (int i = ids.length() - 1; i >= 1; i--) {
                     String id = ids.getString(i);
-                    docs.put(new JSONObject().put("found", i > 0).put("_id", id)
+                    docs.put(new JSONObject().put("_id", id)
                         .put("_source", doc(i == 1 ? "other" : id)));
                 }
-                return new JSONObject().put("docs", docs).toString();
+                return new JSONObject().put("hits", new JSONObject().put("hits", docs)).toString();
             }))) {
             Map<String, JSONObject> rows = DetailEncounters.indexedRows(visible, true);
             assertEquals(List.of(250, 1), sizes);
             assertEquals(248, rows.size());
             assertTrue(rows.containsKey("e249"));
             assertFalse(rows.containsKey("e1"));
+            assertFalse(rows.containsKey("hidden"));
         }
     }
 
@@ -126,7 +131,7 @@ class DetailEncountersTest {
         }
         when(e.getMedia()).thenReturn(assets);
         JSONArray photos = DetailEncounters.gallery(List.of(e), Map.of(), null, null, true);
-        assertEquals(5, photos.length());
+        assertEquals(7, photos.length());
         assertTrue(photos.getJSONObject(0).getString("url").endsWith("/7"));
         assertTrue(photos.getJSONObject(1).getString("url").endsWith("/1"));
     }

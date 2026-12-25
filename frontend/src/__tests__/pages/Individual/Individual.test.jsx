@@ -12,10 +12,14 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "react-query";
 import { IntlProvider } from "react-intl";
 import messages from "../../../locale/en.json";
+import { occurrenceUrl } from "../../../utils/recordUrls";
 import Individual from "../../../pages/Individual/Individual";
 import { annualCounts } from "../../../pages/Individual/EncounterHistory";
 import { extent, observations } from "../../../pages/Individual/IndividualMap";
-import { nodesFor } from "../../../pages/Individual/ConnectionDiagram";
+import {
+  nodesFor,
+  ringPoints,
+} from "../../../pages/Individual/ConnectionDiagram";
 
 jest.unmock("react-intl");
 jest.mock("axios");
@@ -119,6 +123,11 @@ function show(search = "?id=isla", profile = animal) {
         {
           companions: { ...profile, companions: peers },
           network,
+          memberships: {
+            ...animal,
+            memberships: network.memberships,
+            roles: network.roles,
+          },
           connections:
             params.id === "p&1"
               ? {
@@ -146,6 +155,8 @@ function show(search = "?id=isla", profile = animal) {
 
 const tab = async (name) =>
   userEvent.click(await screen.findByRole("tab", { name }));
+const click = async (name) =>
+  userEvent.click(await screen.findByRole("button", { name }));
 beforeEach(() => jest.resetAllMocks());
 
 test("missing identifier sends no request", () => {
@@ -169,6 +180,19 @@ test("legacy numbers resolve before sections and encounter history filters by re
   expect(
     screen.getByRole("definition", { name: "Linked sightings" }),
   ).toHaveTextContent("2");
+  expect(
+    screen.getByRole("columnheader", { name: messages.ENCOUNTER }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("columnheader", { name: messages.RECORD_HAPLOTYPE }),
+  ).not.toBeInTheDocument();
+  await userEvent.click(
+    screen.getByRole("checkbox", { name: messages.IND_ALL_COLUMNS }),
+  );
+  expect(
+    screen.getByRole("columnheader", { name: messages.RECORD_HAPLOTYPE }),
+  ).toBeVisible();
+  await click(messages.IND_YEAR_COUNTS);
   expect(screen.getByRole("button", { name: /2023 · 0/ })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: /2024 · 2/ }));
   expect(screen.getByRole("link", { name: "e3" })).toBeVisible();
@@ -190,7 +214,7 @@ test("anonymous profiles omit privileged sections and actions", async () => {
     encounters: [{ id: "public", date: "2020" }],
   });
   expect(await screen.findByText(messages.RECORD_PARTIAL)).toBeVisible();
-  expect(screen.queryByRole("tab", { name: "Map" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Map" })).not.toBeInTheDocument();
   expect(
     screen.queryByRole("tab", { name: "Social relationships" }),
   ).not.toBeInTheDocument();
@@ -200,13 +224,20 @@ test("anonymous profiles omit privileged sections and actions", async () => {
   expect(
     screen.queryByRole("button", { name: /Edit |Remove |Add / }),
   ).not.toBeInTheDocument();
-  await tab(messages.MORE_DETAILS);
+  await click(messages.IND_RECORD_HISTORY);
   expect(await screen.findByText("Log entry")).toBeVisible();
   expect(screen.queryByText(messages.IND_FILES)).not.toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: "Add Comments" }),
   ).not.toBeInTheDocument();
-  await tab("Seen together");
+  await click(messages.CLOSE);
+  await tab(messages.FILTER_SOCIAL);
+  expect(
+    screen.queryByRole("button", { name: messages.IND_SOCIAL }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: messages.IND_COOCCURRENCES }),
+  ).toHaveAttribute("aria-pressed", "true");
   expect(axios.get).toHaveBeenCalledTimes(1);
 });
 
@@ -224,13 +255,13 @@ test("a guest can follow a comment bookmark with a single public encounter", asy
   });
   expect(await screen.findByText("Log entry")).toBeVisible();
   expect(
-    screen.getByRole("tab", { name: messages.MORE_DETAILS }),
-  ).toHaveAttribute("aria-selected", "true");
+    screen.getByRole("dialog", { name: messages.IND_RECORD_HISTORY }),
+  ).toBeVisible();
 });
 
 test("a partial editor can read comments and sees the audience before posting", async () => {
   show("?id=isla", { ...animal, partial: true, files: undefined });
-  await tab(messages.MORE_DETAILS);
+  await click(messages.IND_RECORD_HISTORY);
   expect(screen.getByText("Log entry")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Add Comments" }));
   expect(await screen.findByText(messages.IND_COMMENT_AUDIENCE)).toBeVisible();
@@ -259,6 +290,7 @@ test("taxonomy editor requires a choice, writes the canonical ID and keeps faile
 test("name changes identify the prior context and value", async () => {
   show();
   axios.patch.mockResolvedValue({ data: { success: true } });
+  await click(messages.IND_NAMES);
   fireEvent.click(await screen.findByRole("button", { name: "Edit Isla" }));
   const dialog = within(await screen.findByRole("dialog"));
   fireEvent.change(dialog.getByRole("textbox"), { target: { value: "Aster" } });
@@ -277,6 +309,10 @@ test("name changes identify the prior context and value", async () => {
       { params: { id: "isla" } },
     ),
   );
+  expect(
+    await screen.findByRole("button", { name: "Edit Isla" }),
+  ).toBeVisible();
+  await click(messages.CLOSE);
   await waitFor(() =>
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
   );
@@ -284,17 +320,20 @@ test("name changes identify the prior context and value", async () => {
 
 test("sample details load only when selected and preserve alleles, haplotypes and the genetic search", async () => {
   show();
-  await tab(messages.BIOLOGICAL_SAMPLES);
+  await screen.findByRole("button", { name: messages.BIOLOGICAL_SAMPLES });
+  expect(
+    axios.get.mock.calls.some(([, opt]) => opt.params.section === "samples"),
+  ).toBe(false);
+  await click(messages.BIOLOGICAL_SAMPLES);
   expect(await screen.findByText("101 / 102")).toBeVisible();
   expect(screen.getByText("B2")).toBeVisible();
   expect(screen.getByRole("link", { name: "t1" })).toHaveAttribute(
     "href",
     "/encounters/biologicalSamples.jsp?number=e1#tissueSamples",
   );
-  expect(screen.getByRole("link", { name: "e1" })).toHaveAttribute(
-    "href",
-    "/react/encounter?number=e1",
-  );
+  expect(
+    within(screen.getByRole("dialog")).getByRole("link", { name: "e1" }),
+  ).toHaveAttribute("href", "/react/encounter?number=e1");
   expect(
     screen.getByRole("link", { name: messages.IND_GENETIC_SEARCH }),
   ).toHaveAttribute(
@@ -305,12 +344,26 @@ test("sample details load only when selected and preserve alleles, haplotypes an
 
 test("diagrams distinguish observed companions, direct ties and unit members", async () => {
   show();
-  await tab("Seen together");
+  await tab(messages.FILTER_SOCIAL);
+  await click(messages.IND_COOCCURRENCES);
   fireEvent.click(
     await screen.findByRole("button", { name: /Lua · 2 sightings/ }),
   );
   expect(screen.queryByRole("button", { name: /Rio/ })).not.toBeInTheDocument();
-  await tab("Social relationships");
+  // Arrowheads are visual SVG markers. Check that they belong to recorded ties only.
+  const edge = (selector) => {
+    const diagram = screen.getByRole("group", { name: messages.IND_DIAGRAM });
+    // eslint-disable-next-line testing-library/no-node-access
+    return diagram.querySelector(selector);
+  };
+  expect(edge(".connection-edge[marker-start]")).toBeNull();
+  await click(messages.IND_TABLE);
+  fireEvent.click(within(screen.getByRole("table")).getByText("2"));
+  expect(await screen.findByRole("link", { name: "s1" })).toHaveAttribute(
+    "href",
+    occurrenceUrl("s1"),
+  );
+  await click(messages.IND_SOCIAL);
   expect(
     await screen.findByRole("button", { name: /Rio · South/ }),
   ).toBeVisible();
@@ -320,7 +373,9 @@ test("diagrams distinguish observed companions, direct ties and unit members", a
   expect(
     screen.queryByRole("button", { name: /Rio · South/ }),
   ).not.toBeInTheDocument();
-  expect(screen.getByText(/Mother ← Calf/)).toBeVisible();
+  expect(edge(".connection-edge.maternal[marker-start]")).toBeTruthy();
+  await click(messages.IND_TABLE);
+  expect(await screen.findByText(/Mother ← Calf/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Edit Lua" }));
   const dialog = within(await screen.findByRole("dialog"));
   expect(dialog.getByLabelText(messages.IND_FOCAL_ROLE)).toHaveValue("Mother");
@@ -329,7 +384,7 @@ test("diagrams distinguish observed companions, direct ties and unit members", a
 
 test("map selects the encounters at a point and retains zero coordinates", async () => {
   show();
-  await tab("Map");
+  await click("Map");
   const button = await screen.findByRole("button", { name: "0, 179" });
   fireEvent.keyDown(button, { key: "Enter" });
   expect(screen.getByRole("link", { name: "e1" })).toBeVisible();
@@ -343,6 +398,7 @@ test("file removals require confirmation and name the attached file", async () =
   expect(link.href).toContain(
     "/api/v3/individuals/info/file?id=isla&name=tag+dates.csv",
   );
+  await click(messages.IND_ACTIONS + " tag dates.csv");
   fireEvent.click(screen.getByRole("button", { name: "Remove tag dates.csv" }));
   expect(axios.patch).not.toHaveBeenCalled();
   fireEvent.click(
@@ -402,7 +458,7 @@ test("family roles count even when the relationship type comes from a local voca
 
 test("exploring another animal loads only its connections and returns to the original editor", async () => {
   show();
-  await tab(messages.IND_SOCIAL);
+  await tab(messages.FILTER_SOCIAL);
   fireEvent.click(await screen.findByRole("button", { name: /Lua · Family/ }));
   fireEvent.click(
     screen.getByRole("button", { name: "Explore connections for Lua" }),
@@ -420,5 +476,53 @@ test("exploring another animal loads only its connections and returns to the ori
     screen.queryByRole("button", { name: "Edit Lua" }),
   ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Isla" }));
+  await click(messages.IND_TABLE);
   expect(await screen.findByRole("button", { name: "Edit Lua" })).toBeVisible();
+});
+
+test.each([
+  ["relationshipTable", messages.IND_RELATIONS],
+  ["cooccurrenceTable", messages.IND_COOCCURRENCES],
+  ["socialGroups", messages.IND_MEMBERSHIPS],
+])("legacy #%s selects the right table within Social", async (hash, name) => {
+  show("?number=Old#" + hash);
+  expect(await screen.findByRole("table", { name })).toBeVisible();
+  expect(
+    screen.getByRole("tab", { name: messages.FILTER_SOCIAL }),
+  ).toHaveAttribute("aria-selected", "true");
+});
+
+test("diagram nodes do not collide at any supported page size", () => {
+  for (const compact of [true, false]) {
+    for (let count = 1; count <= (compact ? 8 : 24); count++) {
+      const r = compact ? 32 : count > 16 ? 34 : 42;
+      const points = ringPoints(
+        count,
+        compact ? 119 : 335,
+        count <= 2 ? 57 : compact ? 119 : count > 16 ? 247 : 175,
+      );
+      points.forEach((p, i) => {
+        expect(Math.hypot(p.x, p.y)).toBeGreaterThan(r + (compact ? 45 : 55));
+        if (count < 2) return;
+        const q = points[(i + 1) % count];
+        expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeGreaterThan(2 * r + 3);
+      });
+    }
+  }
+});
+
+test("a group bookmark opens an editable membership table without requesting relationship histories", async () => {
+  show("?id=isla#socialGroups");
+  expect(await screen.findByRole("link", { name: "South" })).toHaveAttribute(
+    "href",
+    "/socialUnit.jsp?name=South",
+  );
+  const sections = axios.get.mock.calls.map(([, req]) => req.params.section);
+  expect(sections).toContain("memberships");
+  expect(sections).not.toContain("network");
+  fireEvent.click(screen.getByRole("button", { name: "Edit South" }));
+  const modal = within(await screen.findByRole("dialog"));
+  expect(modal.getByLabelText(messages.FILTER_SOCIAL_UNIT)).toHaveValue(
+    "South",
+  );
 });

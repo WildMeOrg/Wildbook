@@ -50,6 +50,29 @@ public final class IndividualFiles {
         return animal != null && access.researchDetails(animal) && access.edit(animal);
     }
 
+    private static Path existing(HttpServletRequest request, Shepherd db, String id, String file)
+        throws IOException {
+        Path target = path(request, db, id, file, false);
+        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS))
+            target = path(request, db, id, file, true);
+        return Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) ? target : null;
+    }
+
+    static JSONObject sizes(MarkedIndividual animal, IndividualAccess access) {
+        JSONObject sizes = new JSONObject();
+        if (animal.getDataFiles() == null || !readable(animal, access)) return sizes;
+        for (Object file : animal.getDataFiles()) {
+            if (!(file instanceof String)) continue;
+            try {
+                Path path = existing(access.request, access.db, animal.getId(), (String)file);
+                if (path != null) sizes.put((String)file, Files.size(path));
+            } catch (IOException | RuntimeException missing) {
+                // A missing or unsafe historical file must not prevent loading the profile.
+            }
+        }
+        return sizes;
+    }
+
     static void download(HttpServletRequest request, HttpServletResponse response) throws IOException {
         response.setHeader("Cache-Control", "private, no-store");
         if (request.getUserPrincipal() == null) { response.setStatus(401); return; }
@@ -70,10 +93,8 @@ public final class IndividualFiles {
                 response.setStatus(404);
                 return;
             }
-            target = path(request, db, id, file, false);
-            if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS))
-                target = path(request, db, id, file, true);
-            if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+            target = existing(request, db, id, file);
+            if (target == null) {
                 response.setStatus(404);
                 return;
             }

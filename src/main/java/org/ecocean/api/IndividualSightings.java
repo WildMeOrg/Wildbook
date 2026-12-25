@@ -21,9 +21,9 @@ import org.json.JSONObject;
 final class IndividualSightings {
     private IndividualSightings() {}
 
-    private static void lookup(Shepherd db, String select, List<String> ids, Consumer<Object[]> visit) {
+    static void lookup(Shepherd db, String select, List<?> ids, Consumer<Object[]> visit) {
         for (int start = 0; start < ids.size(); start += 250) {
-            List<String> batch = ids.subList(start, Math.min(start + 250, ids.size()));
+            List<?> batch = ids.subList(start, Math.min(start + 250, ids.size()));
             String parameters = String.join(",", Collections.nCopies(batch.size(), "?"));
             Query query = db.getPM().newQuery("javax.jdo.query.SQL", select + " IN (" + parameters + ")");
             try {
@@ -64,29 +64,16 @@ final class IndividualSightings {
             if (access.user != null && Util.stringExists(enc.getLocationID())) locations.add(enc.getLocationID());
         }
         Map<String, Map<String, Set<String>>> peers = new LinkedHashMap<>();
-        // Query only membership, owner and location. Never expand each peer's full history.
-        // Use a back-reference where it exists and a unique join-table link otherwise.
-        String select = "SELECT e.\"CATALOGNUMBER\", e.\"SUBMITTERID\", e.\"LOCATIONID\"," +
-            " m.\"INDIVIDUALID_OID\", ";
-        String from = " FROM \"ENCOUNTER\" e JOIN \"MARKEDINDIVIDUAL_ENCOUNTERS\" m" +
-            " ON m.\"CATALOGNUMBER_EID\" = e.\"CATALOGNUMBER\"";
         Consumer<Object[]> visit = row -> {
             String id = (String)row[3];
             String sighting = (String)row[4];
             String location = (String)row[2];
-            if (animal.getId().equals(id) || !access.view((String)row[0], (String)row[1], location)) return;
+            if (id == null || animal.getId().equals(id) || !access.view((String)row[0], (String)row[1], location)) return;
             Set<String> places = peers.computeIfAbsent(id, key -> new LinkedHashMap<>())
                 .computeIfAbsent(sighting, key -> new LinkedHashSet<>(focal.get(key)));
             if (access.user != null && Util.stringExists(location)) places.add(location);
         };
-        List<String> ids = new ArrayList<>(focal.keySet());
-        lookup(access.db, select + "e.\"OCCURRENCEID\"" + from + " WHERE e.\"OCCURRENCEID\"", ids, visit);
-        lookup(access.db, select + "j.\"OCCURRENCEID_OID\"" + from +
-            " JOIN \"OCCURRENCE_ENCOUNTERS\" j ON j.\"CATALOGNUMBER_EID\" = e.\"CATALOGNUMBER\"" +
-            " WHERE NOT EXISTS (SELECT 1 FROM \"OCCURRENCE\" o WHERE o.\"OCCURRENCEID\" = e.\"OCCURRENCEID\")" +
-            " AND NOT EXISTS (SELECT 1 FROM \"OCCURRENCE_ENCOUNTERS\" j2 WHERE " +
-            "j2.\"CATALOGNUMBER_EID\" = j.\"CATALOGNUMBER_EID\" AND j2.\"OCCURRENCEID_OID\" <> j.\"OCCURRENCEID_OID\")" +
-            " AND j.\"OCCURRENCEID_OID\"", ids, visit);
+        others(access, new ArrayList<>(focal.keySet()), visit);
         JSONArray rows = new JSONArray();
         peers.forEach((id, shared) -> {
             MarkedIndividual peer = access.db.getMarkedIndividual(id);
@@ -97,5 +84,54 @@ final class IndividualSightings {
             rows.put(IndividualNetwork.identity(peer, access).put("sightings", sightings));
         });
         return rows;
+    }
+
+    // In the image viewer, unidentified encounters are evidence too. Named
+    // companions are deduplicated by individual ID. Anonymous users see no
+    // unidentified encounter IDs or locations.
+    static JSONArray inPhotoSighting(String animalId, Encounter enc, String sighting, IndividualAccess access) {
+        JSONArray rows = new JSONArray();
+        if (sighting == null) return rows;
+        Set<String> animals = new LinkedHashSet<>();
+        Set<String> encounters = new LinkedHashSet<>();
+        Map<String, JSONObject> previews = new LinkedHashMap<>();
+        others(access, List.of(sighting), row -> {
+            String id = (String)row[3];
+            String encounterId = (String)row[0];
+            if (enc.getId().equals(encounterId) || animalId.equals(id) ||
+                !access.view(encounterId, (String)row[1], (String)row[2])) return;
+            JSONObject item;
+            if (id == null) {
+                if (access.user == null || !encounters.add(encounterId)) return;
+                item = new JSONObject().put("encounterId", encounterId);
+            } else {
+                if (!animals.add(id)) return;
+                MarkedIndividual peer = access.db.getMarkedIndividual(id);
+                if (peer == null) return;
+                item = IndividualNetwork.identity(peer, access);
+            }
+            rows.put(item);
+            // Bound the avatar work, never the evidence. An avatar can come only
+            // from the authorized encounter in this sighting.
+            if (previews.size() < 8) previews.put(encounterId, item);
+        });
+        IndividualMedia.previews(previews, access);
+        return rows;
+    }
+
+    private static void others(IndividualAccess access, List<String> ids, Consumer<Object[]> visit) {
+        // Query only membership, owner and location. Never expand each peer's full history.
+        // Use a back-reference where it exists and a unique join-table link otherwise.
+        String select = "SELECT e.\"CATALOGNUMBER\", e.\"SUBMITTERID\", e.\"LOCATIONID\"," +
+            " m.\"INDIVIDUALID_OID\", ";
+        String from = " FROM \"ENCOUNTER\" e LEFT JOIN \"MARKEDINDIVIDUAL_ENCOUNTERS\" m" +
+            " ON m.\"CATALOGNUMBER_EID\" = e.\"CATALOGNUMBER\"";
+        lookup(access.db, select + "e.\"OCCURRENCEID\"" + from + " WHERE e.\"OCCURRENCEID\"", ids, visit);
+        lookup(access.db, select + "j.\"OCCURRENCEID_OID\"" + from +
+            " JOIN \"OCCURRENCE_ENCOUNTERS\" j ON j.\"CATALOGNUMBER_EID\" = e.\"CATALOGNUMBER\"" +
+            " WHERE NOT EXISTS (SELECT 1 FROM \"OCCURRENCE\" o WHERE o.\"OCCURRENCEID\" = e.\"OCCURRENCEID\")" +
+            " AND NOT EXISTS (SELECT 1 FROM \"OCCURRENCE_ENCOUNTERS\" j2 WHERE " +
+            "j2.\"CATALOGNUMBER_EID\" = j.\"CATALOGNUMBER_EID\" AND j2.\"OCCURRENCEID_OID\" <> j.\"OCCURRENCEID_OID\")" +
+            " AND j.\"OCCURRENCEID_OID\"", ids, visit);
     }
 }

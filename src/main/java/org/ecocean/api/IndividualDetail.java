@@ -57,17 +57,26 @@ final class IndividualDetail extends RecordDetail {
         if (edit != null) {
             if (!editable) return status(403);
             if (edit.getLong("version") != animal.getVersion()) return status(409);
+            switch (required(edit, "operation")) {
+                case "portrait":
+                case "tag":
+                case "representative":
+                    return IndividualMedia.edit(animal, visible, access, edit, fullEdit);
+            }
             return IndividualEditor.update(animal, edit, access, fullEdit, researchDetails);
         }
         JSONObject result = status(200).put("id", animal.getId()).put("version", animal.getVersion())
             .put("editable", editable).put("partial", partial).put("anonymous", viewer == null);
         String section = request.getParameter("section");
         if (section == null) return profile(animal, visible, access, result, fullEdit, researchDetails);
+        if ("gallery".equals(section))
+            return IndividualMedia.page(animal, visible, Map.of(), access, result, false, fullEdit);
+        if ("photo".equals(section)) return IndividualMedia.read(animal, visible, access, result);
         if ("companions".equals(section))
             return result.put("companions", IndividualSightings.companions(animal, visible, access));
-        if ("network".equals(section) || "connections".equals(section)) {
+        if ("network".equals(section) || "connections".equals(section) || "memberships".equals(section)) {
             if (viewer == null) return status(401);
-            return IndividualNetwork.read(animal, access, result, "network".equals(section));
+            return IndividualNetwork.read(animal, access, result, section);
         }
         if ("samples".equals(section)) {
             visible.removeIf(enc -> !access.samples(enc));
@@ -136,6 +145,7 @@ final class IndividualDetail extends RecordDetail {
         if (showComments) result.put("comments", animal.getComments());
         if (researchDetails) {
             if (access.edit(animal)) result.put("files", animal.getDataFiles())
+                .put("fileSizes", IndividualFiles.sizes(animal, access))
                 .put("maxFileMB", CommonConfiguration.getMaxMediaSizeInMegabytes(context));
             List<Project> projects = access.db.getAllProjectsForMarkedIndividual(animal);
             Set<String> keys = new LinkedHashSet<>();
@@ -164,6 +174,9 @@ final class IndividualDetail extends RecordDetail {
         Map<String, String> sightings = IndividualSightings.links(visible, access.db);
         Set<String> owners = new LinkedHashSet<>();
         JSONArray rows = new JSONArray();
+        Set<String> scars = new LinkedHashSet<>();
+        boolean dead = result.has("death");
+        boolean alive = false;
         for (Encounter enc : visible) {
             JSONObject doc = docs.get(enc.getId());
             JSONObject row = DetailEncounters.row(enc, doc, anonymous);
@@ -174,13 +187,25 @@ final class IndividualDetail extends RecordDetail {
                 Double size = enc.getSizeAsDouble();
                 if (size != null && Double.isFinite(size) && size > 0) row.put("size", size);
             } else if (!anonymous) row.put("positionRestricted", true);
+            // A missing death date is not evidence of life. Ignore other or
+            // site-specific status values and scars from inaccessible encounters.
+            String living = doc != null && doc.has("livingStatus") ? doc.optString("livingStatus")
+                : enc.getLivingStatus();
+            alive |= "alive".equalsIgnoreCase(living);
+            dead |= "dead".equalsIgnoreCase(living);
+            if (!anonymous) {
+                String scar = doc != null && doc.has("distinguishingScar") ? doc.optString("distinguishingScar")
+                    : enc.getDistinguishingScar();
+                if (Util.stringExists(scar)) scars.add(scar.trim());
+            }
             rows.put(row);
             if (Util.stringExists(enc.getSubmitterID())) owners.add(enc.getSubmitterID());
         }
         if (CommonConfiguration.showUsersToPublic(context))
             result.put("researchers", researchers(owners, access.db, anonymous));
-        return result.put("encounters", rows)
-            .put("photos", DetailEncounters.gallery(visible, docs, access.db, access.request, true));
+        result.put("encounters", rows).put("livingStatus", dead ? "dead" : alive ? "alive" : "unknown");
+        if (!anonymous) result.put("scars", scars);
+        return IndividualMedia.page(animal, visible, docs, access, result, true, fullEdit);
     }
 
     private static JSONArray researchers(Set<String> owners, Shepherd db, boolean anonymous) {
