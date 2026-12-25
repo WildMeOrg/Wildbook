@@ -451,3 +451,47 @@ test("after a committed tag and a failed profile read the viewer can refresh wit
   expect(await modal.findByText("Notch")).toBeVisible();
   expect(axios.patch).toHaveBeenCalledTimes(1);
 });
+
+test("a gallery retry loads another editor's tags without losing the draft on page two", async () => {
+  const { images, details } = show();
+  await userEvent.click(
+    await screen.findByRole("button", { name: messages.NEXT }),
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Photo 25 of 25" }),
+  );
+  const viewer = within(await screen.findByRole("dialog"));
+  await userEvent.click(
+    await viewer.findByRole("button", { name: messages.ADD_TAG }),
+  );
+  await userEvent.type(viewer.getByRole("textbox"), "Silver");
+
+  // A shared image changed without a change to the individual's revision.
+  images[24] = { ...images[24], assetVersion: 42 };
+  details.tags = [{ name: "Notch", editable: true }];
+  const read = axios.get.getMockImplementation();
+  let offline = true;
+  let finishPhoto;
+  axios.get.mockImplementation((url, options) => {
+    const { section, version } = options.params;
+    if (section === "gallery" && offline)
+      return Promise.reject({ response: { status: 503 } });
+    if (section === "photo" && version === 42)
+      return new Promise((resolve) => {
+        finishPhoto = () => resolve(read(url, options));
+      });
+    return read(url, options);
+  });
+  axios.patch.mockRejectedValueOnce({ response: { status: 409 } });
+  await userEvent.click(dialogButton(messages.SAVE));
+  const retry = await viewer.findByRole("button", {
+    name: messages.RECORD_RETRY,
+  });
+  offline = false;
+  await userEvent.click(retry);
+  await waitFor(() => expect(finishPhoto).toBeDefined());
+  finishPhoto();
+  expect(await viewer.findByText("Notch")).toBeVisible();
+  expect(viewer.getByRole("textbox")).toHaveValue("Silver");
+  expect(axios.patch).toHaveBeenCalledTimes(1);
+});
