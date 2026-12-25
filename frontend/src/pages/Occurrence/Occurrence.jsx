@@ -367,7 +367,10 @@ function Sighting({ data, refetch }) {
       <RecordHeader kind="RECORD_SIGHTING" id={data.id} data={data}>
         <p className="text-secondary mb-0">
           {t("OCCURRENCE_HELP")}{" "}
-          <a href="https://wildbook.docs.wildme.org/introduction/sighting.html">
+          <a
+            className="text-decoration-underline"
+            href="https://wildbook.docs.wildme.org/introduction/sighting.html"
+          >
             {t("MORE_DETAILS")}
           </a>
         </p>

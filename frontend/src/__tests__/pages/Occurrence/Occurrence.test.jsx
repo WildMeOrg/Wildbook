@@ -94,6 +94,9 @@ test("counts distinct animals separately and filters encounter rows by identific
   expect(screen.getAllByText("Leo")[0].getAttribute("href")).toMatch(
     /\?id=mi%261$/,
   );
+  expect(screen.getByRole("link", { name: messages.MORE_DETAILS })).toHaveClass(
+    "text-decoration-underline",
+  );
   expect(screen.getByText("H2")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: /Unidentified/ }));
   expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(2);

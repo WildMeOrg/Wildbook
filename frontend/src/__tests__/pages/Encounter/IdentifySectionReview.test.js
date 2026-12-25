@@ -1,5 +1,6 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
+import { IdentifySectionReview } from "../../../pages/Encounter/IdentifySectionReview";
 
 jest.mock("mobx-react-lite", () => ({
   observer: (Comp) => Comp,
@@ -21,8 +22,6 @@ jest.mock("../../../components/AttributesAndValueComponent", () => {
   MockAttr.displayName = "MockAttributesAndValueComponent";
   return { AttributesAndValueComponent: MockAttr };
 });
-
-import { IdentifySectionReview } from "../../../pages/Encounter/IdentifySectionReview";
 
 const makeStore = (values = {}) => ({
   getFieldValue: jest.fn((section, key) => values?.[section]?.[key]),
