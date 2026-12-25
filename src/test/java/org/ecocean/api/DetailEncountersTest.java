@@ -23,6 +23,7 @@ class DetailEncountersTest {
         Encounter e = mock(Encounter.class);
         when(e.getId()).thenReturn(id);
         when(e.getVersion()).thenReturn(123L);
+        when(e.getDWCDateLastModified()).thenReturn("1970-01-01 00:00:00.123");
         when(e.getYear()).thenReturn(2021);
         when(e.getDate()).thenReturn("2021-02");
         return e;
@@ -47,6 +48,8 @@ class DetailEncountersTest {
         assertFalse(row.toString().contains("private"));
         assertTrue(row.getBoolean("hasTissue"));
         assertEquals("H1", row.getString("haplotype"));
+        when(e.getDWCDateLastModified()).thenReturn(null);
+        assertFalse(DetailEncounters.current(e, doc("one")));
         when(e.getDWCDateLastModified()).thenReturn("2023-10-12");
         assertFalse(DetailEncounters.current(e, doc("one")));
         verify(e, never()).getTissueSamples();

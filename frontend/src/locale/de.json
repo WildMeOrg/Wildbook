@@ -1,5 +1,6 @@
 {
     "RECORD_EDIT": "Bearbeiten",
+    "RECORD_REFRESH_FAILED": "Der Datensatz konnte nicht aktualisiert werden. Einige Werte sind möglicherweise veraltet.",
     "RECORD_RETRY": "Erneut versuchen",
     "RECORD_MISSING_ID": "Es wurde keine Datensatz-ID angegeben.",
     "RECORD_NOT_FOUND": "Datensatz nicht gefunden",
@@ -351,6 +352,8 @@
     "IND_UNSTAR": "Markierung als repräsentatives Bild entfernen",
     "IND_REPRESENTATIVE": "Repräsentatives Bild",
     "IND_STAR_HELP": "Sterne und Schlagwörter gelten für alle Begegnungen mit diesem Foto. Das Profilbild wird für jedes Individuum einzeln gewählt.",
+    "IND_GALLERY_CHANGED": "Die Reihenfolge der Fotos hat sich geändert. Prüfen Sie frühere Seiten auf neue Bilder.",
+    "IND_PHOTO_UNAVAILABLE": "Dieses Foto ist in der Galerie dieses Individuums nicht mehr verfügbar.",
     "IND_IMAGE_CHANGED": "Der Datensatz wurde geändert. Prüfen Sie die aktuellen Werte und versuchen Sie es erneut.",
     "IND_TAG_HELP": "Ein einfaches Schlagwort eingeben. Blickwinkel, beschriftete und reservierte Schlagwörter in der Begegnung verwalten.",
     "IND_UNLINK_FILE": "Die Verknüpfung zum Profil wird entfernt. Die gespeicherte Kopie bleibt erhalten.",

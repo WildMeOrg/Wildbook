@@ -1,5 +1,7 @@
 package org.ecocean.api;
 
+import java.awt.geom.AffineTransform;
+import java.awt.geom.Rectangle2D;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -171,6 +173,18 @@ final class IndividualMedia {
         filterTypes(directory, docs, access.db);
         List<Photo> ordered = new ArrayList<>(directory.values());
         ordered.sort(Comparator.comparing((Photo p) -> p.encounter, NEWEST).thenComparingInt(p -> p.id));
+        // A new encounter can move an open photo onto a different page.
+        // Resolve its ID only inside the live, authorized directory.
+        String anchor = profile ? null : access.request.getParameter("anchor");
+        StringBuilder order = new StringBuilder();
+        for (int i = 0; i < ordered.size(); i++) {
+            String id = Integer.toString(ordered.get(i).id);
+            order.append(id).append(',');
+            if (id.equals(anchor)) page = i / PAGE_SIZE;
+        }
+        // A small order token allows clients to detect shifted page boundaries
+        // without sending or materializing more thumbnails.
+        result.put("photoOrder", org.apache.commons.codec.digest.DigestUtils.sha256Hex(order.toString()));
         page = Math.min(page, Math.max(0, (ordered.size() - 1) / PAGE_SIZE));
         int start = page * PAGE_SIZE;
         List<Photo> selected = ordered.subList(start, Math.min(ordered.size(), start + PAGE_SIZE));
@@ -210,17 +224,18 @@ final class IndividualMedia {
         Map<Integer, Set<String>> links = new HashMap<>();
         Map<Integer, Photo> media = directory(visible, access.db, links);
         filterTypes(media, Map.of(), access.db);
-        Map<String, Photo> best = new HashMap<>();
+        Map<JSONObject, Photo> best = new HashMap<>();
         for (Photo p : media.values()) {
             for (String parent : links.get(p.id)) {
-                Photo previous = best.get(parent);
+                JSONObject peer = peers.get(parent);
+                Photo previous = best.get(peer);
                 if (previous == null || (p.starred && !previous.starred) ||
                     (p.starred == previous.starred && p.id < previous.id))
-                    best.put(parent, p);
+                    best.put(peer, p);
             }
         }
         Map<Integer, JSONObject> thumbnails = new HashMap<>();
-        best.forEach((id, p) -> peers.get(id).put("image",
+        best.forEach((peer, p) -> peer.put("image",
             thumbnails.computeIfAbsent(p.id, key -> thumbnail(p, Map.of(), access)).opt("url")));
     }
 
@@ -274,8 +289,13 @@ final class IndividualMedia {
         double x = params.optDouble("x", 0), y = params.optDouble("y", 0);
         double w = params.optDouble("width"), h = params.optDouble("height");
         double theta = params.optDouble("theta", 0);
-        if (!Double.isFinite(theta) || !(w > 0 && h > 0 && x >= 0 && y >= 0 &&
-            x + w <= width && y + h <= height) || (w == width && h == height && theta == 0)) return null;
+        if (!(w > 0 && h > 0) || !Double.isFinite(x + y + w + h + theta) ||
+            (x == 0 && y == 0 && w == width && h == height && theta == 0)) return null;
+        // Test the same rotated shape the viewer draws. Its unrotated origin
+        // can be negative even if every corner lies inside the image.
+        Rectangle2D rect = new Rectangle2D.Double(x, y, w, h);
+        if (!AffineTransform.getRotateInstance(theta, rect.getCenterX(), rect.getCenterY())
+            .createTransformedShape(rect).intersects(0, 0, width, height)) return null;
         return new JSONObject().put("x", x).put("y", y).put("width", w).put("height", h).put("theta", theta);
     }
 
@@ -411,6 +431,7 @@ final class IndividualMedia {
         if ("portrait".equals(operation)) {
             if (!fullEdit) return status(403);
             SystemValue pin = SystemValue.obtain(db, portraitKey(animal));
+            if (javax.jdo.JDOHelper.isPersistent(pin)) db.getPM().refresh(pin);
             pin.setValue(new JSONObject().put("type", "Integer").put("value", id));
             db.getPM().makePersistent(pin);
             animal.setVersion();

@@ -13,8 +13,14 @@ const sexOf = (node) =>
     ? node.sex.toLowerCase()
     : "unknown";
 const symbol = { male: "♂", female: "♀", unknown: "?" };
-const short = (label, n) =>
-  label?.length > n ? label.slice(0, n - 1) + "…" : label;
+// Collection IDs often share a site/year prefix. Retain the identifying
+// suffix as well. Full names remain available on focus and in the table.
+export const short = (label, n) =>
+  label?.length > n
+    ? label.slice(0, Math.floor((n - 1) / 2)) +
+      "…" +
+      label.slice(-Math.ceil((n - 1) / 2))
+    : label;
 const isFamily = (rel) =>
   ["family", "familial", "maternal", "paternal"].includes(
     rel.type?.toLowerCase(),
@@ -112,17 +118,16 @@ export function ringPoints(count, rx, ry) {
   });
 }
 
-function edgeType(peer) {
+export function edgeType(peer) {
   const types = new Set(
     peer.relations.map((r) => {
-      const named = [r.type, r.partnerRole, r.role].map((s) =>
-        s?.toLowerCase(),
-      );
-      if (named.includes("maternal") || named.includes("mother"))
-        return "maternal";
-      if (named.includes("paternal") || named.includes("father"))
-        return "paternal";
-      return "direct";
+      const type = r.type?.toLowerCase();
+      if (type === "maternal" || type === "paternal") return type;
+      const roles = [r.role, r.partnerRole].map((s) => s?.toLowerCase());
+      const mother = roles.includes("mother") || roles.includes("maternal");
+      const father = roles.includes("father") || roles.includes("paternal");
+      if (mother === father) return "direct";
+      return mother ? "maternal" : "paternal";
     }),
   );
   return types.size === 1 ? [...types][0] : "direct";

@@ -193,7 +193,7 @@ export default function EncounterHistory({ data, peers, query, sightings }) {
         ? col
         : {
             ...col,
-            label: "ENCOUNTER",
+            heading: "ENCOUNTER",
             render: (row) => (
               <a
                 className="record-id"

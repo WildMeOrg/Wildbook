@@ -19,6 +19,8 @@ import { extent, observations } from "../../../pages/Individual/IndividualMap";
 import {
   nodesFor,
   ringPoints,
+  short,
+  edgeType,
 } from "../../../pages/Individual/ConnectionDiagram";
 
 jest.unmock("react-intl");
@@ -524,5 +526,19 @@ test("a group bookmark opens an editable membership table without requesting rel
   const modal = within(await screen.findByRole("dialog"));
   expect(modal.getByLabelText(messages.FILTER_SOCIAL_UNIT)).toHaveValue(
     "South",
+  );
+});
+
+test("collection identifiers remain distinguishable and paired parents imply no lineage", () => {
+  for (const length of [7, 10]) {
+    expect(short("CRC-2019-001", length)).not.toBe(
+      short("CRC-2019-002", length),
+    );
+    expect(short("CRC-2019-001", length)).toHaveLength(length);
+  }
+  const pair = { role: "Mother", partnerRole: "Father" };
+  expect(edgeType({ relations: [pair] })).toBe("direct");
+  expect(edgeType({ relations: [{ ...pair, type: "Paternal" }] })).toBe(
+    "paternal",
   );
 });

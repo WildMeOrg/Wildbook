@@ -1,4 +1,4 @@
-import React, { useContext, useId, useState } from "react";
+import React, { useContext, useId, useRef, useState } from "react";
 import axios from "axios";
 import { useQuery } from "react-query";
 import { useLocation } from "react-router-dom";
@@ -10,17 +10,74 @@ import ThemeColorContext from "../../ThemeColorProvider";
 import AuthContext from "../../AuthProvider";
 import "./record.css";
 
+function temporaryFailure(error) {
+  const status = error?.response?.status;
+  return (
+    status === 408 ||
+    status === 429 ||
+    status >= 500 ||
+    (!error?.response && !error?.invalidRecord)
+  );
+}
+
 // Do not keep a private record cached after logout, or carry its data across IDs.
 export function useDetail(endpoint, params, enabled = true) {
   const { isLoggedIn } = useContext(AuthContext) || {};
-  return useQuery(
+  const revoked = useRef(false);
+  const query = useQuery(
     ["detail", endpoint, params, isLoggedIn],
     async ({ signal }) => {
       const { data } = await axios.get(endpoint, { params, signal });
-      if (!data?.success || !data.id) throw new Error();
+      if (!data?.success || !data.id) {
+        throw Object.assign(new Error("Invalid record"), {
+          invalidRecord: true,
+        });
+      }
       return data;
     },
-    { enabled, retry: false, cacheTime: 0, refetchOnWindowFocus: false },
+    {
+      enabled,
+      retry: false,
+      cacheTime: 0,
+      refetchOnWindowFocus: false,
+      onError: (error) => {
+        if (!temporaryFailure(error)) revoked.current = true;
+      },
+      onSuccess: () => {
+        revoked.current = false;
+      },
+    },
+  );
+  // Retain an open draft on a network failure. Never restore cached data
+  // on a failed retry after a denial, removal, or invalid response.
+  const retained =
+    enabled &&
+    !!query.data &&
+    query.isError &&
+    !revoked.current &&
+    temporaryFailure(query.error);
+  return {
+    ...query,
+    retained,
+    data: query.isSuccess || retained ? query.data : undefined,
+  };
+}
+
+export function RefreshWarning({ query }) {
+  const t = useLabels();
+  if (!query.retained) return null;
+  return (
+    <div className="alert alert-warning py-2" role="alert">
+      {t("RECORD_REFRESH_FAILED")}{" "}
+      <Button
+        size="sm"
+        variant="outline-dark"
+        disabled={query.isFetching}
+        onClick={() => query.refetch()}
+      >
+        {t("RECORD_RETRY")}
+      </Button>
+    </div>
   );
 }
 

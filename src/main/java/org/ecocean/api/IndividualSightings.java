@@ -92,29 +92,32 @@ final class IndividualSightings {
     static JSONArray inPhotoSighting(String animalId, Encounter enc, String sighting, IndividualAccess access) {
         JSONArray rows = new JSONArray();
         if (sighting == null) return rows;
-        Set<String> animals = new LinkedHashSet<>();
-        Set<String> encounters = new LinkedHashSet<>();
-        Map<String, JSONObject> previews = new LinkedHashMap<>();
+        Map<String, Set<String>> animals = new java.util.TreeMap<>();
+        Set<String> unidentified = new java.util.TreeSet<>();
         others(access, List.of(sighting), row -> {
             String id = (String)row[3];
             String encounterId = (String)row[0];
             if (enc.getId().equals(encounterId) || animalId.equals(id) ||
                 !access.view(encounterId, (String)row[1], (String)row[2])) return;
-            JSONObject item;
-            if (id == null) {
-                if (access.user == null || !encounters.add(encounterId)) return;
-                item = new JSONObject().put("encounterId", encounterId);
-            } else {
-                if (!animals.add(id)) return;
-                MarkedIndividual peer = access.db.getMarkedIndividual(id);
-                if (peer == null) return;
-                item = IndividualNetwork.identity(peer, access);
-            }
-            rows.put(item);
-            // Bound the avatar work, never the evidence. An avatar can come only
-            // from the authorized encounter in this sighting.
-            if (previews.size() < 8) previews.put(encounterId, item);
+            if (id != null) animals.computeIfAbsent(id, key -> new java.util.TreeSet<>()).add(encounterId);
+            else if (access.user != null) unidentified.add(encounterId);
         });
+
+        // Bound the number of avatars, never the evidence. Consider every
+        // visible member of this sighting when choosing a companion's photo.
+        Map<String, JSONObject> previews = new LinkedHashMap<>();
+        animals.forEach((id, parents) -> {
+            MarkedIndividual peer = access.db.getMarkedIndividual(id);
+            if (peer == null) return;
+            JSONObject item = IndividualNetwork.identity(peer, access);
+            rows.put(item);
+            if (rows.length() <= 8) parents.forEach(parent -> previews.put(parent, item));
+        });
+        for (String id : unidentified) {
+            JSONObject item = new JSONObject().put("encounterId", id);
+            rows.put(item);
+            if (rows.length() <= 8) previews.put(id, item);
+        }
         IndividualMedia.previews(previews, access);
         return rows;
     }

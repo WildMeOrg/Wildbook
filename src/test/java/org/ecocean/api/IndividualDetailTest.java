@@ -34,13 +34,74 @@ class IndividualDetailTest {
     @Test void annotationsRequireValidNontrivialDimensionsAndKeepTheRotation() {
         JSONObject box = new JSONObject().put("x", 15).put("y", 5)
             .put("width", 70).put("height", 120).put("theta", Math.PI / 2);
-        assertNull(IndividualMedia.box(box, 200, 100));
+        assertNotNull(IndividualMedia.box(box, 200, 100));
         assertEquals(Math.PI / 2, IndividualMedia.box(box, 100, 200).getDouble("theta"));
-        assertNull(IndividualMedia.box(box.put("x", -1), 100, 200));
+        assertNotNull(IndividualMedia.box(box.put("x", -1), 100, 200));
+        assertNull(IndividualMedia.box(box.put("x", -500), 100, 200));
+        assertNotNull(IndividualMedia.box(box.put("x", 450).put("y", -50)
+            .put("width", 100).put("height", 600), 1000, 500));
         assertNull(IndividualMedia.box(new JSONObject().put("width", 100).put("height", 200), 100, 200));
         assertTrue(IndividualMedia.plainTag("Fluke"));
         for (String invalid : List.of("profilephoto", "NoProfilePhoto", "Right Side", "<html>", "A\nB"))
             assertFalse(IndividualMedia.plainTag(invalid));
+    }
+
+    @Test void partialEditorsCannotRemoveNotesThatAreHiddenFromThem() {
+        Relationship tie = new Relationship();
+        assertTrue(IndividualNetwork.canRemove(tie, false));
+        tie.setRelatedComments("Research notes");
+        assertFalse(IndividualNetwork.canRemove(tie, false));
+        assertTrue(IndividualNetwork.canRemove(tie, true));
+    }
+
+    @Test void uploadReleasesTheConnectionAndRechecksItsDraftAfterStreaming(@TempDir Path dir)
+        throws Exception {
+        access();
+        when(request.getHeader("X-Requested-With")).thenReturn("XMLHttpRequest");
+        when(request.isUserInRole("admin")).thenReturn(true);
+        var response = mock(javax.servlet.http.HttpServletResponse.class);
+        var pm = mock(javax.jdo.PersistenceManager.class);
+        var lock = mock(javax.jdo.Query.class);
+        when(pm.newQuery("javax.jdo.query.SQL", IndividualDetail.LOCK)).thenReturn(lock);
+        animal.setId("slow");
+        var id = mock(com.oreilly.servlet.multipart.ParamPart.class);
+        when(id.isParam()).thenReturn(true);
+        when(id.getName()).thenReturn("individual");
+        when(id.getStringValue()).thenReturn("slow");
+        var version = mock(com.oreilly.servlet.multipart.ParamPart.class);
+        when(version.isParam()).thenReturn(true);
+        when(version.getName()).thenReturn("version");
+        when(version.getStringValue()).thenReturn(Long.toString(animal.getVersion()));
+        var file = mock(com.oreilly.servlet.multipart.FilePart.class);
+        when(file.isFile()).thenReturn(true);
+        when(file.getName()).thenReturn("file");
+        when(file.getFileName()).thenReturn("notes.csv");
+        try (var config = mockStatic(org.ecocean.CommonConfiguration.class);
+             var parser = mockConstruction(com.oreilly.servlet.multipart.MultipartParser.class,
+                 (p, c) -> when(p.readNextPart()).thenReturn(id, version, file, null));
+             var managers = mockConstruction(Shepherd.class, (sh, c) -> {
+                 when(sh.getContext()).thenReturn("context0");
+                 when(sh.getUser(request)).thenReturn(viewer);
+                 when(sh.getMarkedIndividual("slow")).thenReturn(animal);
+                 when(sh.getPM()).thenReturn(pm);
+             })) {
+            config.when(() -> org.ecocean.CommonConfiguration.isCatalogEditable("context0")).thenReturn(true);
+            config.when(() -> org.ecocean.CommonConfiguration.getDataDirectory(null, "context0")).thenReturn(dir.toFile());
+            when(file.writeTo(any(java.io.OutputStream.class))).thenAnswer(call -> {
+                assertEquals(1, managers.constructed().size());
+                verify(managers.constructed().get(0)).rollbackAndClose();
+                verifyNoInteractions(lock);
+                animal.addComments("Another editor saved during the upload");
+                return 1L;
+            });
+            IndividualFiles.upload(request, response);
+            verify(lock).execute("slow");
+            verify(response).setStatus(409);
+            verify(managers.constructed().get(1)).rollbackAndClose();
+            try (var files = Files.list(dir.resolve("WEB-INF/individuals/slow"))) {
+                assertEquals(0, files.count());
+            }
+        }
     }
 
     @Test void twoRapidProfileEditsHaveDistinctRevisions() {

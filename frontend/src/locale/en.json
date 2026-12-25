@@ -1,5 +1,6 @@
 {
     "RECORD_EDIT": "Edit",
+    "RECORD_REFRESH_FAILED": "We couldn’t refresh this record. Some values may be out of date.",
     "RECORD_RETRY": "Try again",
     "RECORD_MISSING_ID": "No record ID was provided.",
     "RECORD_NOT_FOUND": "Record not found",
@@ -351,6 +352,8 @@
     "IND_UNSTAR": "Remove representative status",
     "IND_REPRESENTATIVE": "Representative image",
     "IND_STAR_HELP": "Stars and tags apply to every encounter that uses the photo. A profile photo is chosen separately for each individual.",
+    "IND_GALLERY_CHANGED": "The photo order changed. Check earlier pages for new images.",
+    "IND_PHOTO_UNAVAILABLE": "This photo is no longer available in this individual’s gallery.",
     "IND_IMAGE_CHANGED": "This record changed. Review the latest values and try again.",
     "IND_TAG_HELP": "Use a plain text keyword. Manage viewpoint, labeled and reserved keywords on the encounter.",
     "IND_UNLINK_FILE": "The file will be unlinked from this profile. The stored copy will remain.",

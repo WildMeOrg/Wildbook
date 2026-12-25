@@ -1,5 +1,6 @@
 {
     "RECORD_EDIT": "Modifier",
+    "RECORD_REFRESH_FAILED": "Impossible d’actualiser cette fiche. Certaines valeurs peuvent être périmées.",
     "RECORD_RETRY": "Réessayer",
     "RECORD_MISSING_ID": "Aucun identifiant n’a été fourni.",
     "RECORD_NOT_FOUND": "Enregistrement introuvable",
@@ -351,6 +352,8 @@
     "IND_UNSTAR": "Retirer le statut d’image représentative",
     "IND_REPRESENTATIVE": "Image représentative",
     "IND_STAR_HELP": "Les étoiles et les mots-clés s’appliquent à chaque rencontre liée à la photo. La photo de profil est choisie pour chaque individu.",
+    "IND_GALLERY_CHANGED": "L’ordre des photos a changé. Consultez les pages précédentes pour voir les nouvelles images.",
+    "IND_PHOTO_UNAVAILABLE": "Cette photo n’est plus disponible dans la galerie de cet individu.",
     "IND_IMAGE_CHANGED": "La fiche a changé. Vérifiez les nouvelles valeurs et réessayez.",
     "IND_TAG_HELP": "Utilisez un mot-clé simple. Gérez les mots-clés de point de vue, étiquetés ou réservés sur la fiche de rencontre.",
     "IND_UNLINK_FILE": "Le lien avec ce profil sera supprimé. La copie stockée sera conservée.",

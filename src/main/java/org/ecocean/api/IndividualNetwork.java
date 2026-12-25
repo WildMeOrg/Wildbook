@@ -133,6 +133,8 @@ final class IndividualNetwork {
                 .put("direction", !Boolean.FALSE.equals(rel.getBidirectional()) ? "both" :
                     (first ? "out" : "in"))
                 .put("start", date(rel.getStartTime())).put("end", date(rel.getEndTime()))
+                .put("removable", details && partner.optBoolean("editable") &&
+                    canRemove(rel, partner.optBoolean("showNotes")))
                 .put("comments", partner.optBoolean("showNotes") ? rel.getRelatedComments() : null));
         }
         // An individual-level haplotype may have come from a private encounter.
@@ -223,6 +225,10 @@ final class IndividualNetwork {
             (value != null && (choices.isEmpty() || choices.contains(value)));
     }
 
+    static boolean canRemove(Relationship rel, boolean showNotes) {
+        return showNotes || rel.getRelatedComments() == null || rel.getRelatedComments().isBlank();
+    }
+
     static JSONObject relationship(MarkedIndividual animal, JSONObject edit, IndividualAccess access) {
         String other = required(edit, "partnerId");
         if (other.equals(animal.getId())) return status(400);
@@ -240,9 +246,13 @@ final class IndividualNetwork {
                     other.equals(partnerId(candidate, animal))) rel = candidate;
             }
             if (rel == null) return status(404);
+            access.db.getPM().refresh(rel);
+            if (!other.equals(partnerId(rel, animal))) return status(409);
         }
         if (remove) {
             if (rel == null) return status(400);
+            if (!canRemove(rel, access.researchDetails(animal) && access.researchDetails(peer)))
+                return status(403);
             access.db.getPM().deletePersistent(rel);
         } else {
             Long start = dateValue(edit, "start");

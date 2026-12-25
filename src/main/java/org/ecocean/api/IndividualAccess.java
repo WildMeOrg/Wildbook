@@ -66,10 +66,12 @@ final class IndividualAccess {
         for (Encounter enc : animal.getEncounters()) {
             if (enc == null) continue;
             Object[] row = current.get(enc.getId());
-            if (!Objects.equals(row[1], enc.getSubmitterID()) || !Objects.equals(row[2], enc.getLocationID())
-                || !Objects.equals(row[3], enc.getDWCDateLastModified())) {
+            if (DetailEncounters.coarseRevision((String)row[3]) ||
+                !Objects.equals(row[1], enc.getSubmitterID()) || !Objects.equals(row[2], enc.getLocationID()) ||
+                !Objects.equals(row[3], enc.getDWCDateLastModified())) {
                 db.getPM().refresh(enc);
-                if (!Objects.equals(row[1], enc.getSubmitterID()) || !Objects.equals(row[2], enc.getLocationID()))
+                if (!Objects.equals(row[1], enc.getSubmitterID()) || !Objects.equals(row[2], enc.getLocationID()) ||
+                    !Objects.equals(row[3], enc.getDWCDateLastModified()))
                     throw new IllegalStateException("Encounter changed during authorization");
             }
         }

@@ -86,9 +86,9 @@ final class IndividualDetail extends RecordDetail {
         return status(400);
     }
 
-    // Canonical IDs win over legacy IDs, then exact alternate IDs, then legacy substrings.
+    // Canonical IDs win over legacy IDs, then exact alternate IDs, then complete tokens in legacy lists.
     // '%' and '_' are literal. Never pick a random animal for an ambiguous bookmark.
-    private static MarkedIndividual byLegacyNumber(Shepherd db, String number) {
+    static MarkedIndividual byLegacyNumber(Shepherd db, String number) {
         Set<String> ids = legacyIds(db, "\"LEGACYINDIVIDUALID\" = ?", number);
         if (ids.isEmpty()) {
             ids = legacyIds(db, "\"ALTERNATEID\" = ?", number);
@@ -113,7 +113,10 @@ final class IndividualDetail extends RecordDetail {
                 names.closeAll();
             }
         }
-        if (ids.isEmpty()) ids = legacyIds(db, "strpos(\"ALTERNATEID\", ?) > 0", number);
+        // Do not split within names or hyphenated identifiers. A bookmark for
+        // 12 must never select A-3125, even when it is the only such record.
+        if (ids.isEmpty()) ids = legacyIds(db, "? = ANY(regexp_split_to_array(" +
+            "btrim(\"ALTERNATEID\"), '\\s*[,;|]\\s*'))", number);
         return ids.size() == 1 ? db.getMarkedIndividual(ids.iterator().next()) : null;
     }
 

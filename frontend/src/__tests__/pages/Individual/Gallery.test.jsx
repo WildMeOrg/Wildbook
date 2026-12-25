@@ -44,6 +44,7 @@ function show(total = 25) {
     photoCount: total,
     photoPageSize: 24,
     photoPage: 0,
+    photoOrder: "original",
     portrait: images[1],
     canPickPortrait: true,
     pinned: true,
@@ -57,14 +58,17 @@ function show(total = 25) {
     tags: [],
   };
   axios.get.mockImplementation((_, { params }) => {
-    if (params.section === "gallery")
+    if (params.section === "gallery") {
+      const anchor = images.findIndex((p) => p.assetId === params.anchor);
+      const page = anchor >= 0 ? Math.floor(anchor / 24) : params.page;
       return Promise.resolve({
         data: {
           ...profile,
-          photos: images.slice(24 * params.page, 24 * (params.page + 1)),
-          photoPage: params.page,
+          photos: images.slice(24 * page, 24 * (page + 1)),
+          photoPage: page,
         },
       });
+    }
     if (params.section === "photo")
       return Promise.resolve({
         data: {
@@ -289,4 +293,70 @@ test("a long photo history can jump directly to the final page without fetching 
     section: "gallery",
     page: 28,
   });
+});
+
+test("a conflict can move the open photo onto another page without losing the tag", async () => {
+  const { images, profile } = show();
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Photo 24 of 25" }),
+  );
+  const modal = within(await screen.findByRole("dialog"));
+  await userEvent.click(
+    await modal.findByRole("button", { name: messages.ADD_TAG }),
+  );
+  await userEvent.type(modal.getByRole("textbox"), "Dorsal");
+  const original = images[23];
+  images.unshift({ ...images[0], assetId: 910, encounterId: "new" });
+  profile.photos = images.slice(0, 24);
+  profile.photoOrder = "new-order";
+  profile.photoCount = 26;
+  profile.version = 93;
+  axios.patch.mockRejectedValueOnce({ response: { status: 409 } });
+  await userEvent.click(dialogButton(messages.SAVE));
+  expect(await modal.findByText("25/26")).toBeVisible();
+  expect(await modal.findByRole("textbox")).toHaveValue("Dorsal");
+  expect(await modal.findByText(messages.IND_GALLERY_CHANGED)).toBeVisible();
+  expect(
+    modal.getByRole("link", { name: messages.IND_ENCOUNTER_LINK }),
+  ).toHaveAttribute("href", "/react/encounter?number=e%2623");
+  expect(axios.get).toHaveBeenCalledWith(
+    api,
+    expect.objectContaining({
+      params: expect.objectContaining({ anchor: original.assetId }),
+    }),
+  );
+  axios.patch.mockResolvedValue({ data: { success: true } });
+  await userEvent.click(dialogButton(messages.SAVE));
+  expect(axios.patch).toHaveBeenLastCalledWith(
+    api,
+    expect.objectContaining({
+      assetId: original.assetId,
+      version: 93,
+      tag: "Dorsal",
+    }),
+    expect.anything(),
+  );
+});
+
+test("an asset removed during a conflict is never restored from a thumbnail or edited through a replacement", async () => {
+  const { images, profile } = show();
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Photo 1 of 25" }),
+  );
+  const modal = within(await screen.findByRole("dialog"));
+  await userEvent.click(
+    await modal.findByRole("button", { name: messages.ADD_TAG }),
+  );
+  await userEvent.type(modal.getByRole("textbox"), "Spot");
+  images.shift();
+  profile.photos = images.slice();
+  profile.photoCount = 24;
+  profile.photoOrder = "removed";
+  axios.patch.mockRejectedValueOnce({ response: { status: 403 } });
+  await userEvent.click(dialogButton(messages.SAVE));
+  expect(await modal.findByText(messages.IND_PHOTO_UNAVAILABLE)).toBeVisible();
+  expect(modal.queryByRole("textbox")).toBeNull();
+  expect(
+    modal.queryByRole("link", { name: messages.IND_ENCOUNTER_LINK }),
+  ).toBeNull();
 });

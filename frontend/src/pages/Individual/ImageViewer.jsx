@@ -10,6 +10,7 @@ import {
   encounterUrl,
   individualUrl,
   LoadState,
+  RefreshWarning,
   occurrenceUrl,
   safeUrl,
   useDetail,
@@ -76,25 +77,27 @@ export function Picture({ photo, boxes, crop = false, alt = "" }) {
             viewBox={"0 0 " + photo.width + " " + photo.height}
             preserveAspectRatio={"xMidYMid " + (cover ? "slice" : "meet")}
           >
-            {photo.boxes.map(({ x, y, width, height, theta }, i) => (
-              <rect
-                key={i}
-                x={x}
-                y={y}
-                width={width}
-                height={height}
-                transform={
-                  "rotate(" +
-                  ((theta || 0) * 180) / Math.PI +
-                  " " +
-                  (x + width / 2) +
-                  " " +
-                  (y + height / 2) +
-                  ")"
-                }
-                vectorEffect="non-scaling-stroke"
-              />
-            ))}
+            <svg width={photo.width} height={photo.height} overflow="hidden">
+              {photo.boxes.map(({ x, y, width, height, theta }, i) => (
+                <rect
+                  key={i}
+                  x={x}
+                  y={y}
+                  width={width}
+                  height={height}
+                  transform={
+                    "rotate(" +
+                    ((theta || 0) * 180) / Math.PI +
+                    " " +
+                    (x + width / 2) +
+                    " " +
+                    (y + height / 2) +
+                    ")"
+                  }
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
+            </svg>
           </svg>
         )}
     </>
@@ -133,9 +136,8 @@ function PhotoStage({ photo, boxes, zoom, title }) {
   );
 }
 
-function Tags({ photo, save, busy }) {
+function Tags({ photo, save, busy, draft, edit }) {
   const t = useLabels();
-  const [draft, edit] = useState(null);
   if (!photo.tags) return null;
   const update = (tag, add) => save(photo, { operation: "tag", tag, add });
   return (
@@ -233,6 +235,7 @@ function Identity({ name, id, href, image, encounter }) {
 }
 
 function Details({
+  tag,
   data,
   photo,
   boxes,
@@ -260,7 +263,13 @@ function Details({
           image={data.portrait?.url}
         />
         {alert}
-        <Tags key={photo.assetId} photo={photo} save={save} busy={busy} />
+        <Tags
+          key={photo.assetId}
+          photo={photo}
+          save={save}
+          busy={busy}
+          {...tag}
+        />
         {!!photo.boxes?.length && (
           <Form.Check
             type="switch"
@@ -380,7 +389,22 @@ export default function ImageViewer({
     },
     !!thumb,
   );
-  const photo = query.isSuccess ? query.data.photo : null;
+  const photo = thumb && query.data?.photo;
+  // A relocated asset can temporarily have no visible thumbnail. Keep its
+  // unsaved tag through that lookup, scoped to the exact asset and editor.
+  const [draft, setDraft] = useState(null);
+  const tag = {
+    draft: draft?.assetId === assetId ? (draft?.value ?? null) : null,
+    edit: (value) => setDraft(value === null ? null : { assetId, value }),
+  };
+  useEffect(() => {
+    if (
+      (assetId != null && draft?.assetId !== assetId) ||
+      (photo && !photo.editable) ||
+      (query.isError && !query.retained)
+    )
+      setDraft(null);
+  }, [assetId, draft?.assetId, photo, query.isError, query.retained]);
   const number = offset + index + 1;
   const title = thumb ? t("RECORD_PHOTO", { number, total }) : t("IMAGES");
   const previous = thumb && number > 1 && !busy;
@@ -410,7 +434,9 @@ export default function ImageViewer({
     function keyDown(e) {
       if (
         e.defaultPrevented ||
-        e.target.closest?.("input,textarea,select,.enlarged") ||
+        e.target.closest?.(
+          "input:not([type=checkbox]),textarea,select,.enlarged",
+        ) ||
         e.altKey ||
         e.metaKey ||
         e.ctrlKey
@@ -507,6 +533,7 @@ export default function ImageViewer({
             />
           </div>
         )}
+        <RefreshWarning query={query} />
         {!details && alert}
         <div className="image-body">
           <IconButton
@@ -545,6 +572,7 @@ export default function ImageViewer({
       {/* Preserve an unfinished tag while the viewer hides the details panel. */}
       {photo ? (
         <Details
+          tag={tag}
           visible={details}
           data={data}
           photo={photo}

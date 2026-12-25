@@ -6,6 +6,7 @@ import {
   LoadState,
   RecordPage,
   useLabels,
+  RefreshWarning,
   useDetail,
   safeUrl,
 } from "../RecordDetail/RecordLayout";
@@ -67,8 +68,7 @@ const dialogs = {
 
 function ProfileHeader({ data, open, pick }) {
   const t = useLabels();
-  const portrait = data.portrait || data.photos[0];
-  const address = safeUrl(portrait?.url);
+  const address = safeUrl(data.portrait?.url);
   const [broken, setBroken] = useState();
   const aliases = alternateNames(data);
   return (
@@ -522,7 +522,7 @@ function Animal({ data, refetch }) {
                   ...values,
                 },
               );
-            await refetch();
+            await refetch({ cancelRefetch: true });
           }}
         />
       )}
@@ -541,9 +541,15 @@ export default function Individual() {
   );
   return (
     <RecordPage>
-      {query.isSuccess && (id || number) ? (
+      <RefreshWarning query={query} />
+      {query.data && (id || number) ? (
         <Animal
-          key={query.data.id + "-" + !!query.data.anonymous}
+          key={[
+            query.data.id,
+            !!query.data.anonymous,
+            !!query.data.partial,
+            !!query.data.editable,
+          ].join("-")}
           data={query.data}
           refetch={query.refetch}
         />

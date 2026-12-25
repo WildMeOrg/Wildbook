@@ -1,5 +1,6 @@
 {
     "RECORD_EDIT": "Modifica",
+    "RECORD_REFRESH_FAILED": "Impossibile aggiornare la scheda. Alcuni valori potrebbero essere obsoleti.",
     "RECORD_RETRY": "Riprova",
     "RECORD_MISSING_ID": "Manca l’identificativo del record.",
     "RECORD_NOT_FOUND": "Record non trovato",
@@ -351,6 +352,8 @@
     "IND_UNSTAR": "Rimuovi la designazione di immagine rappresentativa",
     "IND_REPRESENTATIVE": "Immagine rappresentativa",
     "IND_STAR_HELP": "Stelle ed etichette valgono per tutti gli incontri che usano la foto. La foto del profilo è scelta per ogni individuo.",
+    "IND_GALLERY_CHANGED": "L’ordine delle foto è cambiato. Controlla le pagine precedenti per vedere le nuove immagini.",
+    "IND_PHOTO_UNAVAILABLE": "Questa foto non è più disponibile nella galleria di questo individuo.",
     "IND_IMAGE_CHANGED": "La scheda è cambiata. Controlla i valori aggiornati e riprova.",
     "IND_TAG_HELP": "Usa una parola chiave semplice. Gestisci le parole chiave di orientamento, con etichette o riservate nell’incontro.",
     "IND_UNLINK_FILE": "Il collegamento al profilo verrà rimosso. La copia archiviata resterà disponibile.",

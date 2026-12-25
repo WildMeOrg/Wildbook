@@ -1,4 +1,4 @@
-import React, { useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Button, Form } from "react-bootstrap";
 import usePostHeaderQuickSearch from "../../models/usePostHeaderQuickSearch";
 import {
@@ -394,12 +394,14 @@ export function Relationships({ data, network, openEdit }) {
               label={t("RECORD_EDIT") + " " + item.partner.name}
               onClick={() => edit(item)}
             />
-            <IconButton
-              icon="trash"
-              className="text-danger"
-              label={t("RECORD_REMOVE") + " " + item.partner.name}
-              onClick={() => edit(item, true)}
-            />
+            {item.removable !== false && (
+              <IconButton
+                icon="trash"
+                className="text-danger"
+                label={t("RECORD_REMOVE") + " " + item.partner.name}
+                onClick={() => edit(item, true)}
+              />
+            )}
           </span>
         ) : (
           t("RECORD_PERMISSION")
@@ -445,6 +447,12 @@ export function SocialDiagram({ data, network }) {
   const focal = { id: data.id, name: data.displayName };
   const chain = [focal, ...path];
   const selected = chain[chain.length - 1];
+  const description = useRef(null);
+  const last = useRef(selected.id);
+  useEffect(() => {
+    if (last.current !== selected.id) description.current?.focus();
+    last.current = selected.id;
+  }, [selected.id]);
   const exploration = useDetail(
     "/api/v3/individuals/info/detail",
     { id: selected.id, section: "connections" },
@@ -460,7 +468,10 @@ export function SocialDiagram({ data, network }) {
   }
   return (
     <Panel title="IND_SOCIAL" icon="diagram-3" id="socialDiagram">
-      <p className="text-secondary">{t("IND_SOCIAL_HELP")}</p>
+      <p className="text-secondary" ref={description} tabIndex={-1}>
+        <span className="visually-hidden">{selected.name} · </span>
+        {t("IND_SOCIAL_HELP")}
+      </p>
       {path.length > 0 && (
         <nav
           aria-label={t("IND_SOCIAL")}

@@ -132,8 +132,7 @@ public final class IndividualFiles {
             response.setStatus(413);
             return;
         }
-        Shepherd db = new Shepherd(context);
-        db.setAction("IndividualFiles.upload");
+        Shepherd db = null;
         Path created = null;
         try {
             MultipartParser parts = new MultipartParser(request, (int)limit, true, true, "UTF-8");
@@ -151,33 +150,35 @@ public final class IndividualFiles {
             String name = file.getFileName();
             if (!segment(name)) throw new IllegalArgumentException();
 
+            // Check permission before allocating storage. Release the connection
+            // entirely while a researcher streams a file over a slow network.
+            long revision = Long.parseLong(version);
+            db = new Shepherd(context);
+            db.setAction("IndividualFiles.preflight");
             db.beginDBTransaction();
-            User user = db.getUser(request);
-            IndividualAccess access = new IndividualAccess(request, db, user);
-            RecordDetail.lock(db, IndividualDetail.LOCK, id);
-            MarkedIndividual animal = db.getMarkedIndividual(id);
-            if (animal != null) db.getPM().refresh(animal);
-            if (!RecordDetail.catalogEditable(request, db, user) ||
-                !readable(animal, access)) {
-                response.setStatus(403);
-                return;
-            }
-            if (animal.getVersion() != Long.parseLong(version)) { response.setStatus(409); return; }
-            if (animal.getDataFiles() != null && animal.getDataFiles().contains(name))
-                throw new FileAlreadyExistsException(name);
+            if (checkUpload(request, response, db, id, name, revision) == null) return;
             Path target = path(request, db, id, name, false);
+            db.rollbackAndClose();
+            db = null;
             Files.createDirectories(target.getParent());
             created = Files.createTempFile(target.getParent(), "upload-", ".bin");
             try (OutputStream out = Files.newOutputStream(created, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
                 if (file.writeTo(out) <= 0 || parts.readNextPart() != null)
                     throw new IllegalArgumentException();
             }
+            db = new Shepherd(context);
+            db.setAction("IndividualFiles.upload");
+            db.beginDBTransaction();
+            RecordDetail.lock(db, IndividualDetail.LOCK, id);
+            MarkedIndividual animal = checkUpload(request, response, db, id, name, revision);
+            if (animal == null) return;
+            if (!target.equals(path(request, db, id, name, false))) throw new IllegalArgumentException();
             // There is no active reference under this name. Keep a previously
             // unlinked private copy; historical public files remain untouched.
             install(created, target);
             created = target;
             animal.addDataFile(name);
-            animal.addComments(RecordDetail.history(user, "Added file: " + name));
+            animal.addComments(RecordDetail.history(db.getUser(request), "Added file: " + name));
             if (!db.commitDBTransactionWithStatus()) { response.setStatus(500); return; }
             created = null;
             response.getWriter().write(RecordDetail.status(200).toString());
@@ -190,8 +191,24 @@ public final class IndividualFiles {
             try {
                 if (created != null) Files.deleteIfExists(created);
             } finally {
-                db.rollbackAndClose();
+                if (db != null) db.rollbackAndClose();
             }
         }
+    }
+
+    private static MarkedIndividual checkUpload(HttpServletRequest request, HttpServletResponse response,
+        Shepherd db, String id, String name, long revision) throws IOException {
+        User user = db.getUser(request);
+        MarkedIndividual animal = db.getMarkedIndividual(id);
+        if (animal != null) db.getPM().refresh(animal);
+        if (!RecordDetail.catalogEditable(request, db, user) ||
+            !readable(animal, new IndividualAccess(request, db, user))) {
+            response.setStatus(403);
+            return null;
+        }
+        if (animal.getVersion() != revision) { response.setStatus(409); return null; }
+        if (animal.getDataFiles() != null && animal.getDataFiles().contains(name))
+            throw new FileAlreadyExistsException(name);
+        return animal;
     }
 }

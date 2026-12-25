@@ -9,6 +9,7 @@ const PAGE_SIZE = 15;
 export function RecordTable({
   rows,
   columns,
+  allColumns = columns,
   title,
   sortBy,
   descending = false,
@@ -22,14 +23,14 @@ export function RecordTable({
     const term = search.trim().toLocaleLowerCase(locale);
     const matches = term
       ? rows.filter((row) =>
-          columns.some((col) =>
+          allColumns.some((col) =>
             String(col.value?.(row) ?? "")
               .toLocaleLowerCase(locale)
               .includes(term),
           ),
         )
       : rows;
-    const column = columns.find((col) => col.label === sort.key);
+    const column = allColumns.find((col) => col.label === sort.key);
     if (!column?.value) return matches;
     const collator = new Intl.Collator(locale, { numeric: true });
     return [...matches].sort((a, b) => {
@@ -44,7 +45,7 @@ export function RecordTable({
           : collator.compare(first, second);
       return order * (sort.descending ? -1 : 1);
     });
-  }, [rows, columns, sort, locale, search]);
+  }, [rows, allColumns, sort, locale, search]);
   const lastPage = Math.max(0, Math.ceil(results.length / PAGE_SIZE) - 1);
   const current = Math.min(page, lastPage);
   const start = current * PAGE_SIZE;
@@ -112,14 +113,14 @@ export function RecordTable({
                           setPage(0);
                         }}
                       >
-                        {t(col.label)}
+                        {t(col.heading || col.label)}
                         <i
                           className={`bi ms-1 bi-${sorted ? (sort.descending ? "arrow-down" : "arrow-up") : "arrow-down-up"}`}
                           aria-hidden="true"
                         />
                       </button>
                     ) : (
-                      t(col.label)
+                      t(col.heading || col.label)
                     )}
                   </th>
                 );
@@ -168,6 +169,7 @@ export function RecordTable({
 RecordTable.propTypes = {
   rows: PropTypes.array.isRequired,
   columns: PropTypes.array.isRequired,
+  allColumns: PropTypes.array,
   title: PropTypes.string.isRequired,
   sortBy: PropTypes.string,
   descending: PropTypes.bool,
@@ -245,6 +247,7 @@ export function EncounterTable({
     <RecordTable
       rows={rows}
       columns={selectColumns ? selectColumns(columns) : columns}
+      allColumns={columns}
       title="ENCOUNTERS"
       sortBy="DATE"
       descending

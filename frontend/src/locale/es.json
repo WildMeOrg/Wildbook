@@ -1,5 +1,6 @@
 {
     "RECORD_EDIT": "Editar",
+    "RECORD_REFRESH_FAILED": "No se pudo actualizar el registro. Algunos valores pueden estar desactualizados.",
     "RECORD_RETRY": "Intentar de nuevo",
     "RECORD_MISSING_ID": "No se indicó el ID del registro.",
     "RECORD_NOT_FOUND": "Registro no encontrado",
@@ -327,6 +328,8 @@
     "IND_UNSTAR": "Quitar la marca de imagen representativa",
     "IND_REPRESENTATIVE": "Imagen representativa",
     "IND_STAR_HELP": "Las estrellas y etiquetas se aplican a todos los encuentros que usan la foto. La foto de perfil se elige por individuo.",
+    "IND_GALLERY_CHANGED": "Cambió el orden de las fotos. Revisa las páginas anteriores para ver imágenes nuevas.",
+    "IND_PHOTO_UNAVAILABLE": "Esta foto ya no está disponible en la galería del individuo.",
     "IND_IMAGE_CHANGED": "El registro cambió. Revisa los valores actuales y vuelve a intentarlo.",
     "IND_TAG_HELP": "Usa una palabra clave de texto. Gestiona las palabras clave de orientación, con etiqueta y reservadas en el encuentro.",
     "IND_UNLINK_FILE": "Se quitará el vínculo con este perfil. La copia almacenada se conservará.",

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Button } from "react-bootstrap";
 import {
   LoadState,
+  RefreshWarning,
   useLabels,
   useDetail,
   safeUrl,
@@ -51,17 +52,28 @@ export default function Gallery({
   table,
 }) {
   const t = useLabels();
-  const [page, setPage] = useState(0);
+  const [page, setRequestedPage] = useState(0);
+  const [anchor, seek] = useState(null);
+  const setPage = (target) => {
+    seek(null);
+    setRequestedPage(target);
+  };
   const [cursor, setCursor] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState();
   const [info, setInfo] = useState(false);
+  const remote = page > 0 || anchor != null;
   const query = useDetail(
     endpoint,
-    { id: data.id, section: "gallery", page },
-    page > 0,
+    {
+      id: data.id,
+      section: "gallery",
+      page,
+      ...(anchor != null && { anchor }),
+    },
+    remote,
   );
-  const result = page === 0 ? data : query.isSuccess ? query.data : null;
+  const result = remote ? query.data : data;
   const photos = result?.photos ?? [];
   const total = result?.photoCount ?? data.photoCount ?? data.photos.length;
   const size = result?.photoPageSize || data.photoPageSize || 24;
@@ -79,6 +91,30 @@ export default function Gallery({
   useEffect(() => {
     if (id != null && (cursor === "first" || cursor === "last")) setCursor(id);
   }, [id, cursor]);
+  useEffect(() => {
+    if (
+      result &&
+      Number.isInteger(cursor) &&
+      position < 0 &&
+      anchor !== cursor
+    ) {
+      // Recheck live permission and find the page that now contains the asset.
+      // Only the user's unsaved text survives the lookup, never a cached photo.
+      seek(cursor);
+    }
+  }, [result, cursor, position, anchor]);
+
+  const previousOrder = useRef(data.photoOrder);
+  const [reordered, warn] = useState(false);
+  const order = result?.photoOrder;
+  useEffect(() => {
+    if (!order || order === previousOrder.current || busy) return;
+    previousOrder.current = order;
+    warn(true);
+    if (remote && order !== data.photoOrder) refetch({ cancelRefetch: false });
+  }, [order, remote, data.photoOrder, refetch, busy]);
+  const [jump, setJump] = useState(String(current + 1));
+  useEffect(() => setJump(String(current + 1)), [current]);
   const currentTile = useRef(null);
   const select = (index) => {
     setError(null);
@@ -98,7 +134,11 @@ export default function Gallery({
     // A shared asset may change without this individual's revision changing.
     // Refresh in place so a failed tag edit doesn't discard the open form.
     const refresh = () =>
-      Promise.all([refetch(), page > 0 && query.refetch(), refreshPhoto?.()]);
+      Promise.all([
+        refetch({ cancelRefetch: true }),
+        remote && query.refetch({ cancelRefetch: true }),
+        refreshPhoto?.({ cancelRefetch: true }),
+      ]);
     try {
       await patchDetail(
         endpoint,
@@ -172,8 +212,8 @@ export default function Gallery({
               max={pages}
               required
               name="page"
-              key={current}
-              defaultValue={current + 1}
+              value={jump}
+              onChange={(e) => setJump(e.target.value)}
               disabled={busy}
             />
           </label>
@@ -199,10 +239,20 @@ export default function Gallery({
       />
     </div>
   );
-  const alert = error && (
-    <p role="alert" className="alert alert-warning my-2">
-      {t(error)}
-    </p>
+  const alert = (
+    <>
+      {remote && <RefreshWarning query={query} />}
+      {reordered && (
+        <p role="status" className="small my-2">
+          {t("IND_GALLERY_CHANGED")}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="alert alert-warning my-2">
+          {t(error)}
+        </p>
+      )}
+    </>
   );
   return (
     <section className="individual-images" aria-label={t("IMAGES")}>
@@ -266,7 +316,8 @@ export default function Gallery({
                   type="button"
                   ref={i === position ? currentTile : undefined}
                   className="individual-image"
-                  disabled={busy || (picking && !safeUrl(photo.url))}
+                  disabled={picking && !safeUrl(photo.url)}
+                  aria-disabled={busy || undefined}
                   aria-label={label}
                   aria-pressed={
                     picking
@@ -274,7 +325,10 @@ export default function Gallery({
                       : undefined
                   }
                   onClick={() =>
-                    picking ? save(photo, { operation: "portrait" }) : select(i)
+                    !busy &&
+                    (picking
+                      ? save(photo, { operation: "portrait" })
+                      : select(i))
                   }
                 >
                   <Picture photo={photo} boxes crop />
@@ -302,7 +356,13 @@ export default function Gallery({
           busy={busy}
           save={save}
           alert={alert}
-          loading={!result && <LoadState query={query} />}
+          loading={
+            !result ? (
+              <LoadState query={query} />
+            ) : position < 0 && anchor === cursor ? (
+              t("IND_PHOTO_UNAVAILABLE")
+            ) : null
+          }
         />
       )}
     </section>
