@@ -134,12 +134,30 @@ export default function Gallery({
     if (cursor !== null) setCursor(photo.assetId);
     // A shared asset may change without this individual's revision changing.
     // Refresh in place so a failed tag edit doesn't discard the open form.
-    const refresh = () =>
-      Promise.all([
+    const refresh = async () => {
+      const [profile, gallery] = await Promise.all([
         refetch({ cancelRefetch: true }),
         remote && query.refetch({ cancelRefetch: true }),
-        refreshPhoto?.({ cancelRefetch: true }),
       ]);
+      // A moved asset needs its new authorized encounter. Refetching the
+      // obsolete pair in parallel can return 404 and discard the draft.
+      // Changes to the pair or profile scope trigger their own photo query.
+      const directory = remote ? gallery : profile;
+      if (
+        refreshPhoto &&
+        profile.isSuccess &&
+        directory.isSuccess &&
+        profile.data.version === data.version &&
+        profile.data.photoOrder === data.photoOrder &&
+        directory.data.photos.some(
+          (item) =>
+            item.assetId === photo.assetId &&
+            item.encounterId === photo.encounterId,
+        )
+      ) {
+        await refreshPhoto({ cancelRefetch: false });
+      }
+    };
     try {
       await patchDetail(
         endpoint,

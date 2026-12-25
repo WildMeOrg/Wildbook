@@ -361,42 +361,60 @@ test("an asset removed during a conflict is never restored from a thumbnail or e
   ).toBeNull();
 });
 
-test("a new encounter for the same photo can fail to load temporarily without erasing a tag", async () => {
-  const { images, profile } = show();
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Photo 1 of 25" }),
-  );
-  const modal = within(await screen.findByRole("dialog"));
-  await userEvent.click(
-    await modal.findByRole("button", { name: messages.ADD_TAG }),
-  );
-  await userEvent.type(modal.getByRole("textbox"), "Silver");
-  const read = axios.get.getMockImplementation();
-  let fail = true;
-  axios.get.mockImplementation((url, options) => {
-    if (
-      fail &&
-      options.params.section === "photo" &&
-      options.params.encounterId === "moved"
-    ) {
-      fail = false;
-      return Promise.reject({ response: { status: 503 } });
-    }
-    return read(url, options);
-  });
-  images[0] = { ...images[0], encounterId: "moved" };
-  profile.photos = images.slice(0, 24);
-  profile.version = 94;
-  axios.patch.mockRejectedValueOnce({ response: { status: 409 } });
-  await userEvent.click(dialogButton(messages.SAVE));
-  await userEvent.click(
-    await modal.findByRole("button", { name: messages.RECORD_RETRY }),
-  );
-  expect(await modal.findByRole("textbox")).toHaveValue("Silver");
-  expect(
-    modal.getByRole("link", { name: messages.IND_ENCOUNTER_LINK }),
-  ).toHaveAttribute("href", "/react/encounter?number=moved");
-});
+test.each([0, 24])(
+  "reassignment of photo %i and a temporary error on its new parent keep the tag",
+  async (index) => {
+    const { images, profile } = show();
+    if (index)
+      await userEvent.click(
+        await screen.findByRole("button", { name: messages.NEXT }),
+      );
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Photo " + (index + 1) + " of 25",
+      }),
+    );
+    const modal = within(await screen.findByRole("dialog"));
+    await userEvent.click(
+      await modal.findByRole("button", { name: messages.ADD_TAG }),
+    );
+    await userEvent.type(modal.getByRole("textbox"), "Silver");
+    const read = axios.get.getMockImplementation();
+    let fail = true;
+    const obsolete = jest.fn();
+    axios.get.mockImplementation((url, options) => {
+      if (
+        options.params.section === "photo" &&
+        options.params.encounterId !== "moved"
+      ) {
+        obsolete();
+        return Promise.reject({ response: { status: 404 } });
+      }
+      if (
+        fail &&
+        options.params.section === "photo" &&
+        options.params.encounterId === "moved"
+      ) {
+        fail = false;
+        return Promise.reject({ response: { status: 503 } });
+      }
+      return read(url, options);
+    });
+    images[index] = { ...images[index], encounterId: "moved" };
+    profile.photos = images.slice(0, 24);
+    // A change to links on another server need not advance the individual version.
+    axios.patch.mockRejectedValueOnce({ response: { status: 409 } });
+    await userEvent.click(dialogButton(messages.SAVE));
+    await userEvent.click(
+      await modal.findByRole("button", { name: messages.RECORD_RETRY }),
+    );
+    expect(await modal.findByRole("textbox")).toHaveValue("Silver");
+    expect(obsolete).not.toHaveBeenCalled();
+    expect(
+      modal.getByRole("link", { name: messages.IND_ENCOUNTER_LINK }),
+    ).toHaveAttribute("href", "/react/encounter?number=moved");
+  },
+);
 
 test("denial of a gallery page rechecks the main profile", async () => {
   show();
