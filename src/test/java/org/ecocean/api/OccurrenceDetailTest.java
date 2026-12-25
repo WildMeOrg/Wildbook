@@ -77,7 +77,7 @@ class OccurrenceDetailTest {
         when(grants.execute("owner")).thenReturn(List.of());
         try (MockedStatic<CommonConfiguration> config = mockStatic(CommonConfiguration.class);
              MockedConstruction<OpenSearch> os = mockConstruction(OpenSearch.class, (mock, ctx) ->
-                 when(mock.getRestResponse(any())).thenReturn("{\"docs\":[]}"))) {
+                 when(mock.getRestResponse(any())).thenReturn("{\"hits\":{\"hits\":[]}}"))) {
             config.when(() -> CommonConfiguration.isCatalogEditable("context0")).thenReturn(true);
             config.when(() -> CommonConfiguration.getProperty("collaborationSecurityEnabled", "context0"))
                 .thenReturn("true");

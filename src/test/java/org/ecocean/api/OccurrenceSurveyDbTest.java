@@ -1,14 +1,20 @@
 package org.ecocean.api;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
+import java.sql.DriverManager;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import javax.servlet.http.HttpServletRequest;
 
 import org.ecocean.CommonConfiguration;
+import org.ecocean.Encounter;
 import org.ecocean.Occurrence;
+import org.ecocean.OpenSearch;
 import org.ecocean.Survey;
+import org.ecocean.User;
 import org.ecocean.movement.SurveyTrack;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.shepherd.core.TestPMFUtil;
@@ -30,8 +36,8 @@ class OccurrenceSurveyDbTest {
         TestPMFUtil.closePMF(CTX);
     }
 
-    @Test void importedTrackAppearsAndMovingItPersistsBothSidesOfTheJoin() {
-        CommonConfiguration.initialize(CTX, new Properties());
+    private static Properties database(Properties site) {
+        CommonConfiguration.initialize(CTX, site);
         TestPMFUtil.closePMF(CTX);
         Properties props = new Properties();
         props.setProperty("datanucleus.ConnectionUserName", postgres.getUsername());
@@ -39,6 +45,11 @@ class OccurrenceSurveyDbTest {
         props.setProperty("datanucleus.ConnectionDriverName", postgres.getDriverClassName());
         props.setProperty("datanucleus.ConnectionURL", postgres.getJdbcUrl());
         props.setProperty("datanucleus.schema.autoCreateTables", "true");
+        return props;
+    }
+
+    @Test void importedTrackAppearsAndMovingItPersistsBothSidesOfTheJoin() {
+        Properties props = database(new Properties());
         Shepherd db = new Shepherd(CTX, props);
         try {
             db.beginDBTransaction();
@@ -91,6 +102,87 @@ class OccurrenceSurveyDbTest {
             SurveyTrack first = db.getSurveyTrack("first");
             assertFalse(first.hasOccurrence(occ));
             assertTrue(first.hasOccurrence(db.getOccurrence("staying")));
+        } finally {
+            db.rollbackAndClose();
+        }
+    }
+
+    @Test void reassignmentAndUnlinkingOnAnotherServerRevokeAccessBeforeIndexRefresh() throws Exception {
+        Properties site = new Properties();
+        site.setProperty("collaborationSecurityEnabled", "true");
+        Properties props = database(site);
+        Shepherd db = new Shepherd(CTX, props);
+        try {
+            db.beginDBTransaction();
+            Occurrence occ = new Occurrence("access-check");
+            occ.setSubmitterID("owner");
+            occ.setSkipAutoIndexing(true);
+            for (String id : List.of("transferred", "retained")) {
+                Encounter enc = new Encounter();
+                enc.setCatalogNumber(id);
+                enc.setSubmitterID("owner");
+                enc.setSkipAutoIndexing(true);
+                occ.addEncounterAndUpdateIt(enc);
+            }
+            db.getPM().makePersistent(occ);
+            assertTrue(db.commitDBTransactionWithStatus());
+        } finally {
+            db.rollbackAndClose();
+        }
+
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getUserPrincipal()).thenReturn(() -> "owner");
+        when(request.getRemoteUser()).thenReturn("owner");
+        when(request.isUserInRole("researcher")).thenReturn(true);
+        when(request.getParameter("number")).thenReturn("access-check");
+        User viewer = mock(User.class);
+        when(viewer.getUsername()).thenReturn("owner");
+
+        // Keep the PMF warm. Do not advance either modification timestamp.
+        try (var connection = DriverManager.getConnection(postgres.getJdbcUrl(),
+                postgres.getUsername(), postgres.getPassword());
+            var update = connection.createStatement();
+            var config = mockStatic(CommonConfiguration.class, CALLS_REAL_METHODS);
+            var search = mockConstruction(OpenSearch.class, (mock, ctx) ->
+                when(mock.getRestResponse(any())).thenReturn("{\"hits\":{\"hits\":[]}}"))) {
+            config.when(() -> CommonConfiguration.loadProps(request)).thenReturn(site);
+            JSONObject full = process(props, request, viewer, null);
+            assertEquals(2, full.getJSONArray("encounters").length());
+            assertFalse(full.getBoolean("partial"));
+            assertEquals(1, update.executeUpdate("UPDATE \"ENCOUNTER\" SET \"SUBMITTERID\" = 'other' " +
+                "WHERE \"CATALOGNUMBER\" = 'transferred'"));
+            JSONObject partial = process(props, request, viewer, null);
+            assertTrue(partial.getBoolean("partial"));
+            assertEquals(1, partial.getJSONArray("encounters").length());
+            assertEquals("retained", partial.getJSONArray("encounters").getJSONObject(0).getString("id"));
+            JSONObject edit = new JSONObject().put("version", full.getLong("version")).put("operation", "survey");
+            assertEquals(403, process(props, request, viewer, edit).getInt("statusCode"));
+
+            // A location role grants access independently of ownership.
+            when(request.isUserInRole("covered-site")).thenReturn(true);
+            assertEquals(1, update.executeUpdate("UPDATE \"ENCOUNTER\" SET \"LOCATIONID\" = 'covered-site' " +
+                "WHERE \"CATALOGNUMBER\" = 'transferred'"));
+            assertFalse(process(props, request, viewer, null).getBoolean("partial"));
+            assertEquals(1, update.executeUpdate("UPDATE \"ENCOUNTER\" SET \"LOCATIONID\" = NULL " +
+                "WHERE \"CATALOGNUMBER\" = 'transferred'"));
+            assertTrue(process(props, request, viewer, null).getBoolean("partial"));
+
+            assertEquals(1, update.executeUpdate("DELETE FROM \"OCCURRENCE_ENCOUNTERS\" " +
+                "WHERE \"OCCURRENCEID_OID\" = 'access-check' AND \"CATALOGNUMBER_EID\" = 'retained'"));
+            JSONObject overview = process(props, request, viewer, null);
+            assertEquals(0, overview.getJSONArray("encounters").length());
+            assertFalse(overview.getBoolean("editable"));
+            assertEquals(1, update.executeUpdate("UPDATE \"OCCURRENCE\" SET \"SUBMITTERID\" = 'other' " +
+                "WHERE \"OCCURRENCEID\" = 'access-check'"));
+            assertEquals(403, process(props, request, viewer, null).getInt("statusCode"));
+        }
+    }
+
+    private static JSONObject process(Properties props, HttpServletRequest request, User viewer, JSONObject edit) {
+        Shepherd db = new Shepherd(CTX, props);
+        try {
+            db.beginDBTransaction();
+            return new OccurrenceDetail().process(request, db, viewer, edit);
         } finally {
             db.rollbackAndClose();
         }

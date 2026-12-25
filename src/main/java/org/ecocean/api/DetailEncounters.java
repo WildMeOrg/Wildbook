@@ -3,7 +3,6 @@ package org.ecocean.api;
 import java.io.IOException;
 import java.net.URL;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -28,10 +27,11 @@ final class DetailEncounters {
     private static final int BATCH_SIZE = 250;
     private static final String ROW_FIELDS =
         "sex,verbatimLocality,lifeStage,taxonomy,otherCatalogNumbers,behavior,haplotype," +
-        "numberMediaAssets,mediaAssetKeywords,tissueSampleIds,measurements";
-    private static final String PHOTO_FIELDS = ",mediaAssets.url,mediaAssets.mimeTypeMajor";
+        "numberMediaAssets,tissueSampleIds,measurements";
+    static final String MEDIA_TYPES = "mediaAssets.id,mediaAssets.mimeTypeMajor";
+    private static final String PHOTO_FIELDS = ",mediaAssetKeywords,mediaAssets.url,mediaAssets.mimeTypeMajor";
 
-    /** Multi-get avoids result-window limits and never uses indexed ACLs or parent membership. */
+    /** Search by live IDs in bounded batches. Each batch fits in a single result window. */
     static Map<String, JSONObject> indexed(List<Encounter> visible, String fields) {
         Map<String, JSONObject> result = new HashMap<>();
         if (visible.isEmpty()) return result;
@@ -40,22 +40,30 @@ final class DetailEncounters {
             for (int start = 0; start < visible.size(); start += BATCH_SIZE) {
                 List<Encounter> batch = visible.subList(start,
                     Math.min(start + BATCH_SIZE, visible.size()));
+                Map<String, Encounter> wanted = new HashMap<>();
                 JSONArray ids = new JSONArray();
-                for (Encounter enc : batch) ids.put(enc.getId());
-                Request request = new Request("POST", "encounter/_mget");
+                for (Encounter enc : batch) {
+                    wanted.put(enc.getId(), enc);
+                    ids.put(enc.getId());
+                }
+                Request request = new Request("POST", "encounter/_search");
                 request.addParameter("_source_includes",
                     "id,version,assignedUsername,individualId,occurrenceId,locationId," + fields);
-                request.setJsonEntity(new JSONObject().put("ids", ids).toString());
+                // Fetch many documents together in index order. Skip scoring and total counts.
+                // Unrefreshed index writes fall back to the database via current() below.
+                JSONObject onlyIds = new JSONObject().put("ids", new JSONObject().put("values", ids));
+                request.setJsonEntity(new JSONObject().put("size", ids.length()).put("sort", "_doc")
+                    .put("track_total_hits", false).put("query", onlyIds).toString());
                 request.setOptions(RequestOptions.DEFAULT.toBuilder().setRequestConfig(
                     RequestConfig.custom().setConnectionRequestTimeout(1500)
                         .setConnectTimeout(1500).setSocketTimeout(3000).build()));
-                JSONArray docs = new JSONObject(search.getRestResponse(request)).getJSONArray("docs");
-                // _mget preserves request order. Verify identities as well as versions.
-                for (int i = 0; i < batch.size(); i++) {
-                    Encounter enc = batch.get(i);
-                    JSONObject hit = docs.optJSONObject(i);
-                    if (hit == null || !hit.optBoolean("found") ||
-                        !enc.getId().equals(hit.optString("_id"))) continue;
+                JSONArray hits = new JSONObject(search.getRestResponse(request))
+                    .getJSONObject("hits").getJSONArray("hits");
+                for (int i = 0; i < hits.length(); i++) {
+                    JSONObject hit = hits.optJSONObject(i);
+                    if (hit == null) continue;
+                    Encounter enc = wanted.get(hit.optString("_id", null));
+                    if (enc == null) continue; // Never accept a hit outside this authorized batch.
                     JSONObject source = hit.optJSONObject("_source");
                     if (current(enc, source)) result.put(enc.getId(), source);
                 }
@@ -82,7 +90,8 @@ final class DetailEncounters {
     }
 
     static Map<String, JSONObject> indexedRows(List<Encounter> visible, boolean profile) {
-        return indexed(visible, profile ? ROW_FIELDS : ROW_FIELDS + PHOTO_FIELDS);
+        return indexed(visible, ROW_FIELDS + (profile ?
+            ",locationGeoPoint,livingStatus,distinguishingScar," + MEDIA_TYPES : PHOTO_FIELDS));
     }
 
     static JSONObject row(Encounter enc, JSONObject source, boolean anonymous) {
@@ -135,21 +144,15 @@ final class DetailEncounters {
         Shepherd db, HttpServletRequest request, boolean profile) {
         if (!profile && (request == null || !request.isUserInRole("researcher")))
             return new JSONArray();
-        List<Encounter> candidates = new ArrayList<>(visible);
-        candidates.sort(Comparator.comparing(e -> !mayHaveProfilePhoto(sources.get(e.getId()))));
         List<JSONObject> featured = new ArrayList<>();
         List<JSONObject> others = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        int limit = profile ? 5 : Integer.MAX_VALUE;
-        for (Encounter enc : candidates) {
+        for (Encounter enc : visible) {
             JSONObject doc = sources.get(enc.getId());
-            boolean checkKeywords = mayHaveProfilePhoto(doc);
-            if (featured.size() >= limit ||
-                (!checkKeywords && featured.size() + others.size() >= limit)) break;
             if (doc != null && doc.optInt("numberMediaAssets", -1) == 0) continue;
             // Only the researcher-only sighting gallery uses indexed master URLs. The profile
             // gallery needs mid-size assets and per-image ProfilePhoto / NoProfilePhoto rules.
-            if (!profile && !checkKeywords && completeImages(doc)) {
+            if (!profile && !mayHaveProfilePhoto(doc) && completeImages(doc)) {
                 JSONArray media = doc.getJSONArray("mediaAssets");
                 for (int i = 0; i < media.length(); i++) {
                     JSONObject asset = media.optJSONObject(i);
@@ -166,7 +169,6 @@ final class DetailEncounters {
                 if (Util.stringExists(type) && !"image".equals(type)) continue;
                 boolean preferred = asset.hasKeyword("ProfilePhoto");
                 if (profile && asset.hasKeyword("NoProfilePhoto")) continue;
-                if (!preferred && others.size() >= limit) continue;
                 try {
                     URL url = asset.safeURL(db, request, profile ? "mid" : null);
                     if (url != null)
@@ -174,10 +176,9 @@ final class DetailEncounters {
                 } catch (RuntimeException missingAsset) {
                     // Some historical assets no longer have a resolvable store or parent.
                 }
-                if (featured.size() >= limit) break;
             }
         }
-        featured.addAll(others.subList(0, Math.min(others.size(), limit - featured.size())));
+        featured.addAll(others);
         return new JSONArray(featured);
     }
 

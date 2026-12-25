@@ -9,6 +9,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import javax.jdo.JDOHelper;
+import javax.jdo.Query;
 import javax.servlet.http.HttpServletRequest;
 
 import org.ecocean.CommonConfiguration;
@@ -41,6 +43,7 @@ final class OccurrenceDetail extends RecordDetail {
         Occurrence occ = db.getOccurrence(number.trim());
         if (occ == null) return status(404);
         if (edit != null) db.getPM().refresh(occ);
+        if (!verifyMembers(db, occ)) return status(409);
         RecordGrants grants = new RecordGrants(request, db, viewer);
         // A sighting owner or an accessible encounter grants access to the
         // overview. A blank owner on an import must not expose private members.
@@ -105,6 +108,62 @@ final class OccurrenceDetail extends RecordDetail {
         }
         result.put("properties", properties);
         return addEncounters(result, visible, partial, occ, request, db, viewer);
+    }
+
+    // Other servers can change the join or reassign an encounter without invalidating
+    // DataNucleus's shared cache. Check the sighting and its members in one scalar
+    // query before deciding which records to request from OpenSearch or allow edits to.
+    private static boolean verifyMembers(Shepherd db, Occurrence occ) {
+        if (!JDOHelper.isPersistent(occ)) return true;
+        Map<String, Object[]> members = new LinkedHashMap<>();
+        Query query = db.getPM().newQuery("javax.jdo.query.SQL",
+            "SELECT o.\"SUBMITTERID\", o.\"MODIFIED\", e.\"CATALOGNUMBER\", " +
+            "e.\"SUBMITTERID\" AS enc_owner, e.\"MODIFIED\" AS enc_modified, e.\"LOCATIONID\", " +
+            "e.\"OCCURRENCEID\", m.\"CATALOGNUMBER_EID\" FROM \"OCCURRENCE\" o " +
+            "LEFT JOIN \"OCCURRENCE_ENCOUNTERS\" m ON m.\"OCCURRENCEID_OID\" = o.\"OCCURRENCEID\" " +
+            "LEFT JOIN \"ENCOUNTER\" e ON e.\"CATALOGNUMBER\" = m.\"CATALOGNUMBER_EID\" " +
+            "WHERE o.\"OCCURRENCEID\" = ?");
+        try {
+            for (Object[] row : (List<Object[]>)query.execute(occ.getId())) {
+                if (row[2] == null && row[7] != null) return false; // Dangling link.
+                members.put((String)row[2], row);
+            }
+        } finally {
+            query.closeAll();
+        }
+        if (members.isEmpty()) return false; // Sighting removed during this request.
+        Object[] parent = members.values().iterator().next();
+        members.remove(null); // An empty sighting still has an owner and revision.
+        if (!matches(occ, parent, members.keySet())) {
+            db.getPM().refresh(occ);
+            if (!matches(occ, parent, members.keySet())) return false;
+        }
+        if (occ.getEncounters() == null) return true;
+        for (Encounter enc : occ.getEncounters()) {
+            if (enc == null) return false;
+            Object[] row = members.get(enc.getId());
+            if (!matches(enc, row)) {
+                db.getPM().refresh(enc);
+                if (!matches(enc, row)) return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean matches(Occurrence occ, Object[] parent, Set<String> members) {
+        if (!Objects.equals(occ.getSubmitterID(), parent[0]) ||
+            !Objects.equals(occ.getDWCDateLastModified(), parent[1])) return false;
+        Set<String> ids = new LinkedHashSet<>();
+        if (occ.getEncounters() != null)
+            for (Encounter enc : occ.getEncounters()) if (enc != null) ids.add(enc.getId());
+        return ids.equals(members);
+    }
+
+    private static boolean matches(Encounter enc, Object[] row) {
+        return row != null && Objects.equals(enc.getSubmitterID(), row[3]) &&
+            Objects.equals(enc.getDWCDateLastModified(), row[4]) &&
+            Objects.equals(enc.getLocationID(), row[5]) &&
+            Objects.equals(enc.getOccurrenceID(), row[6]);
     }
 
     private JSONObject addEncounters(JSONObject result, List<Encounter> visible, boolean partial,
