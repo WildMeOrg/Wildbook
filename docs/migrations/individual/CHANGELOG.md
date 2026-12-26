@@ -2,7 +2,9 @@
 
 ## 2026-12-26 · Choosing the other individual in a relationship
 
-In **Social → Social relationships → Table → Add**, type at least two characters of a catalog name, nickname or ID. Select a result by clicking it or using the arrow keys and Enter. The list shows the catalog name and matching alias above the stored ID. Check the names in **Direction** before saving.
+In **Social → Social relationships → Table → Add**, search by catalog name, nickname or ID. One character searches for an exact match. Two or more also find partial matches. Select a result by clicking it or using the arrow keys and Enter. The list shows the name, matching alias and species above the stored ID. After selecting, check the names in **Direction** before saving.
+
+The header and the relationship search rank partial names ahead of incidental matches in stored IDs. Both return up to ten results and indicate when search is unavailable. Refine the name if the animal is missing from the list.
 
 Typing a name and leaving the field no longer submits that text as an ID. To link an individual missing from search, choose **Enter exact ID** and paste the `id` value from the other profile’s URL. You still need edit access to both individuals.
 

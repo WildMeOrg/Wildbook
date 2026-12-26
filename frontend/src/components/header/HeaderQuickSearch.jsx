@@ -8,7 +8,8 @@ export default function HeaderQuickSearch() {
   const [search, setSearch] = useState("");
   const [showDropdown, setShowDropdown] = useState(false);
 
-  const { searchResults, loading } = usePostHeaderQuickSearch(search);
+  const { searchResults, loading, error, retry } =
+    usePostHeaderQuickSearch(search);
 
   const handleInputChange = (e) => {
     setSearch(e.target.value);
@@ -28,7 +29,10 @@ export default function HeaderQuickSearch() {
             placeholder="Search Individuals"
             value={search}
             onChange={handleInputChange}
-            onFocus={() => setShowDropdown(true)}
+            onFocus={() => {
+              if (error) retry();
+              setShowDropdown(true);
+            }}
             style={{
               height: "35px",
               width: "150px",
@@ -84,9 +88,11 @@ export default function HeaderQuickSearch() {
             </Dropdown.Item>
           )}
           {!loading && searchResults.length === 0 && search.trim() !== "" && (
-            <Dropdown.Item>
-              <FormattedMessage id="NO_MATCHING_RESULTS" />
-            </Dropdown.Item>
+            <Dropdown.ItemText role="status">
+              <FormattedMessage
+                id={error ? "IND_SEARCH_FAILED" : "NO_MATCHING_RESULTS"}
+              />
+            </Dropdown.ItemText>
           )}
           {!loading &&
             searchResults.map((result, index) => {

@@ -56,6 +56,25 @@ describe("usePostHeaderQuickSearch", () => {
     expect(result.current.error).toBe(true);
   });
 
+  test("a catalog fragment outranks incidental UUID and encounter fragments", async () => {
+    axios.post.mockResolvedValue({ data: { hits: [] } });
+    renderHook(() => usePostHeaderQuickSearch("002"));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    const { should } = axios.post.mock.calls[0][1].query.bool;
+    const score = (field, value) =>
+      should.find((c) => c.wildcard?.[field]?.value === value).wildcard[field]
+        .boost;
+    const name = score("names", "*002*");
+    expect(name).toBeGreaterThan(
+      score("id", "002*") +
+        score("id", "*002*") +
+        score("encounterIds", "*002*"),
+    );
+    expect(score("id", "002")).toBeGreaterThan(name);
+  });
+
   test("late responses never replace current suggestions or refill a cleared search", async () => {
     jest.useFakeTimers();
     try {
