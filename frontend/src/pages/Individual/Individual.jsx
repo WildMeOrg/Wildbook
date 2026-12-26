@@ -262,16 +262,20 @@ function Animal({ data, refetch }) {
   const [dialog, open] = useState(null);
   const [expanded, expand] = useState(false);
   const [picking, pick] = useState(false);
-  const [page, setPage] = useState("encounters");
-  const [encounters, showEncounters] = useState(
-    data.photoCount || data.photos.length ? "gallery" : "table",
-  );
+  // Honor bookmarks on the first render to avoid fetching companions for an unseen table.
+  const hash = location.hash.slice(1).toLowerCase();
+  const [kind, mode] = socialAnchors.get(hash) || [];
+  const socialLink = kind && (kind === "together" || !data.anonymous);
+  const mapLink = hash === "individualmap" && !data.anonymous;
+  const [page, setPage] = useState(socialLink ? "social" : "encounters");
+  const [encounters, showEncounters] = useState(mapLink ? "map" : "table");
   const [social, showSocial] = useState(
-    data.anonymous ? "together" : "relationships",
+    socialLink ? kind : data.anonymous ? "together" : "relationships",
   );
   const [modes, setModes] = useState({
     relationships: "diagram",
     together: "diagram",
+    ...(socialLink && { [kind]: mode }),
   });
   const openEdit = (action) => {
     setRevoked(false);
@@ -279,15 +283,13 @@ function Animal({ data, refetch }) {
   };
   const editName = params.get("edit");
   useEffect(() => {
-    const hash = location.hash.slice(1).toLowerCase();
-    const [kind, mode] = socialAnchors.get(hash) || [];
-    if (kind && (kind === "together" || !data.anonymous)) {
+    if (socialLink) {
       setPage("social");
       showSocial(kind);
-      setModes((m) => ({ ...m, [kind]: mode }));
+      setModes((m) => (m[kind] === mode ? m : { ...m, [kind]: mode }));
       open(null);
       pick(false);
-    } else if (hash === "individualmap" && !data.anonymous) {
+    } else if (mapLink) {
       setPage("encounters");
       showEncounters("map");
       open(null);
@@ -315,7 +317,11 @@ function Animal({ data, refetch }) {
       return () => cancelAnimationFrame(frame);
     }
   }, [
-    location.hash,
+    hash,
+    socialLink,
+    kind,
+    mode,
+    mapLink,
     editName,
     data.anonymous,
     data.showSamples,

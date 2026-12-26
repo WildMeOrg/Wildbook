@@ -31,7 +31,7 @@ The `feat/react-individual` branch redirects `/individuals.jsp?id=<individual-id
 
 ### Individual page and [Figma prototype](https://www.figma.com/proto/JGtPrpc2AAdElo1GqXnaPH/WB---Individuals-Details-Page?node-id=1-11)
 
-The **Encounters** tab opens a four-column gallery when the individual has eligible photos. It opens the table otherwise. The gallery, table and map share a portrait and details sidebar. The clock button opens history and comments. The sidebar also links to names, samples, observations and collaborating researchers. On phones, the sidebar collapses above the content.
+The **Encounters** tab opens the table by default, including for individuals with photos. Select the image icon (**Gallery View**) to browse photos. Saved Map and Social links open those views directly. The gallery, table and map share a profile photo and details sidebar. The clock button opens history and comments. The sidebar also links to names, samples, observations and collaborating researchers. On phones, the sidebar collapses above the content.
 
 **Social** has three sections. Social relationships and co-occurrences each have a diagram and a sortable, searchable table. Group memberships have their own editable table. The prototype does not specify this layout. The sections follow the records and controls on the classic Flukebook page. Select any animal in the relationship diagram to inspect its recorded roles and follow its connections one individual at a time. A breadcrumb returns to any previous individual. Both diagrams support paging, zoom and a legend. On a large network, search across all matching individuals.
 

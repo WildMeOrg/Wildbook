@@ -552,6 +552,14 @@ test("changing a chosen partner never submits the previous ID", async () => {
   );
 });
 
+test("a map bookmark skips the encounter table's companion request", async () => {
+  show("?id=isla#individualMap");
+  expect(await screen.findByRole("button", { name: "0, 179" })).toBeVisible();
+  expect(
+    axios.get.mock.calls.map(([, req]) => req.params.section),
+  ).not.toContain("companions");
+});
+
 test("map selects the encounters at a point and retains zero coordinates", async () => {
   show();
   await click("Map");
@@ -690,6 +698,7 @@ test("a group bookmark opens an editable membership table without requesting rel
   const sections = axios.get.mock.calls.map(([, req]) => req.params.section);
   expect(sections).toContain("memberships");
   expect(sections).not.toContain("network");
+  expect(sections).not.toContain("companions");
   fireEvent.click(screen.getByRole("button", { name: "Edit South" }));
   const modal = within(await screen.findByRole("dialog"));
   expect(modal.getByLabelText(messages.FILTER_SOCIAL_UNIT)).toHaveValue(

@@ -107,6 +107,28 @@ const dialogButton = (name) =>
 const overlay = (container, selector) => container.querySelector(selector);
 beforeEach(() => jest.resetAllMocks());
 
+test("opens the encounter table even with photos and can enter the profile photo picker", async () => {
+  show(25, 1, { encounters: [{ id: "e&0", date: "2025-02" }] });
+  expect(
+    await screen.findByRole("tab", { name: messages.ENCOUNTERS }),
+  ).toHaveAttribute("aria-selected", "true");
+  expect(button(messages.IND_TABLE)).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("link", { name: "e&0" })).toHaveAttribute(
+    "href",
+    "/react/encounter?number=e%260",
+  );
+  expect(button("Profile photo of Isla")).toBeVisible();
+  expect(button(messages.GALLERY_VIEW)).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  expect(screen.queryByRole("button", { name: "Photo 1 of 25" })).toBeNull();
+
+  await userEvent.click(button(messages.IND_CHOOSE_PORTRAIT));
+  expect(button(messages.GALLERY_VIEW)).toHaveAttribute("aria-pressed", "true");
+  expect(button("Photo 1 of 25")).toBeVisible();
+});
+
 test("opens the off-page profile photo from Social and returns to the same tab and button", async () => {
   show(25, 24);
   const tab = await screen.findByRole("tab", { name: messages.FILTER_SOCIAL });
@@ -233,8 +255,16 @@ test("outline and side are local viewing controls, and latest encounter uses rec
   expect(axios.patch).not.toHaveBeenCalled();
 });
 
+async function showGallery(total) {
+  const state = show(total);
+  await userEvent.click(
+    await screen.findByRole("button", { name: messages.GALLERY_VIEW }),
+  );
+  return state;
+}
+
 test("gallery starts with all 24 thumbnails, hides read-only controls, and lazily opens the viewer", async () => {
-  show();
+  await showGallery();
   const first = await screen.findByRole("button", { name: "Photo 1 of 25" });
   expect(axios.get).toHaveBeenCalledTimes(1);
   expect(overlay(first, "svg")).toHaveAttribute(
@@ -309,7 +339,7 @@ test("gallery starts with all 24 thumbnails, hides read-only controls, and lazil
 });
 
 test("arrow keys traverse a page boundary in both directions and preserve the selected tile on close", async () => {
-  show();
+  await showGallery();
   await userEvent.click(
     await screen.findByRole("button", { name: "Photo 24 of 25" }),
   );
@@ -340,7 +370,7 @@ test("arrow keys traverse a page boundary in both directions and preserve the se
 });
 
 test("a conflicting tag edit refreshes the asset and preserves the draft, even if the individual version did not change", async () => {
-  const { images, details } = show();
+  const { images, details } = await showGallery();
   await userEvent.click(
     await screen.findByRole("button", { name: "Photo 1 of 25" }),
   );
@@ -383,7 +413,7 @@ test("a conflicting tag edit refreshes the asset and preserves the draft, even i
 });
 
 test("stars are asset-wide and profile selection has its own operation, including automatic selection", async () => {
-  show();
+  await showGallery();
   axios.patch.mockResolvedValue({ data: { success: true } });
   const tile = await screen.findByRole("button", { name: "Photo 1 of 25" });
   await userEvent.click(
@@ -414,7 +444,7 @@ test("stars are asset-wide and profile selection has its own operation, includin
 });
 
 test("a long photo history can jump directly to the final page without fetching intervening pages", async () => {
-  show(695);
+  await showGallery(695);
   const input = await screen.findByRole("spinbutton", { name: messages.PAGE });
   await userEvent.clear(input);
   await userEvent.type(input, "29");
@@ -430,7 +460,7 @@ test("a long photo history can jump directly to the final page without fetching 
 });
 
 test("a conflict can move the open photo onto another page without losing the tag", async () => {
-  const { images, profile } = show();
+  const { images, profile } = await showGallery();
   await userEvent.click(
     await screen.findByRole("button", { name: "Photo 24 of 25" }),
   );
@@ -473,7 +503,7 @@ test("a conflict can move the open photo onto another page without losing the ta
 });
 
 test("an asset removed during a conflict is never restored from a thumbnail or edited through a replacement", async () => {
-  const { images, profile } = show();
+  const { images, profile } = await showGallery();
   await userEvent.click(
     await screen.findByRole("button", { name: "Photo 1 of 25" }),
   );
@@ -498,7 +528,7 @@ test("an asset removed during a conflict is never restored from a thumbnail or e
 test.each([0, 24])(
   "reassignment of photo %i and a temporary error on its new parent keep the tag",
   async (index) => {
-    const { images, profile } = show();
+    const { images, profile } = await showGallery();
     if (index)
       await userEvent.click(
         await screen.findByRole("button", { name: messages.NEXT }),
@@ -551,7 +581,7 @@ test.each([0, 24])(
 );
 
 test("denial of a gallery page rechecks the main profile", async () => {
-  show();
+  await showGallery();
   await screen.findByRole("button", { name: "Photo 1 of 25" });
   axios.get.mockRejectedValue({ response: { status: 403 } });
   await userEvent.click(button(messages.NEXT));
@@ -562,7 +592,7 @@ test("denial of a gallery page rechecks the main profile", async () => {
 });
 
 test("after a committed tag and a failed profile read the viewer can refresh without saving twice", async () => {
-  const { images, profile, details } = show();
+  const { images, profile, details } = await showGallery();
   await userEvent.click(
     await screen.findByRole("button", { name: "Photo 1 of 25" }),
   );
@@ -586,7 +616,7 @@ test("after a committed tag and a failed profile read the viewer can refresh wit
 });
 
 test("a gallery retry loads another editor's tags without losing the draft on page two", async () => {
-  const { images, details } = show();
+  const { images, details } = await showGallery();
   await userEvent.click(
     await screen.findByRole("button", { name: messages.NEXT }),
   );
