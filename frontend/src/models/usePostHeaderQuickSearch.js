@@ -9,9 +9,12 @@ function rankedMatches(text, exactOnly) {
   const wildcard = (field, value, boost) => ({
     wildcard: { [field]: { value, case_insensitive: true, boost } },
   });
+  // Many animals can share a name that happens to be another animal's ID.
+  // Score exact names independently of their frequency in the index. Keep
+  // the exact ID ahead of even the sum of all other boosts (176).
   const exact = [
-    wildcard("id", literal, 100),
-    { term: { names: { value: name, boost: 80 } } },
+    wildcard("id", literal, 200),
+    { constant_score: { filter: { term: { names: name } }, boost: 80 } },
   ];
   if (exactOnly) return exact;
 

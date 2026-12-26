@@ -85,7 +85,7 @@ describe("HeaderQuickSearch Component", () => {
     expect(screen.getByText("Mammal")).toBeInTheDocument();
   });
 
-  test("shows a search failure and retries on refocus", () => {
+  test("shows a search failure and retries on refocus or click", () => {
     const retry = jest.fn();
     usePostHeaderQuickSearch.mockReturnValue({
       searchResults: [],
@@ -101,7 +101,9 @@ describe("HeaderQuickSearch Component", () => {
     fireEvent.change(input, { target: { value: "00000002" } });
     fireEvent.focus(input);
     expect(screen.getByRole("status")).toHaveTextContent("IND_SEARCH_FAILED");
-    expect(retry).toHaveBeenCalled();
+    expect(retry).toHaveBeenCalledTimes(1);
+    fireEvent.click(input);
+    expect(retry).toHaveBeenCalledTimes(2);
   });
 
   test("opens new tab on search result click", async () => {

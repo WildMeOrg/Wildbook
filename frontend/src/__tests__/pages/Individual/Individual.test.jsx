@@ -425,7 +425,7 @@ test("00000003 can find 00000002 by catalog number and select its UUID with the 
   expect(option).toHaveTextContent(id);
   expect(option).toHaveTextContent("Orcinus orca");
   expect(axios.post.mock.calls[0][1].query.bool.should).toContainEqual({
-    term: { names: { value: "00000002", boost: 80 } },
+    constant_score: { filter: { term: { names: "00000002" } }, boost: 80 },
   });
   expect(axios.post.mock.calls[0][1].query.bool.must_not).toEqual({
     term: { id: animal.id },
@@ -534,8 +534,8 @@ test("changing a chosen partner never submits the previous ID", async () => {
   expect(direction).toHaveDisplayValue("Isla ← Other individual");
   await userEvent.click(await form.findByRole("option", { name: /animal-3/ }));
   expect(axios.post.mock.calls[1][1].query.bool.should).toEqual([
-    { wildcard: { id: { value: "Q", case_insensitive: true, boost: 100 } } },
-    { term: { names: { value: "q", boost: 80 } } },
+    { wildcard: { id: { value: "Q", case_insensitive: true, boost: 200 } } },
+    { constant_score: { filter: { term: { names: "q" } }, boost: 80 } },
   ]);
   expect(direction).toHaveDisplayValue("Isla ← Q");
   expect(search.form.checkValidity()).toBe(true);

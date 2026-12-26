@@ -33,6 +33,7 @@ export default function HeaderQuickSearch() {
               if (error) retry();
               setShowDropdown(true);
             }}
+            onClick={error ? retry : undefined}
             style={{
               height: "35px",
               width: "150px",

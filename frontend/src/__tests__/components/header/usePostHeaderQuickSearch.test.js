@@ -66,13 +66,19 @@ describe("usePostHeaderQuickSearch", () => {
     const score = (field, value) =>
       should.find((c) => c.wildcard?.[field]?.value === value).wildcard[field]
         .boost;
-    const name = score("names", "*002*");
-    expect(name).toBeGreaterThan(
+    const fragments =
       score("id", "002*") +
-        score("id", "*002*") +
-        score("encounterIds", "*002*"),
+      score("id", "*002*") +
+      score("encounterIds", "*002*");
+    const partialName = score("names", "*002*");
+    const prefix = should.find((c) => c.prefix?.names).prefix.names.boost;
+    const exactName = should.find(
+      (c) => c.constant_score?.filter.term.names === "002",
+    ).constant_score.boost;
+    expect(partialName).toBeGreaterThan(fragments);
+    expect(score("id", "002")).toBeGreaterThan(
+      exactName + prefix + partialName + fragments,
     );
-    expect(score("id", "002")).toBeGreaterThan(name);
   });
 
   test("late responses never replace current suggestions or refill a cleared search", async () => {
