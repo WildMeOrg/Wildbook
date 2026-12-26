@@ -1762,9 +1762,11 @@ public class Shepherd {
 
         try {
             query = pm.newQuery(
-                "SELECT FROM org.ecocean.Project WHERE encounters.contains(enc) && enc.catalogNumber=='"
-                + enc.getID() + "'");
-            Collection c = (Collection)(query.execute());
+                "SELECT FROM org.ecocean.Project WHERE encounters.contains(enc) && "
+                + "enc.catalogNumber == :encId");
+            // not cached: see AssetStore.findAllChildren
+            query.addExtension("datanucleus.query.compilation.cached", "false");
+            Collection c = (Collection)(query.execute(enc.getID()));
             Iterator it = c.iterator();
             while (it.hasNext()) {
                 if (projects == null) {
