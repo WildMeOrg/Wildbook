@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { encounterUrl, safeUrl, useLabels } from "../RecordDetail/RecordLayout";
 import { year } from "./EncounterHistory";
+import Gallery from "./Gallery";
 import { Picture } from "./ImageViewer";
 import { photoPosition, portraitFrame } from "./photoFraming";
 import { alternateNames } from "./Profile";
@@ -57,7 +58,7 @@ function Portrait({
   );
 }
 
-function Identity({ data, name, open, featured }) {
+function Identity({ data, name, open, featured, namesButton }) {
   const t = useLabels();
   const aliases = alternateNames(data);
   const nickname =
@@ -77,6 +78,7 @@ function Identity({ data, name, open, featured }) {
         {t(aliases.length ? "ALTERNATE_ID" : "INDIVIDUAL_ID")}
         {" · "}
         <button
+          ref={namesButton}
           type="button"
           className="individual-link"
           onClick={() => open("names")}
@@ -119,13 +121,23 @@ function LatestEncounter({ data }) {
 
 // A tall portrait shares a column with Details so the table and diagrams
 // can start near the top. Keep the active tab and sidebar mounted on flips.
-export default function ProfileLayout({ data, open, pick, view, children }) {
+export default function ProfileLayout({
+  data,
+  open,
+  pick,
+  endpoint,
+  refetch,
+  children,
+}) {
   const t = useLabels();
   const name = data.displayName || data.id;
   const photo = data.portrait;
   const src = safeUrl(photo?.url);
   const fullPhoto = useRef(null);
-  const focusFull = () => fullPhoto.current?.focus();
+  const namesButton = useRef(null);
+  // All eligible photos can disappear during a permission recheck.
+  const focusFull = () => (fullPhoto.current || namesButton.current)?.focus();
+  const [viewing, view] = useState(null);
   const [image, loaded] = useState(null);
   const [marked, mark] = useState(null);
   const [right, move] = useState(false);
@@ -137,7 +149,8 @@ export default function ProfileLayout({ data, open, pick, view, children }) {
       : null;
   const tall = framing?.shape === "tall";
   const outlined = framing?.canOutline && marked === photo.assetId;
-  const show = () => view(photo.assetId);
+  const show = ({ currentTarget }) =>
+    view({ id: photo.assetId, opener: currentTarget });
   const picture = framing && (
     <Portrait
       key={src}
@@ -160,7 +173,13 @@ export default function ProfileLayout({ data, open, pick, view, children }) {
     >
       <header className="individual-header">
         <div className="individual-overview">
-          <Identity name={name} data={data} featured={hasPhoto} open={open} />
+          <Identity
+            name={name}
+            data={data}
+            featured={hasPhoto}
+            open={open}
+            namesButton={namesButton}
+          />
           <LatestEncounter data={data} />
           <div className="individual-photo-actions">
             {hasPhoto && (
@@ -233,6 +252,20 @@ export default function ProfileLayout({ data, open, pick, view, children }) {
         {picture}
       </header>
       {children}
+      {viewing && (
+        <Gallery
+          endpoint={endpoint}
+          data={data}
+          refetch={refetch}
+          initialPhoto={viewing.id}
+          onCloseViewer={() => {
+            view(null);
+            // Bootstrap restores focus unless the preview failed or changed
+            // behind the viewer and its button no longer exists.
+            if (!viewing.opener.isConnected) requestAnimationFrame(focusFull);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -252,6 +285,7 @@ ProfileLayout.propTypes = {
   }).isRequired,
   open: PropTypes.func.isRequired,
   pick: PropTypes.func.isRequired,
-  view: PropTypes.func.isRequired,
+  endpoint: PropTypes.string.isRequired,
+  refetch: PropTypes.func.isRequired,
   children: PropTypes.node,
 };

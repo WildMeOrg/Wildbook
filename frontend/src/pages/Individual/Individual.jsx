@@ -261,7 +261,6 @@ function Animal({ data, refetch }) {
   }, [draft, valid]);
   const [dialog, open] = useState(null);
   const [expanded, expand] = useState(false);
-  const [viewing, view] = useState(null);
   const [picking, pick] = useState(false);
   const [page, setPage] = useState("encounters");
   const [encounters, showEncounters] = useState(
@@ -352,7 +351,8 @@ function Animal({ data, refetch }) {
           <ProfileLayout
             data={data}
             open={open}
-            view={view}
+            refetch={refetch}
+            endpoint={endpoint}
             pick={() => {
               setPage("encounters");
               showEncounters("gallery");
@@ -457,15 +457,6 @@ function Animal({ data, refetch }) {
           </ProfileLayout>
         </Tab.Container>
       </article>
-      {viewing != null && (
-        <Gallery
-          endpoint={endpoint}
-          data={data}
-          refetch={refetch}
-          initialPhoto={viewing}
-          onCloseViewer={() => view(null)}
-        />
-      )}
       {dialog && !edit && (
         <RecordDialog
           name={dialog}

@@ -167,6 +167,21 @@ test("a preview failure leaves Full photo available and offers to retry the prev
   expect(button("Profile photo of Isla")).toBeVisible();
 });
 
+test("when the preview fails behind the viewer, closing it focuses Full photo", async () => {
+  show();
+  const photo = await screen.findByRole("button", {
+    name: "Profile photo of Isla",
+  });
+  await userEvent.click(photo);
+  await within(await screen.findByRole("dialog")).findByText("2/25");
+  const close = dialogButton(messages.CLOSE);
+  close.focus();
+  fireEvent.error(overlay(photo, "img"));
+  expect(close).toHaveFocus();
+  await userEvent.click(close);
+  await waitFor(() => expect(button(messages.IND_FULL_PHOTO)).toHaveFocus());
+});
+
 test("loading a tall guest photo preserves focus and never exposes outlines or location", async () => {
   show(1, 0, {
     portrait: { assetId: 9, url: "/upright.jpg" },
