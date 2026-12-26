@@ -7,7 +7,16 @@ import { photoPosition, portraitFrame } from "./photoFraming";
 import { alternateNames } from "./Profile";
 import { Icon, IconButton } from "./ViewSwitch";
 
-function Portrait({ photo, label, framing, outline, preview, loaded, view }) {
+function Portrait({
+  photo,
+  label,
+  framing,
+  outline,
+  preview,
+  loaded,
+  view,
+  focusFull,
+}) {
   const frame = useRef(null);
   const [size, resize] = useState(null);
   useLayoutEffect(() => {
@@ -38,7 +47,10 @@ function Portrait({ photo, label, framing, outline, preview, loaded, view }) {
               height: currentTarget.naturalHeight,
             })
           }
-          onError={() => loaded({ failed: true })}
+          onError={() => {
+            if (document.activeElement === frame.current) focusFull();
+            loaded({ failed: true });
+          }}
         />
       </span>
     </button>
@@ -112,6 +124,8 @@ export default function ProfileLayout({ data, open, pick, view, children }) {
   const name = data.displayName || data.id;
   const photo = data.portrait;
   const src = safeUrl(photo?.url);
+  const fullPhoto = useRef(null);
+  const focusFull = () => fullPhoto.current?.focus();
   const [image, loaded] = useState(null);
   const [marked, mark] = useState(null);
   const [right, move] = useState(false);
@@ -134,6 +148,7 @@ export default function ProfileLayout({ data, open, pick, view, children }) {
       preview={preview}
       loaded={(size) => loaded({ ...size, src })}
       view={show}
+      focusFull={focusFull}
     />
   );
   const moveLabel = t(right ? "IND_MOVE_LEFT" : "IND_MOVE_RIGHT");
@@ -150,6 +165,7 @@ export default function ProfileLayout({ data, open, pick, view, children }) {
           <div className="individual-photo-actions">
             {hasPhoto && (
               <button
+                ref={fullPhoto}
                 type="button"
                 className="individual-tool"
                 onClick={show}
@@ -163,7 +179,10 @@ export default function ProfileLayout({ data, open, pick, view, children }) {
               <button
                 type="button"
                 className="individual-tool"
-                onClick={() => loaded(null)}
+                onClick={() => {
+                  focusFull();
+                  loaded(null);
+                }}
               >
                 <Icon name="arrow-clockwise" />
                 {t("IND_RETRY_PHOTO")}

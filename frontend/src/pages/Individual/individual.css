@@ -773,7 +773,8 @@
 .edge-legend.paternal::before {
   border-color: #3378ad;
 }
-@media (max-width: 991px) {
+/* Exact complement of the desktop rule, including fractional widths at zoom. */
+@media not all and (min-width: 992px) {
   .individual-layout {
     grid-template:
       "header" auto

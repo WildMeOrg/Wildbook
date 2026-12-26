@@ -155,12 +155,15 @@ test("a preview failure leaves Full photo available and offers to retry the prev
   const photo = await screen.findByRole("button", {
     name: "Profile photo of Isla",
   });
+  photo.focus();
   fireEvent.error(overlay(photo, "img"));
   expect(photo).not.toBeInTheDocument();
+  expect(button(messages.IND_FULL_PHOTO)).toHaveFocus();
   await userEvent.click(button(messages.IND_FULL_PHOTO));
   await within(await screen.findByRole("dialog")).findByText("2/25");
   await userEvent.click(dialogButton(messages.CLOSE));
   await userEvent.click(button(messages.IND_RETRY_PHOTO));
+  expect(button(messages.IND_FULL_PHOTO)).toHaveFocus();
   expect(button("Profile photo of Isla")).toBeVisible();
 });
 
