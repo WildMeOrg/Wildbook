@@ -20,6 +20,7 @@ import {
   useLabels,
 } from "../RecordDetail/RecordLayout";
 import { Icon, IconButton } from "./ViewSwitch";
+import { annotationBounds } from "./photoFraming";
 
 // Keep the whole animal in a 4:3 thumbnail if a centered crop would
 // clip its bounding box. A rotated box needs a larger enclosing rectangle.
@@ -28,24 +29,26 @@ function clipsAnnotation({ width, height, boxes }) {
   const insetX = Math.max(0, (width - (height * 4) / 3) / 2);
   const insetY = Math.max(0, (height - (width * 3) / 4) / 2);
   return boxes.some((b) => {
-    const cos = Math.abs(Math.cos(b.theta || 0)),
-      sin = Math.abs(Math.sin(b.theta || 0));
-    const halfW = (cos * b.width + sin * b.height) / 2;
-    const halfH = (cos * b.height + sin * b.width) / 2;
-    const x = b.x + b.width / 2,
-      y = b.y + b.height / 2;
+    const { left, top, right, bottom } = annotationBounds(b);
     return (
-      x - halfW < insetX ||
-      y - halfH < insetY ||
-      x + halfW > width - insetX ||
-      y + halfH > height - insetY
+      left < insetX ||
+      top < insetY ||
+      right > width - insetX ||
+      bottom > height - insetY
     );
   });
 }
 
 // The viewBox is in upright source pixels. Keep the SVG's aspect ratio
 // and cropping identical to the image, including the letterboxing in the viewer.
-export function Picture({ photo, boxes, crop = false, alt = "" }) {
+export function Picture({
+  photo,
+  boxes,
+  crop = false,
+  alt = "",
+  onLoad,
+  onError,
+}) {
   const t = useLabels();
   const src = safeUrl(photo.url);
   const cover = crop && !(boxes && clipsAnnotation(photo));
@@ -68,7 +71,11 @@ export function Picture({ photo, boxes, crop = false, alt = "" }) {
         alt={alt}
         draggable={false}
         loading={crop ? "lazy" : "eager"}
-        onError={() => setBroken(src)}
+        onLoad={onLoad}
+        onError={() => {
+          setBroken(src);
+          onError?.();
+        }}
       />
       {boxes &&
         !!photo.boxes?.length &&

@@ -937,7 +937,12 @@ class MarkedIndividualInfoTest {
             JSONObject profile = handler.process(request, db, viewer, null);
             assertEquals(25, profile.getInt("photoCount"));
             assertEquals(24, profile.getJSONArray("photos").length());
-            assertEquals(images.get(24).getIdInt(), profile.getJSONObject("portrait").getInt("assetId"));
+            JSONObject portrait = profile.getJSONObject("portrait");
+            assertEquals(images.get(24).getIdInt(), portrait.getInt("assetId"));
+            assertEquals(400, portrait.getInt("width"));
+            assertEquals(300, portrait.getInt("height"));
+            assertEquals(16, portrait.getJSONArray("boxes").getJSONObject(0).getInt("x"));
+            assertFalse(portrait.has("editable"));
             assertEquals("alive", profile.getString("livingStatus"));
             assertEquals("Notched fluke", profile.getJSONArray("scars").getString(0));
             JSONObject shared = profile.getJSONArray("photos").getJSONObject(0);
@@ -962,7 +967,10 @@ class MarkedIndividualInfoTest {
             assertTrue(handler.process(request, db, viewer, edit).getBoolean("success"));
             db.getPM().flush();
             when(request.getParameter("section")).thenReturn(null);
-            assertEquals(first.getIdInt(), handler.process(request, db, viewer, null).getJSONObject("portrait").getInt("assetId"));
+            portrait = handler.process(request, db, viewer, null).getJSONObject("portrait");
+            assertEquals(first.getIdInt(), portrait.getInt("assetId"));
+            assertEquals(1, portrait.getJSONArray("boxes").length());
+            assertEquals(16, portrait.getJSONArray("boxes").getJSONObject(0).getInt("x"));
             first.addKeyword(exclude);
             db.getPM().flush();
             assertEquals(images.get(24).getIdInt(), handler.process(request, db, viewer, null).getJSONObject("portrait").getInt("assetId"));
@@ -971,6 +979,9 @@ class MarkedIndividualInfoTest {
 
             HttpServletRequest guest = mock(HttpServletRequest.class);
             when(guest.getParameter("id")).thenReturn(mixedIndivId);
+            JSONObject publicPhoto = handler.process(guest, db, null, null).getJSONObject("portrait");
+            assertEquals(images.get(1).getIdInt(), publicPhoto.getInt("assetId"));
+            assertEquals(java.util.Set.of("assetId", "url"), publicPhoto.keySet());
             when(guest.getParameter("section")).thenReturn("photo");
             when(guest.getParameter("assetId")).thenReturn(Integer.toString(images.get(1).getIdInt()));
             when(guest.getParameter("encounterId")).thenReturn(publicEnc.getId());

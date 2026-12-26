@@ -1,5 +1,15 @@
 # React individual profile
 
+## 2026-12-26 · Adaptive profile photo
+
+The header frames the animal using its visible annotation, including the angle of the box. Tall subjects appear above Details on the left. Use **Move right** or **Move left** to switch sides. Very wide subjects appear in a banner above the name. Other photos sit beside the name. On a phone the landscape photo sits below the name and the tall photo stays beside it.
+
+Click the photo or **Full photo** to see the original composition and its source encounter, even when the photo is on another gallery page. Closing the viewer returns to the same tab, table filters and gallery page. **Outline** shows the available annotation boxes. These controls affect only the current view. The pencil still selects a saved profile photo for users with full edit access, and the clock opens history and comments.
+
+On larger screens, **Latest visible encounter** links to the most recent dated encounter the viewer can access. It can be different from the encounter that supplied the photo. The link preserves partial dates and omits restricted locations.
+
+With no usable annotation, several annotations or a preview whose proportions disagree with the source, the header shows the whole image. Guests see the whole photo without outlines. A failed preview leaves **Full photo** and **Retry preview** available. The header uses the existing gallery preview and live photo permissions. It requests no new index fields and needs no database migration.
+
 ## 2026-12-26 · Choosing the other individual in a relationship
 
 In **Social → Social relationships → Table → Add**, search by catalog name, nickname or ID. One character searches for an exact match. Two or more also find partial matches. Select a result by clicking it or using the arrow keys and Enter. The list shows the name, matching alias and species above the stored ID. After selecting, check the names in **Direction** before saving.

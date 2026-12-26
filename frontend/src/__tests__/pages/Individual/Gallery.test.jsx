@@ -1,7 +1,13 @@
 import React from "react";
 import axios from "axios";
 import userEvent from "@testing-library/user-event";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "react-query";
 import { IntlProvider } from "react-intl";
@@ -14,7 +20,7 @@ jest.unmock("react-intl");
 jest.mock("axios");
 
 const api = "/api/v3/individuals/info/detail";
-function show(total = 25) {
+function show(total = 25, portraitIndex = 1, overrides = {}) {
   const images = Array.from({ length: total }, (_, i) => ({
     assetId: i + 9,
     encounterId: "e&" + i,
@@ -45,9 +51,10 @@ function show(total = 25) {
     photoPageSize: 24,
     photoPage: 0,
     photoOrder: "original",
-    portrait: images[1],
+    portrait: images[portraitIndex],
     canPickPortrait: true,
     pinned: true,
+    ...overrides,
   };
   const details = {
     date: "2025-02",
@@ -99,6 +106,114 @@ const dialogButton = (name) =>
 // eslint-disable-next-line testing-library/no-node-access
 const overlay = (container, selector) => container.querySelector(selector);
 beforeEach(() => jest.resetAllMocks());
+
+test("opens the off-page profile photo from Social and returns to the same tab and button", async () => {
+  show(25, 24);
+  const tab = await screen.findByRole("tab", { name: messages.FILTER_SOCIAL });
+  await userEvent.click(tab);
+  const full = button(messages.IND_FULL_PHOTO);
+  await userEvent.click(full);
+  const modal = within(await screen.findByRole("dialog"));
+  await modal.findByText("25/25");
+  expect(
+    axios.get.mock.calls.map(([, config]) => config.params),
+  ).toContainEqual({
+    id: "isla",
+    section: "gallery",
+    page: 0,
+    anchor: 33,
+  });
+  expect(dialogButton(messages.NEXT)).toHaveAttribute("aria-disabled", "true");
+  expect(
+    await modal.findByRole("link", { name: messages.IND_ENCOUNTER_LINK }),
+  ).toHaveAttribute("href", "/react/encounter?number=e%2624");
+  await userEvent.keyboard("{ArrowLeft}");
+  await modal.findByText("24/25");
+  await userEvent.click(dialogButton(messages.CLOSE));
+  await waitFor(() => expect(full).toHaveFocus());
+  expect(tab).toHaveAttribute("aria-selected", "true");
+});
+
+test("a revoked off-page portrait never opens another animal's photo", async () => {
+  const { images } = show(25, 24);
+  const photo = await screen.findByRole("button", {
+    name: "Profile photo of Isla",
+  });
+  images.pop();
+  await userEvent.click(photo);
+  const modal = within(await screen.findByRole("dialog"));
+  await modal.findByText(messages.IND_PHOTO_UNAVAILABLE);
+  expect(
+    axios.get.mock.calls.some(
+      ([, config]) => config.params.section === "photo",
+    ),
+  ).toBe(false);
+});
+
+test("a preview failure leaves Full photo available and offers to retry the preview", async () => {
+  show();
+  const photo = await screen.findByRole("button", {
+    name: "Profile photo of Isla",
+  });
+  fireEvent.error(overlay(photo, "img"));
+  expect(photo).not.toBeInTheDocument();
+  await userEvent.click(button(messages.IND_FULL_PHOTO));
+  await within(await screen.findByRole("dialog")).findByText("2/25");
+  await userEvent.click(dialogButton(messages.CLOSE));
+  await userEvent.click(button(messages.IND_RETRY_PHOTO));
+  expect(button("Profile photo of Isla")).toBeVisible();
+});
+
+test("loading a tall guest photo preserves focus and never exposes outlines or location", async () => {
+  show(1, 0, {
+    portrait: { assetId: 9, url: "/upright.jpg" },
+    anonymous: true,
+    editable: false,
+    encounters: [{ id: "e1", date: "2021", locationId: "Restricted" }],
+  });
+  const photo = await screen.findByRole("button", {
+    name: "Profile photo of Isla",
+  });
+  photo.focus();
+  const img = overlay(photo, "img");
+  Object.defineProperties(img, {
+    naturalWidth: { value: 600 },
+    naturalHeight: { value: 1000 },
+  });
+  fireEvent.load(img);
+  expect(photo).toHaveFocus();
+  expect(button(messages.IND_MOVE_RIGHT)).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: messages.IND_OUTLINE }),
+  ).toBeNull();
+  expect(screen.queryByText(/Restricted/)).toBeNull();
+});
+
+test("outline and side are local viewing controls, and latest encounter uses recorded precision", async () => {
+  show(25, 1, {
+    allowNicknames: true,
+    names: [{ key: "Nickname", values: ["Isla", "Dove"] }],
+    encounters: [{ id: "e#3", date: "2025-02", locationId: "Coast" }],
+  });
+  const photo = await screen.findByRole("button", {
+    name: "Profile photo of Isla",
+  });
+  expect(screen.getByText("Dove")).toBeVisible();
+  expect(screen.getByRole("link", { name: "2025-02 · Coast" })).toHaveAttribute(
+    "href",
+    "/react/encounter?number=e%233",
+  );
+  const outline = button(messages.IND_OUTLINE);
+  expect(outline).toHaveAttribute("aria-pressed", "false");
+  await userEvent.click(outline);
+  await userEvent.click(button(messages.IND_MOVE_RIGHT));
+  expect(button(messages.IND_MOVE_LEFT)).toHaveFocus();
+  expect(overlay(photo, "rect")).toHaveAttribute(
+    "transform",
+    "rotate(90 150 130)",
+  );
+  expect(axios.patch).not.toHaveBeenCalled();
+});
 
 test("gallery starts with all 24 thumbnails, hides read-only controls, and lazily opens the viewer", async () => {
   show();

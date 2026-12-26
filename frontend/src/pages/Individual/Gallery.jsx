@@ -50,15 +50,21 @@ export default function Gallery({
   picking,
   endPick,
   table,
+  initialPhoto = null,
+  onCloseViewer,
 }) {
   const t = useLabels();
   const [page, setRequestedPage] = useState(0);
-  const [anchor, seek] = useState(null);
+  const [anchor, seek] = useState(() =>
+    initialPhoto != null && !data.photos.some((p) => p.assetId === initialPhoto)
+      ? initialPhoto
+      : null,
+  );
   const setPage = (target) => {
     seek(null);
     setRequestedPage(target);
   };
-  const [cursor, setCursor] = useState(null);
+  const [cursor, setCursor] = useState(initialPhoto);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState();
   const [info, setInfo] = useState(false);
@@ -117,6 +123,9 @@ export default function Gallery({
   useEffect(() => setJump(String(current + 1)), [current]);
   const currentTile = useRef(null);
   const heading = useRef(null);
+  useEffect(() => {
+    if (picking) heading.current?.focus();
+  }, [picking]);
   const select = (index) => {
     setError(null);
     if (index < 0) {
@@ -276,6 +285,36 @@ export default function Gallery({
       )}
     </>
   );
+  const viewer = cursor !== null && (
+    <ImageViewer
+      data={data}
+      endpoint={endpoint}
+      photos={photos}
+      index={position}
+      offset={offset}
+      total={total}
+      select={select}
+      close={() => {
+        if (onCloseViewer) return onCloseViewer();
+        const tile = currentTile.current || heading.current;
+        setCursor(null);
+        requestAnimationFrame(() => tile?.focus());
+      }}
+      busy={busy}
+      save={save}
+      alert={alert}
+      loading={
+        !result ? (
+          <LoadState query={query} />
+        ) : position < 0 && anchor === cursor ? (
+          t("IND_PHOTO_UNAVAILABLE")
+        ) : null
+      }
+    />
+  );
+  // A profile photo can be opened from any tab. Keep the underlying
+  // view (including its current gallery page or table filters) intact.
+  if (onCloseViewer) return viewer;
   return (
     <section className="individual-images" aria-label={t("IMAGES")}>
       <div className="image-heading">
@@ -363,32 +402,7 @@ export default function Gallery({
           })}
         </div>
       )}
-      {cursor !== null && (
-        <ImageViewer
-          data={data}
-          endpoint={endpoint}
-          photos={photos}
-          index={position}
-          offset={offset}
-          total={total}
-          select={select}
-          close={() => {
-            const tile = currentTile.current || heading.current;
-            setCursor(null);
-            requestAnimationFrame(() => tile?.focus());
-          }}
-          busy={busy}
-          save={save}
-          alert={alert}
-          loading={
-            !result ? (
-              <LoadState query={query} />
-            ) : position < 0 && anchor === cursor ? (
-              t("IND_PHOTO_UNAVAILABLE")
-            ) : null
-          }
-        />
-      )}
+      {viewer}
     </section>
   );
 }

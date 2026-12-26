@@ -9,7 +9,6 @@ import {
   DetailScope,
   RefreshWarning,
   useDetail,
-  safeUrl,
 } from "../RecordDetail/RecordLayout";
 import {
   EditDialog,
@@ -17,14 +16,8 @@ import {
   Properties,
 } from "../RecordDetail/EditDialog";
 import Gallery from "./Gallery";
-import {
-  Profile,
-  Names,
-  History,
-  Files,
-  Researchers,
-  alternateNames,
-} from "./Profile";
+import ProfileLayout from "./ProfileLayout";
+import { Profile, Names, History, Files, Researchers } from "./Profile";
 import EncounterHistory from "./EncounterHistory";
 import {
   SeenTogether,
@@ -32,7 +25,7 @@ import {
   Memberships,
   Relationships,
 } from "./Networks";
-import ViewSwitch, { Icon, IconButton } from "./ViewSwitch";
+import ViewSwitch, { Icon } from "./ViewSwitch";
 import Samples from "./Samples";
 import "./individual.css";
 
@@ -66,60 +59,6 @@ const dialogs = {
   researchers: "IND_RESEARCHERS",
   history: "IND_RECORD_HISTORY",
 };
-
-function ProfileHeader({ data, open, pick }) {
-  const t = useLabels();
-  const address = safeUrl(data.portrait?.url);
-  const [broken, setBroken] = useState();
-  const aliases = alternateNames(data);
-  return (
-    <header className="individual-header">
-      <div className="individual-avatar">
-        {address && address !== broken ? (
-          <img src={address} alt="" onError={() => setBroken(address)} />
-        ) : (
-          <Icon name="image" />
-        )}
-        {data.editable && data.canPickPortrait && (
-          <IconButton
-            icon="pencil-fill"
-            label={t("IND_CHOOSE_PORTRAIT")}
-            onClick={pick}
-          />
-        )}
-      </div>
-      <div className="individual-title">
-        <h1>{data.displayName || data.id}</h1>
-        <div className="individual-alias">
-          {t(aliases.length ? "ALTERNATE_ID" : "INDIVIDUAL_ID")}
-          {" · "}
-          <button
-            type="button"
-            className="individual-link"
-            onClick={() => open("names")}
-            title={t("IND_NAMES")}
-          >
-            {aliases.length
-              ? aliases.slice(0, 3).join(", ") +
-                (aliases.length > 3 ? " …" : "")
-              : data.id}
-          </button>
-        </div>
-        {data.partial && (
-          <div className="text-secondary small">{t("RECORD_PARTIAL")}</div>
-        )}
-      </div>
-      {data.showComments && (
-        <IconButton
-          className="individual-history"
-          icon="clock-history"
-          label={t("IND_RECORD_HISTORY")}
-          onClick={() => open("history")}
-        />
-      )}
-    </header>
-  );
-}
 
 function Sidebar({ data, expanded, toggle, open, openEdit }) {
   const t = useLabels();
@@ -322,6 +261,7 @@ function Animal({ data, refetch }) {
   }, [draft, valid]);
   const [dialog, open] = useState(null);
   const [expanded, expand] = useState(false);
+  const [viewing, view] = useState(null);
   const [picking, pick] = useState(false);
   const [page, setPage] = useState("encounters");
   const [encounters, showEncounters] = useState(
@@ -397,15 +337,6 @@ function Animal({ data, refetch }) {
     <>
       <article className="individual">
         {revoked && <p role="alert">{t("IND_EDIT_CLOSED")}</p>}
-        <ProfileHeader
-          data={data}
-          open={open}
-          pick={() => {
-            setPage("encounters");
-            showEncounters("gallery");
-            pick(true);
-          }}
-        />
         <Tab.Container
           id="individual-sections"
           activeKey={page}
@@ -418,52 +349,63 @@ function Animal({ data, refetch }) {
           mountOnEnter
           unmountOnExit
         >
-          <div className="individual-toolbar">
-            <Nav
-              variant="pills"
-              className="individual-pills"
-              aria-label={t("RECORD_INDIVIDUAL")}
-            >
-              <Nav.Item>
-                <Nav.Link as="button" eventKey="encounters">
-                  {t("ENCOUNTERS")}
-                </Nav.Link>
-              </Nav.Item>
-              <Nav.Item>
-                <Nav.Link as="button" eventKey="social">
-                  {t("FILTER_SOCIAL")}
-                </Nav.Link>
-              </Nav.Item>
-            </Nav>
-            {page === "encounters" ? (
-              <ViewSwitch
-                modes={
-                  data.anonymous
-                    ? ["table", "gallery"]
-                    : ["table", "gallery", "map"]
-                }
-                view={encounters}
-                choose={(value) => {
-                  showEncounters(value);
-                  pick(false);
-                }}
-                label={t("ENCOUNTERS")}
-              />
-            ) : (
-              social !== "groups" && (
+          <ProfileLayout
+            data={data}
+            open={open}
+            view={view}
+            pick={() => {
+              setPage("encounters");
+              showEncounters("gallery");
+              pick(true);
+            }}
+          >
+            <div className="individual-toolbar">
+              <Nav
+                variant="pills"
+                className="individual-pills"
+                aria-label={t("RECORD_INDIVIDUAL")}
+              >
+                <Nav.Item>
+                  <Nav.Link as="button" eventKey="encounters">
+                    {t("ENCOUNTERS")}
+                  </Nav.Link>
+                </Nav.Item>
+                <Nav.Item>
+                  <Nav.Link as="button" eventKey="social">
+                    {t("FILTER_SOCIAL")}
+                  </Nav.Link>
+                </Nav.Item>
+              </Nav>
+              {page === "encounters" ? (
                 <ViewSwitch
-                  modes={["diagram", "table"]}
-                  view={modes[social]}
-                  label={t(
-                    social === "together" ? "IND_COOCCURRENCES" : "IND_SOCIAL",
-                  )}
-                  choose={(value) => setModes({ ...modes, [social]: value })}
-                  captions
+                  modes={
+                    data.anonymous
+                      ? ["table", "gallery"]
+                      : ["table", "gallery", "map"]
+                  }
+                  view={encounters}
+                  choose={(value) => {
+                    showEncounters(value);
+                    pick(false);
+                  }}
+                  label={t("ENCOUNTERS")}
                 />
-              )
-            )}
-          </div>
-          <div className="individual-layout">
+              ) : (
+                social !== "groups" && (
+                  <ViewSwitch
+                    modes={["diagram", "table"]}
+                    view={modes[social]}
+                    label={t(
+                      social === "together"
+                        ? "IND_COOCCURRENCES"
+                        : "IND_SOCIAL",
+                    )}
+                    choose={(value) => setModes({ ...modes, [social]: value })}
+                    captions
+                  />
+                )
+              )}
+            </div>
             <Sidebar
               data={data}
               expanded={expanded}
@@ -512,9 +454,18 @@ function Animal({ data, refetch }) {
                 />
               </Tab.Pane>
             </Tab.Content>
-          </div>
+          </ProfileLayout>
         </Tab.Container>
       </article>
+      {viewing != null && (
+        <Gallery
+          endpoint={endpoint}
+          data={data}
+          refetch={refetch}
+          initialPhoto={viewing}
+          onCloseViewer={() => view(null)}
+        />
+      )}
       {dialog && !edit && (
         <RecordDialog
           name={dialog}

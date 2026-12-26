@@ -203,10 +203,14 @@ final class IndividualMedia {
             choices.addAll(selected);
             for (Photo portrait : choices) {
                 int index = selected.indexOf(portrait);
-                JSONObject thumb = index < 0 ? thumbnail(portrait, Collections.emptyMap(), access)
+                // A pin or star may be on any page. Look up only that candidate's
+                // visible annotations and keep the same guest redaction as the gallery.
+                JSONObject thumb = index < 0 ? thumbnail(portrait, boxes(List.of(portrait), access), access)
                     : photos.getJSONObject(index);
                 if (!thumb.has("url")) continue;
-                result.put("portrait", new JSONObject().put("assetId", portrait.id).put("url", thumb.get("url")));
+                result.put("portrait", new JSONObject().put("assetId", portrait.id).put("url", thumb.get("url"))
+                    .put("width", thumb.opt("width")).put("height", thumb.opt("height"))
+                    .put("boxes", thumb.opt("boxes")));
                 break;
             }
         }
