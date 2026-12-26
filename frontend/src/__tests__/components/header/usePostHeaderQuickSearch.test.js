@@ -53,5 +53,39 @@ describe("usePostHeaderQuickSearch", () => {
     expect(axios.post).toHaveBeenCalled();
     expect(result.current.searchResults).toEqual([]);
     expect(result.current.loading).toBe(false);
+    expect(result.current.error).toBe(true);
+  });
+
+  test("late responses never replace current suggestions or refill a cleared search", async () => {
+    jest.useFakeTimers();
+    try {
+      const requests = [];
+      axios.post.mockImplementation(
+        () => new Promise((resolve) => requests.push(resolve)),
+      );
+      const { result, rerender } = renderHook(
+        (term) => usePostHeaderQuickSearch(term),
+        { initialProps: "000000" },
+      );
+      const tick = () => act(() => jest.advanceTimersByTime(300));
+      const answer = (n, id) =>
+        act(async () => requests[n]({ data: { hits: [{ id }] } }));
+      tick();
+      rerender("00000002");
+      tick();
+      await answer(1, "target");
+      await answer(0, "other");
+      expect(result.current.searchResults).toEqual([{ id: "target" }]);
+      rerender("new");
+      expect(result.current.loading).toBe(true);
+      expect(result.current.searchResults).toEqual([]);
+      tick();
+      rerender("");
+      await answer(2, "late");
+      expect(result.current.searchResults).toEqual([]);
+      expect(result.current.loading).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

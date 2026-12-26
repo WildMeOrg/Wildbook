@@ -1,6 +1,5 @@
-import React, { useEffect, useId, useRef, useState } from "react";
-import { Button, Form } from "react-bootstrap";
-import usePostHeaderQuickSearch from "../../models/usePostHeaderQuickSearch";
+import React, { useEffect, useRef, useState } from "react";
+import { Button } from "react-bootstrap";
 import {
   individualUrl,
   LoadState,
@@ -15,6 +14,7 @@ import { EditButton, Field } from "../RecordDetail/EditDialog";
 import { SharedSightings } from "./EncounterHistory";
 import { IconButton } from "./ViewSwitch";
 import ConnectionDiagram, { directionArrow } from "./ConnectionDiagram";
+import PartnerPicker from "./PartnerPicker";
 
 const animalLink = (p) => (
   <a title={p.id} href={individualUrl(p.id)}>
@@ -197,42 +197,14 @@ export function Memberships({ network, openEdit }) {
   );
 }
 
-function PartnerPicker({ animalId }) {
-  const t = useLabels();
-  const id = useId();
-  const [text, setText] = useState("");
-  const { searchResults } = usePostHeaderQuickSearch(
-    text.trim().length >= 2 ? text : "",
-  );
-  return (
-    <Form.Group className="mb-3" controlId={id + "-input"}>
-      <Form.Label>{t("IND_PARTNER_ID")}</Form.Label>
-      <Form.Control
-        name="partnerId"
-        required
-        list={id}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        autoComplete="off"
-      />
-      <datalist id={id}>
-        {searchResults
-          .filter((p) => p.id !== animalId)
-          .map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.displayName || p.names?.[0] || p.id}
-            </option>
-          ))}
-      </datalist>
-      <Form.Text>{t("IND_PARTNER_HELP")}</Form.Text>
-    </Form.Group>
-  );
-}
-
 function RelationshipFields({ data, network, item }) {
   const t = useLabels();
+  const [picked, choose] = useState(null);
   const roles = network.roles?.length ? ["", ...network.roles] : undefined;
-  const names = [data.displayName, item?.partner.name || t("IND_PARTNER")];
+  const names = [
+    data.displayName,
+    item?.partner.name || picked?.title || picked?.value || t("IND_PARTNER"),
+  ];
   const fields = [
     {
       label: "IND_REL_TYPE",
@@ -264,7 +236,7 @@ function RelationshipFields({ data, network, item }) {
   return (
     <>
       {!item ? (
-        <PartnerPicker animalId={data.id} />
+        <PartnerPicker animalId={data.id} picked={picked} choose={choose} />
       ) : (
         <p>
           {item.partner.name} ·{" "}

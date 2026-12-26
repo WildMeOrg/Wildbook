@@ -1,23 +1,21 @@
 import axios from "axios";
 import { useState, useEffect } from "react";
 
-export default function usePostHeaderQuickSearch(value) {
-  const [searchResults, setSearchResults] = useState([]);
-  const [loading, setLoading] = useState(false);
+export default function usePostHeaderQuickSearch(value, excludeId) {
+  const searchValue = value.trim();
+  const [result, setResult] = useState(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!value.trim()) {
-      setSearchResults([]);
-      setLoading(false);
-      return;
-    }
+    setResult(null);
+    if (!searchValue) return;
 
+    let current = true;
     const delayDebounce = setTimeout(() => {
-      setLoading(true);
-      const searchValue = value.trim();
       const searchValueLower = searchValue.toLowerCase();
       axios
         .post("/api/v3/search/individual?size=10", {
+          _source: ["id", "displayName", "names", "taxonomy"],
           // Rank by relevance (the boosted should-clauses below), then by name
           // for deterministic order within a tier. A `sort` URL param would
           // replace relevance ranking entirely, and `id` is a UUID for newer
@@ -31,6 +29,7 @@ export default function usePostHeaderQuickSearch(value) {
           ],
           query: {
             bool: {
+              ...(excludeId && { must_not: { term: { id: excludeId } } }),
               minimum_should_match: 1,
               should: [
                 // Exact match on ID - highest priority (case-insensitive via wildcard)
@@ -106,18 +105,34 @@ export default function usePostHeaderQuickSearch(value) {
             },
           },
         })
-        .then((response) => {
-          setSearchResults(response?.data?.hits || []);
-          setLoading(false);
+        .then(({ data }) => {
+          if (!current) return;
+          if (data?.success === false || !Array.isArray(data?.hits)) {
+            setResult({ searchValue, excludeId, error: true });
+            return;
+          }
+          setResult({ searchValue, excludeId, hits: data.hits });
         })
-        .catch((error) => {
-          console.error("Error fetching search results:", error);
-          setLoading(false);
+        .catch(() => {
+          if (current) setResult({ searchValue, excludeId, error: true });
         });
     }, 300);
 
-    return () => clearTimeout(delayDebounce);
-  }, [value]);
+    return () => {
+      current = false;
+      clearTimeout(delayDebounce);
+    };
+  }, [searchValue, excludeId, attempt]);
 
-  return { searchResults, loading };
+  // Never offer a previous term's results while the next request is pending.
+  const response =
+    result?.searchValue === searchValue && result.excludeId === excludeId
+      ? result
+      : null;
+  return {
+    searchResults: response?.hits || [],
+    loading: !!searchValue && !response,
+    error: !!response?.error,
+    retry: () => setAttempt((n) => n + 1),
+  };
 }

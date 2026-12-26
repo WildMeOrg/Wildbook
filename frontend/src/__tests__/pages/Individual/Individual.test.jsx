@@ -384,6 +384,147 @@ test("diagrams distinguish observed companions, direct ties and unit members", a
   expect(dialog.getByLabelText(messages.IND_PARTNER_ROLE)).toHaveValue("Calf");
 });
 
+async function newRelationship(profile = animal) {
+  show("?id=" + profile.id + "#relationshipTable", profile);
+  await click(messages.ADD + " " + messages.IND_RELATIONS);
+  const form = within(await screen.findByRole("dialog"));
+  await userEvent.selectOptions(
+    form.getByLabelText(messages.IND_REL_TYPE),
+    "Family",
+  );
+  await userEvent.selectOptions(
+    form.getByLabelText(messages.IND_FOCAL_ROLE),
+    "mother",
+  );
+  await userEvent.selectOptions(
+    form.getByLabelText(messages.IND_PARTNER_ROLE),
+    "calf",
+  );
+  axios.patch.mockResolvedValue({ data: { success: true } });
+  return form;
+}
+
+test("00000003 can find 00000002 by catalog number and select its UUID with the keyboard", async () => {
+  const id = "78282647-e79d-44d4-9a72-31581bd21ada";
+  axios.post.mockResolvedValue({
+    data: {
+      hits: [
+        {
+          id,
+          displayName: "00000002",
+          names: ["00000002"],
+          taxonomy: "Orcinus orca",
+        },
+      ],
+    },
+  });
+  const form = await newRelationship({ ...animal, displayName: "00000003" });
+  const search = form.getByRole("combobox", { name: messages.IND_PARTNER });
+  await userEvent.type(search, "00000002");
+  const option = await form.findByRole("option", { name: /00000002/ });
+  expect(option).toHaveTextContent(id);
+  expect(option).toHaveTextContent("Orcinus orca");
+  expect(axios.post.mock.calls[0][1].query.bool.should).toContainEqual({
+    term: { names: { value: "00000002", boost: 80 } },
+  });
+  expect(axios.post.mock.calls[0][1].query.bool.must_not).toEqual({
+    term: { id: animal.id },
+  });
+  await userEvent.keyboard("{ArrowDown}{Enter}{Enter}");
+  expect(form.getByLabelText(messages.IND_DIRECTION)).toHaveDisplayValue(
+    "00000003 ↔ 00000002",
+  );
+  expect(axios.patch).not.toHaveBeenCalled();
+  await userEvent.click(form.getByRole("button", { name: messages.SAVE }));
+  expect(axios.patch).toHaveBeenCalledWith(
+    api,
+    expect.objectContaining({ operation: "relationship", partnerId: id }),
+    { params: { id: "isla" } },
+  );
+});
+
+test("a relationship search shows the matching alias and saves the selected animal's ID", async () => {
+  const first = "2f487687-b949-41d9-96c1-408355f2a7ab";
+  const second = "db458013-2f7e-41ee-8a6b-62324c01f752";
+  axios.post.mockResolvedValue({
+    data: {
+      hits: [
+        animal,
+        { id: first, displayName: "5560", names: ["5560", "Pinchy"] },
+        { id: second, displayName: "5560", names: ["5560", "Pinchy"] },
+      ],
+    },
+  });
+  const form = await newRelationship();
+  const search = form.getByRole("combobox", { name: messages.IND_PARTNER });
+  await userEvent.type(search, "pinch");
+  const options = within(await form.findByRole("listbox"));
+  const match = await options.findByText(second);
+  expect(options.queryByText("Isla")).toBeNull();
+  expect(options.getAllByText("5560 · Pinchy")).toHaveLength(2);
+  expect(options.getByText(first)).toBeVisible();
+  await userEvent.click(match);
+  await userEvent.click(form.getByRole("button", { name: messages.SAVE }));
+  expect(axios.patch).toHaveBeenCalledWith(
+    api,
+    expect.objectContaining({ operation: "relationship", partnerId: second }),
+    { params: { id: "isla" } },
+  );
+});
+
+test("retry distinguishes an error from no matches and exact entry must be deliberate", async () => {
+  axios.post
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ data: { hits: [] } })
+    .mockResolvedValueOnce({
+      data: { hits: [{ id: "different", displayName: "Old-ID" }] },
+    });
+  const form = await newRelationship();
+  const search = form.getByRole("combobox", { name: messages.IND_PARTNER });
+  await userEvent.type(search, "Old");
+  await userEvent.keyboard("{Enter}");
+  expect(
+    await form.findByText(messages.IND_PARTNER_SEARCH_FAILED),
+  ).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(search);
+  expect(await form.findByText(messages.NO_MATCHING_RESULTS)).toBeVisible();
+  await userEvent.type(search, "-ID");
+  expect(await form.findByText("different")).toBeVisible();
+  await userEvent.tab();
+  expect(search.form.checkValidity()).toBe(false);
+  expect(new FormData(search.form).get("partnerId")).toBe("");
+  await userEvent.click(
+    form.getByRole("button", { name: messages.IND_PARTNER_EXACT }),
+  );
+  const exact = form.getByRole("textbox", { name: messages.IND_PARTNER_ID });
+  expect(exact).toHaveValue("");
+  await userEvent.type(exact, "Old-ID");
+  await userEvent.click(form.getByRole("button", { name: messages.SAVE }));
+  expect(axios.patch).toHaveBeenCalledWith(
+    api,
+    expect.objectContaining({ operation: "relationship", partnerId: "Old-ID" }),
+    { params: { id: "isla" } },
+  );
+});
+
+test("changing a chosen partner never submits the previous ID", async () => {
+  axios.post.mockResolvedValue({
+    data: { hits: [{ id: "animal-2", displayName: "Indigo" }] },
+  });
+  const form = await newRelationship();
+  const search = form.getByRole("combobox", { name: messages.IND_PARTNER });
+  await userEvent.type(search, "Ind");
+  await userEvent.click(await form.findByRole("option", { name: /Indigo/ }));
+  await userEvent.type(search, "I");
+  await userEvent.tab();
+  expect(search.form.checkValidity()).toBe(false);
+  expect(new FormData(search.form).get("partnerId")).toBe("");
+  expect(form.getByLabelText(messages.IND_DIRECTION)).toHaveDisplayValue(
+    "Isla ↔ Other individual",
+  );
+});
+
 test("map selects the encounters at a point and retains zero coordinates", async () => {
   show();
   await click("Map");

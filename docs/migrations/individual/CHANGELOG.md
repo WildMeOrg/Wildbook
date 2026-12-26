@@ -1,5 +1,11 @@
 # React individual profile
 
+## 2026-12-26 · Choosing the other individual in a relationship
+
+In **Social → Social relationships → Table → Add**, type at least two characters of a catalog name, nickname or ID. Select a result by clicking it or using the arrow keys and Enter. The list shows the catalog name and matching alias above the stored ID. Check the names in **Direction** before saving.
+
+Typing a name and leaving the field no longer submits that text as an ID. To link an individual missing from search, choose **Enter exact ID** and paste the `id` value from the other profile’s URL. You still need edit access to both individuals.
+
 ## 2026-12-25 · Review updates
 
 - A temporary refresh failure preserves the profile and open draft with a retry notice. Permission loss and removal hide the record. When photos move between pages, the gallery warns of the change and looks up the open asset in the current authorized list. A tag draft stays attached to that asset.
