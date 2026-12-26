@@ -75,6 +75,12 @@ export const BulkImportTableReview = observer(({ store }) => {
         </div>
       )}
 
+      {store.hasNoDataRows && (
+        <div className="text-danger mt-3">
+          <FormattedMessage id="BULK_IMPORT_NO_DATA_ROWS" />
+        </div>
+      )}
+
       {(store.conflictingHeaders || []).map((headers) => (
         <div className="text-danger mt-3" key={headers.join()}>
           <FormattedMessage

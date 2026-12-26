@@ -554,6 +554,8 @@
   "BULK_IMPORT_INSTRUCTIONS_BOXES": "Se il tuo foglio di calcolo compila almeno un riquadro (Encounter.mediaAsset#.bbox), Wildbook usa i tuoi riquadri e non esegue il rilevamento per quell’importazione. Le foto senza riquadro vengono importate senza modifiche; importale di nuovo in un foglio senza colonne di riquadro per farle rilevare. Selezionare “Salta rilevamento e identificazione” su un foglio con riquadri salva comunque gli embedding dei riquadri per le specie confrontate con un modello ml-service, così potranno essere confrontati in seguito. Le celle di foto e riquadro non si possono modificare qui: correggile nel foglio di calcolo e caricalo di nuovo.",
   "BULK_IMPORT_CONTINUE_MODAL_REUPLOAD_SPREADSHEET": "Il foglio di calcolo salvato ha colonne di riquadro e deve essere caricato di nuovo. Le immagini caricate vengono mantenute.",
   "BULK_IMPORT_CONTINUE_MODAL_REUPLOAD_GROUPKEY": "Your saved spreadsheet has group keys and must be uploaded again so they are read exactly as typed. Your uploaded images are kept.",
+  "BULK_IMPORT_DRAFT_SHEET_DROPPED": "Non è stato possibile ripristinare il foglio di calcolo salvato. Caricalo di nuovo. Le immagini caricate vengono conservate.",
+  "BULK_IMPORT_NO_DATA_ROWS": "Il foglio di calcolo contiene le intestazioni delle colonne ma nessuna riga di dati. Aggiungi almeno una riga e caricalo di nuovo.",
   "BULKIMPORT_ERROR_INVALID_UNKNOWNCOLUMN": "Colonna sconosciuta — potrebbe non essere elaborata",
   "BULKIMPORT_ERROR_GROUP_CONFLICT": "Rows of group {key} disagree on this field ({values}). Use one value or leave the others blank.",
   "BULKIMPORT_ERROR_GROUP_REMARKS_CONFLICT": "Rows of group {key} have different remarks. Put encounter remarks on one row of the group, or make them identical.",
