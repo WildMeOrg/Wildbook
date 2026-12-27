@@ -167,6 +167,14 @@ describe("BulkImportSpreadsheet photo slots", () => {
     );
   });
 
+  test("the row count leaves out blank rows", async () => {
+    const store = await uploadCsv(
+      `Encounter.sex,${A0}\nmale,a.jpg\n , \nfemale,b.jpg\n , \n`,
+      2,
+    );
+    expect(store.worksheetInfo.rowCount).toBe(2);
+  });
+
   test("editAfterBlankRowLandsOnSameRawRow", async () => {
     const store = await uploadCsv(
       `Encounter.sex,${A0}\nmale,a.jpg\n , \nfemale,b.jpg\n`,
