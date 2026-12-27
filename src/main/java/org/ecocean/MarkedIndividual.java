@@ -1,11 +1,14 @@
 package org.ecocean;
 
+import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import java.io.IOException;
+import java.io.StringWriter;
 import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -2364,32 +2367,26 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     @Override public boolean canUserView(User user, Shepherd myShepherd) {
         if (user == null) return false;
         if (user.isAdmin(myShepherd)) return true;
-        Vector<Encounter> all = this.getEncounters();
-        if ((all == null) || all.isEmpty()) return false;
-        for (Encounter enc : all) {
-            if (enc.canUserView(user, myShepherd)) return true;
-        }
-        return false;
+        return hasVisibleEncounter(enc -> enc.canUserView(user, myShepherd));
     }
 
-    // the GET document summarizes every encounter; a non-admin who cannot see all of them gets only
-    // the encounter ids they can see, without the summaries built from the hidden ones
-    @Override public org.json.JSONObject jsonForApiGet(Shepherd myShepherd, User user)
+    boolean hasVisibleEncounter(Predicate<Encounter> visible) {
+        List<Encounter> all = getEncounters();
+        return all != null && all.stream().filter(Objects::nonNull).anyMatch(visible);
+    }
+
+    @Override protected org.json.JSONObject documentForApiGet(Shepherd myShepherd, User user)
     throws IOException {
-        org.json.JSONObject rtn = super.jsonForApiGet(myShepherd, user);
-        if (!rtn.optBoolean("success", false) || user.isAdmin(myShepherd)) return rtn;
-        JSONArray visible = new JSONArray();
-        for (Encounter enc : this.getEncounters()) {
-            if (enc.canUserView(user, myShepherd)) visible.put(enc.getId());
+        if (user.isAdmin(myShepherd)) return super.documentForApiGet(myShepherd, user);
+        IndividualApiView view = new IndividualApiView(this, user, myShepherd);
+        if (view.visible.isEmpty()) return null;
+        StringWriter out = new StringWriter();
+        try (JsonGenerator jgen = new JsonFactory().createGenerator(out)) {
+            jgen.writeStartObject();
+            writeDocument(jgen, myShepherd, view);
+            jgen.writeEndObject();
         }
-        if (visible.length() == this.getEncounters().size()) return rtn;
-        rtn.put("encounterIds", visible);
-        rtn.put("numberEncounters", visible.length());
-        for (String key : new String[] { "users", "locationGeoPoints", "cooccurrenceIndividualIds",
-            "cooccurrenceIndividualMap", "numberOccurrences", "numberMediaAssets" }) {
-            rtn.remove(key);
-        }
-        return rtn;
+        return new org.json.JSONObject(out.toString());
     }
 
     // see note on Base class
@@ -3126,8 +3123,19 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
 
     public void opensearchDocumentSerializer(JsonGenerator jgen, Shepherd myShepherd)
     throws IOException, JsonProcessingException {
+        writeDocument(jgen, myShepherd, null);
+    }
+
+    private void writeDocument(JsonGenerator jgen, Shepherd myShepherd, IndividualApiView view)
+    throws IOException {
         super.opensearchDocumentSerializer(jgen, myShepherd);
-        this.writeAclFields(jgen, myShepherd);
+        boolean partial = view != null && view.partial;
+        if (partial) {
+            jgen.writeBooleanField("publiclyReadable",
+                view.visible.stream().anyMatch(Encounter::isPubliclyReadable));
+        } else {
+            this.writeAclFields(jgen, myShepherd);
+        }
 
         jgen.writeStringField("sex", this.getSex());
         jgen.writeStringField("displayName", this.getDisplayName());
@@ -3168,9 +3176,13 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
             jgen.writeStringField("name", su.getSocialUnitName());
             JSONArray memIds = new JSONArray();
             JSONArray memNames = new JSONArray();
+            Membership focal = null;
             for (Membership mem : su.getAllMembers()) {
-                memIds.put(mem.getMarkedIndividual().getId());
-                memNames.put(mem.getMarkedIndividual().getDisplayName());
+                MarkedIndividual member = mem == null ? null : mem.getMarkedIndividual();
+                if (member == null || (view != null && !view.includes(member))) continue;
+                if (focal == null && getId().equals(member.getId())) focal = mem;
+                memIds.put(member.getId());
+                memNames.put(member.getDisplayName());
             }
             jgen.writeArrayFieldStart("memberIds");
             jgen.writeRawValue(memIds.toString());
@@ -3178,19 +3190,19 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
             jgen.writeArrayFieldStart("memberNames");
             jgen.writeRawValue(memNames.toString());
             jgen.writeEndArray();
-            Membership mem = su.getMembershipForMarkedIndividual(this);
-            if (mem != null) {
-                jgen.writeStringField("role", mem.getRole());
-                jgen.writeStringField("startDate", mem.getStartDate());
-                jgen.writeStringField("endDate", mem.getEndDate());
+            if (focal != null) {
+                jgen.writeStringField("role", focal.getRole());
+                jgen.writeStringField("startDate", focal.getStartDate());
+                jgen.writeStringField("endDate", focal.getEndDate());
             }
             jgen.writeEndObject();
         }
         jgen.writeEndArray();
         jgen.writeArrayFieldStart("relationships");
         for (Relationship rel : myShepherd.getAllRelationshipsForMarkedIndividual(this.getId())) {
-            jgen.writeStartObject();
             MarkedIndividual partner = rel.getOtherMarkedIndividual(this);
+            if (view != null && !view.includes(partner)) continue;
+            jgen.writeStartObject();
             if (partner != null) {
                 jgen.writeStringField("partnerName", partner.getDisplayName());
                 jgen.writeStringField("partnerId", partner.getId());
@@ -3206,6 +3218,14 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
             jgen.writeEndObject();
         }
         jgen.writeEndArray();
+        if (partial) {
+            // Totals, owner lists and locations describe the whole history. Omit them together.
+            jgen.writeNumberField("numberEncounters", view.visible.size());
+            jgen.writeArrayFieldStart("encounterIds");
+            for (Encounter enc : view.visible) jgen.writeString(enc.getId());
+            jgen.writeEndArray();
+            return;
+        }
         if (this.getNumEncounters() > 0) {
             Set<String> users = new HashSet<String>();
             Set<String> encIds = new HashSet<String>();
@@ -3222,7 +3242,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
                 Occurrence occ = enc.getOccurrence(myShepherd);
                 if (occ != null) {
                     occIds.add(occ.getId());
-                    Set<MarkedIndividual> coIndivs = occ.getMarkedIndividuals(this);
+                    Set<MarkedIndividual> coIndivs = view == null ? occ.getMarkedIndividuals(this) :
+                        view.cooccurring(occ);
                     for (MarkedIndividual coInd : coIndivs) {
                         if (!coMap.containsKey(coInd)) {
                             coMap.put(coInd, 1);

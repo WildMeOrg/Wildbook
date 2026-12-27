@@ -19,8 +19,23 @@ membership in the database. Before writing, they lock the relationship and
 reload its partner references and notes. A normal JDO refresh skips those
 fields and can return old values after another server changes a record.
 Older relationships that contain only individual IDs follow the same rule.
-Viewing an individual, social unit memberships and co-occurrence counts are
-unchanged.
 
 Run `RelationshipCreateEditServletDbTest` and `RelationshipDeleteServletDbTest`
 with PostgreSQL Testcontainers to check both handlers and the stored records.
+
+## Viewing shared records in v3
+
+The detail responses check visibility separately for each annotation and each
+related individual. A researcher who can view one linked encounter can still
+open the photo or individual. The photo shows annotations from visible
+encounters. Social units and relationships show individuals the viewer can
+access. A co-occurrence requires a visible encounter at the shared sighting.
+
+For a partial individual history, `numberEncounters` counts visible encounters.
+The response omits submitter lists, coordinates, co-occurrences and the
+sighting and media totals. Clients should treat missing totals as unavailable.
+Administrators keep the complete view. These rules leave the OpenSearch
+documents unchanged and require no reindex.
+
+Run `MediaAssetGetPermissionTest` and `MarkedIndividualApiGetTest` to verify
+shared photos, individual visibility and index compatibility.
