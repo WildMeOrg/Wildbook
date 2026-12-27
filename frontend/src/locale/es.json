@@ -137,6 +137,7 @@
   "FILTER_VERBATIM_LOCATION_DESC": "Ingrese una búsqueda exacta o parcial",
   "FILTER_COUNTRY": "País",
   "FILTER_LOCATION_ID": "ID de Ubicación",
+  "FILTER_NO_LOCATION_ID": "Incluir solo encuentros sin ID de Ubicación asignado",
   "FILTER_DATE": "Fecha",
   "FILTER_DATE_DESC": "Utilice los campos a continuación para limitar el período de su búsqueda",
   "FILTER_SIGHTING_DATE": "Fecha del Avistamiento",
