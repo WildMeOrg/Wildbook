@@ -4,9 +4,10 @@
 
 A relationship appears on two individual profiles. To create, edit or delete
 it, a researcher must be able to edit at least one linked encounter on
-**each** individual. An approved view-only collaboration or a public encounter
-alone does not grant this right. Administrators retain edit rights in an
-editable catalog. Both individuals must exist.
+**each** individual through ownership, an edit collaboration or organization
+administrator rights. View-only collaborations, public visibility and
+location roles alone do not grant individual edit rights. Administrators
+retain edit rights in an editable catalog. Both individuals must exist.
 
 The classic handlers check the stored pair before updating or deleting it.
 Replacing a partner also requires edit rights on the new pair. Deleting or

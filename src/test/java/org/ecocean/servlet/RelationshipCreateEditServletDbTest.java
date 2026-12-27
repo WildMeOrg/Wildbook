@@ -92,7 +92,7 @@ class RelationshipCreateEditServletDbTest {
             rel.setMarkedIndividualName2(ind2Id);
             sh.getPM().makePersistent(rel);
             oidString = JDOHelper.getObjectId(rel).toString();
-            sh.commitDBTransaction();
+            assertTrue(sh.commitDBTransactionWithStatus());
         } catch (Exception e) {
             sh.rollbackDBTransaction();
             throw e;
@@ -116,11 +116,12 @@ class RelationshipCreateEditServletDbTest {
         for (String owner : owners) {
             Encounter enc = new Encounter();
             enc.setSubmitterID(owner);
+            enc.setEncounterNumber(name + "-" + owner);
+            enc.setLocationID("rel-site");
             enc.setSkipAutoIndexing(true);
-            sh.storeNewEncounter(enc);
             indiv.addEncounter(enc);
         }
-        sh.storeNewMarkedIndividual(indiv);
+        sh.getPM().makePersistent(indiv);
         return indiv.getId();
     }
 
@@ -268,6 +269,43 @@ class RelationshipCreateEditServletDbTest {
             assertEquals(403, post("alice", false, id, "changed", pair[0], pair[1]).status);
             assertEquals(403, post("alice", true, id, "social", ind1Id, ind2Id).status);
             assertRow(id, pair[0], pair[1], "social", null);
+        }
+    }
+
+    @Test void aLocationRoleAloneDoesNotGrantIndividualEdits() {
+        Shepherd sh = new Shepherd("context0");
+        try {
+            sh.beginDBTransaction();
+            HttpServletRequest researcher = request("alice");
+            when(researcher.isUserInRole("rel-site")).thenReturn(true);
+            assertFalse(RelationshipPermissions.canSave(researcher, sh, null,
+                sh.getMarkedIndividual(ind1Id), sh.getMarkedIndividual(readOnlyId)));
+        } finally {
+            sh.rollbackAndClose();
+        }
+    }
+
+    @Test void concurrentDeletionBeforeLockingReportsNotFound() throws Exception {
+        // A second server deletes the row between the servlet's lookup and permission check.
+        for (boolean delete : new boolean[] { false, true }) {
+            String id = seedIds(ind1Id, ind2Id, null);
+            try (var checks = mockStatic(RelationshipPermissions.class, CALLS_REAL_METHODS)) {
+                var call = delete ?
+                    checks.when(() -> RelationshipPermissions.canDelete(any(), any(), any())) :
+                    checks.when(() -> RelationshipPermissions.canSave(any(), any(), any(), any(), any()));
+                call.thenAnswer(invocation -> {
+                    try (var conn = DriverManager.getConnection(postgres.getJdbcUrl(),
+                            postgres.getUsername(), postgres.getPassword());
+                        var erase = conn.prepareStatement(
+                            "DELETE FROM \"RELATIONSHIP\" WHERE \"RELATIONSHIP_ID\" = ?")) {
+                        erase.setQueryTimeout(5);
+                        erase.setLong(1, Shepherd.parseRelationshipKey(id));
+                        assertEquals(1, erase.executeUpdate());
+                    }
+                    return invocation.callRealMethod();
+                });
+                assertEquals(404, post("alice", delete, id, "social", ind1Id, ind2Id).status);
+            }
         }
     }
 

@@ -80,9 +80,9 @@ public class RelationshipCreate extends HttpServlet {
                     if (!RelationshipPermissions.canSave(request, myShepherd, rel, individual1,
                         individual2)) {
                         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-                        out.println("<strong>Failure:</strong> You need edit permission on both " +
-                            "individuals. Changing partners also requires permission on the " +
-                            "original pair and access to any relationship notes.");
+                        out.println("<strong>Failure:</strong> Both individuals must exist and " +
+                            "you need edit permission on each. Changing partners also requires " +
+                            "permission on the original pair and access to any relationship notes.");
                         return;
                     }
                     if (rel == null) {
@@ -164,6 +164,10 @@ public class RelationshipCreate extends HttpServlet {
                     createThisRelationship = myShepherd.commitDBTransactionWithStatus();
                     serverError = !createThisRelationship;
                 }
+            } catch (javax.jdo.JDOObjectNotFoundException missing) {
+                response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+                out.println("<strong>Failure:</strong> The relationship or an individual no longer exists.");
+                return;
             } catch (Exception e) {
                 myShepherd.rollbackDBTransaction();
                 serverError = true;

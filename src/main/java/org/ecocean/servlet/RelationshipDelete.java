@@ -43,8 +43,8 @@ public class RelationshipDelete extends HttpServlet {
                 if (rel != null) {
                     if (!RelationshipPermissions.canDelete(request, myShepherd, rel)) {
                         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-                        out.println("<strong>Failure:</strong> Deleting a relationship requires " +
-                            "edit permission on both individuals and access to any relationship notes.");
+                        out.println("<strong>Failure:</strong> Both individuals must exist. " +
+                            "Deleting requires edit permission on each and access to any relationship notes.");
                         return;
                     }
                     myShepherd.getPM().deletePersistent(rel);
@@ -61,6 +61,9 @@ public class RelationshipDelete extends HttpServlet {
                     out.println(
                         "<strong>Failure:</strong> The relationship to delete was not found. It may have already been deleted.");
                 }
+            } catch (javax.jdo.JDOObjectNotFoundException missing) {
+                response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+                out.println("<strong>Failure:</strong> The relationship or an individual no longer exists.");
             } catch (Exception e) {
                 response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
                 out.println(

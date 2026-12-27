@@ -3,6 +3,7 @@ package org.ecocean.api;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Set;
+import javax.jdo.JDOObjectNotFoundException;
 import javax.jdo.Query;
 import javax.servlet.http.HttpServletRequest;
 import org.ecocean.CommonConfiguration;
@@ -66,6 +67,7 @@ public final class RelationshipPermissions {
             query.setIgnoreCache(true);
             for (Object[] row : (Collection<Object[]>)query.execute(affected)) {
                 String owner = (String)row[1];
+                // A location role can reveal encounters but does not grant profile edits.
                 if (grants.canEdit(owner)) editable.add((String)row[0]);
                 if (checkNotes && !grants.canViewOwner(owner) &&
                     !LocationRoleAccess.requestHasLocationRole(request, (String)row[2])) return false;
@@ -83,7 +85,8 @@ public final class RelationshipPermissions {
             lock.setResult("type");
             lock.setSerializeRead(true);
             lock.setIgnoreCache(true);
-            lock.execute(stored);
+            if (((Collection<?>)lock.execute(stored)).isEmpty())
+                throw new JDOObjectNotFoundException("Relationship no longer exists");
             db.getPM().refresh(stored);
         } finally {
             lock.closeAll();
