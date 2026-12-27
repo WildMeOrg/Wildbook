@@ -10,17 +10,13 @@ jest.mock("react-intl", () => {
   return {
     ...actual,
     useIntl: () => {
-      const messages = require("../locale/en.json");
+      const messages = require("../src/locale/en.json");
       return {
         formatMessage: ({ id }) => messages[id] || id,
       };
     },
     FormattedMessage: jest.fn().mockImplementation(({ id }) => id),
   };
-});
-
-test("dummy test", () => {
-  expect(true).toBe(true);
 });
 
 process.env.PUBLIC_URL = "";
