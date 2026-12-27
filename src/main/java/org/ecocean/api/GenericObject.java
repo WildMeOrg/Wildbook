@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.net.URL;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.Set;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
@@ -50,28 +52,24 @@ public class GenericObject extends ApiBase {
                     rtn.put("error", "access denied");
                 } else {
                     MediaAsset ma = null;
-                    URL url = null;
                     try {
                         ma = MediaAssetFactory.load(Integer.parseInt(args[1]), myShepherd);
-                        if (ma != null) url = ma.safeURL(myShepherd, request);
                     } catch (Exception ex) {
                         throw new ApiException(ex.toString());
                     }
                     if (ma == null) {
                         rtn.put("statusCode", 404);
                         rtn.put("error", "not found");
-                    } else if (!canUserViewMediaAsset(ma, currentUser, myShepherd)) {
-                        rtn.put("statusCode", 401);
-                        rtn.put("error", "access denied");
                     } else {
-                        rtn.put("success", true);
-                        rtn.put("statusCode", 200);
-                        rtn.put("url", url.toString());
-                        rtn.put("width", ma.getWidth());
-                        rtn.put("height", ma.getHeight());
-                        rtn.put("rotationInfo", ma.getRotationInfo());
+                        // Seeing one encounter grants access to the photo. Check each annotation
+                        // separately before reading its features or returning encounter metadata.
+                        boolean admin = currentUser.isAdmin(myShepherd);
+                        Map<Encounter, Boolean> visible = new IdentityHashMap<>();
                         JSONArray janns = new JSONArray();
                         for (Annotation ann : ma.getAnnotations()) {
+                            Encounter enc = ann.findEncounter(myShepherd);
+                            if (!admin && (enc == null || !visible.computeIfAbsent(enc,
+                                e -> e.canUserView(currentUser, myShepherd)))) continue;
                             JSONObject jann = new JSONObject();
                             if (ann.getFeatures() != null) {
                                 for (Feature ft : ann.getFeatures()) {
@@ -83,11 +81,11 @@ public class GenericObject extends ApiBase {
                                         jann.put("height", (int)ma.getHeight());
                                     } else {
                                         // basically if we have more than one feature, only one wins
-                                        if (ft.getParameters() != null) jann = ft.getParameters();
+                                        JSONObject params = ft.getParameters();
+                                        if (params != null) jann = new JSONObject(params.toString());
                                     }
                                 }
                             }
-                            Encounter enc = ann.findEncounter(myShepherd);
                             if (enc != null) {
                                 jann.put("encounterId", enc.getId());
                                 jann.put("encounterTaxonomy", enc.getTaxonomyString());
@@ -95,6 +93,23 @@ public class GenericObject extends ApiBase {
                             jann.put("id", ann.getId());
                             janns.put(jann);
                         }
+                        if (!admin && janns.length() == 0) {
+                            rtn.put("statusCode", 401);
+                            rtn.put("error", "access denied");
+                            break;
+                        }
+                        URL url;
+                        try {
+                            url = ma.safeURL(myShepherd, request);
+                        } catch (Exception ex) {
+                            throw new ApiException(ex.toString());
+                        }
+                        rtn.put("success", true);
+                        rtn.put("statusCode", 200);
+                        rtn.put("url", url.toString());
+                        rtn.put("width", ma.getWidth());
+                        rtn.put("height", ma.getHeight());
+                        rtn.put("rotationInfo", ma.getRotationInfo());
                         rtn.put("annotations", janns);
                     }
                 }
@@ -164,15 +179,5 @@ public class GenericObject extends ApiBase {
     protected void doPost(HttpServletRequest request, HttpServletResponse response)
     throws ServletException, IOException {
         throw new ServletException("not yet supported");
-    }
-
-    // a media asset is visible to admins and to users who can see one of its encounters
-    static boolean canUserViewMediaAsset(MediaAsset ma, User user, Shepherd myShepherd) {
-        if (user.isAdmin(myShepherd)) return true;
-        for (Annotation ann : ma.getAnnotations()) {
-            Encounter enc = ann.findEncounter(myShepherd);
-            if ((enc != null) && enc.canUserView(user, myShepherd)) return true;
-        }
-        return false;
     }
 }
