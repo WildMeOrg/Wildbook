@@ -234,7 +234,7 @@ final class IndividualNetwork {
         if (other.equals(animal.getId())) return status(400);
         MarkedIndividual peer = access.db.getMarkedIndividual(other);
         if (peer != null) access.db.getPM().refresh(peer);
-        // A relationship is shared. Never write through the uneditable end of a pair.
+        // IndividualDetail has already checked the focal animal. Both ends must be editable.
         if (!access.view(peer) || !access.edit(peer)) return status(403);
         String id = edit.optString("relationshipId", null);
         boolean remove = edit.optBoolean("remove");
@@ -246,7 +246,12 @@ final class IndividualNetwork {
                     other.equals(partnerId(candidate, animal))) rel = candidate;
             }
             if (rel == null) return status(404);
-            access.db.getPM().refresh(rel);
+            // The classic handler can change partners. Recheck the pair under the same lock.
+            try {
+                RelationshipPermissions.lockAndRefresh(access.db, rel);
+            } catch (javax.jdo.JDOObjectNotFoundException removed) {
+                return status(404);
+            }
             if (!other.equals(partnerId(rel, animal))) return status(409);
         }
         if (remove) {

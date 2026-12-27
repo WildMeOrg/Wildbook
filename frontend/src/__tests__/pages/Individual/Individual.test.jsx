@@ -118,13 +118,13 @@ const samples = [
     ],
   },
 ];
-function show(search = "?id=isla", profile = animal) {
+function show(search = "?id=isla", profile = animal, social = network) {
   axios.get.mockImplementation((_, { params }) =>
     Promise.resolve({
       data:
         {
           companions: { ...profile, companions: peers },
-          network,
+          network: social,
           memberships: {
             ...animal,
             memberships: network.memberships,
@@ -139,7 +139,7 @@ function show(search = "?id=isla", profile = animal) {
                     { type: "Neighbor", partner: { name: "Bay", id: "b1" } },
                   ],
                 }
-              : network,
+              : social,
           samples: { ...profile, samples },
         }[params.section] || profile,
     }),
@@ -383,6 +383,26 @@ test("diagrams distinguish observed companions, direct ties and unit members", a
   expect(dialog.getByLabelText(messages.IND_FOCAL_ROLE)).toHaveValue("Mother");
   expect(dialog.getByLabelText(messages.IND_PARTNER_ROLE)).toHaveValue("Calf");
 });
+
+test.each(["focal", "partner"])(
+  "a read-only %s profile leaves the relationship visible without edit or remove buttons",
+  async (readOnly) => {
+    const editable = readOnly !== "focal";
+    const partner = { ...lua, editable: readOnly !== "partner" };
+    show(
+      "?id=isla#relationshipTable",
+      { ...animal, editable },
+      {
+        ...network,
+        editable,
+        relationships: [{ ...network.relationships[0], partner }],
+      },
+    );
+    expect(await screen.findByText(/Mother ← Calf/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Edit Lua" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove Lua" })).toBeNull();
+  },
+);
 
 async function newRelationship(profile = animal) {
   show("?id=" + profile.id + "#relationshipTable", profile);

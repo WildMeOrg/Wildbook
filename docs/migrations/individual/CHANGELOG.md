@@ -1,5 +1,15 @@
 # React individual profile
 
+## Relationship permissions
+
+Creating, editing or deleting a relationship requires edit rights on at least
+one encounter for each individual. The React API and the older relationship
+handlers now use the same database grants. View-only collaborations, public
+visibility and location roles alone do not qualify. Both handlers lock the stored
+relationship before writing. Replacing a partner in the classic handler
+requires permissions on the old and new pair. Restricted notes stay intact.
+The React editor continues to keep the original partner fixed.
+
 ## 2026-12-26 · Adaptive profile photo
 
 The header frames the animal using its visible annotation, including the angle of the box. Tall subjects appear above Details on the left. Use **Move right** or **Move left** to switch sides. Very wide subjects appear in a banner above the name. Other photos sit beside the name. On a phone the landscape photo sits below the name and the tall photo stays beside it.
