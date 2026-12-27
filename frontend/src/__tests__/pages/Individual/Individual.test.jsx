@@ -613,6 +613,18 @@ test.each([
   }
 });
 
+async function expectEditorClosed() {
+  const notice = await screen.findByText(messages.IND_EDIT_CLOSED, {
+    exact: false,
+  });
+  expect(notice).toHaveAttribute("role", "alert");
+  expect(notice).toBeVisible();
+  // The effect moves focus after the modal unmounts and the notice renders.
+  await waitFor(() => expect(notice).toHaveFocus());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  return notice;
+}
+
 test("explains a closed relationship editor when the current individual loses edit access", async () => {
   show("?id=isla#relationshipTable");
   await click("Edit Lua");
@@ -632,12 +644,8 @@ test("explains a closed relationship editor when the current individual loses ed
     }),
   );
   await saveRelationship(form);
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(screen.getByRole("alert")).toHaveTextContent(messages.IND_EDIT_CLOSED);
-  expect(screen.getByRole("alert")).toHaveTextContent(
-    messages.IND_PARTNER_HELP,
-  );
-  expect(screen.getByRole("alert")).toHaveFocus();
+  const notice = await expectEditorClosed();
+  expect(notice).toHaveTextContent(messages.IND_PARTNER_HELP);
   expect(await screen.findByRole("note")).toHaveTextContent(
     messages.IND_PARTNER_HELP,
   );
@@ -667,12 +675,7 @@ test.each(["read-only", "guest", 403, 401])(
     fireEvent.change(form.getByLabelText(messages.IND_PARTNER_ID), {
       target: { value: "p&1" },
     });
-    const notice = await screen.findByText(messages.IND_EDIT_CLOSED, {
-      exact: false,
-    });
-    expect(notice).toBeVisible();
-    expect(notice).toHaveFocus();
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await expectEditorClosed();
     expect(draft).not.toBeInTheDocument();
     expect(axios.patch).not.toHaveBeenCalled();
   },
