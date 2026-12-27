@@ -10,7 +10,7 @@ jest.mock("react-intl", () => {
   return {
     ...actual,
     useIntl: () => {
-      const messages = require("../locale/en.json");
+      const messages = require("../src/locale/en.json");
       return {
         // Substitute simple {placeholder} arguments. Dropping `values` made any message
         // with an argument render its raw ICU pattern, so tests could not assert the copy
@@ -26,10 +26,6 @@ jest.mock("react-intl", () => {
     },
     FormattedMessage: jest.fn().mockImplementation(({ id }) => id),
   };
-});
-
-test("dummy test", () => {
-  expect(true).toBe(true);
 });
 
 process.env.PUBLIC_URL = "";
