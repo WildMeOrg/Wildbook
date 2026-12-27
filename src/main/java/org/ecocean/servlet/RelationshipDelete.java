@@ -1,6 +1,6 @@
 package org.ecocean.servlet;
 
-import org.ecocean.MarkedIndividual;
+import org.ecocean.api.RelationshipPermissions;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.social.*;
 
@@ -24,16 +24,6 @@ public class RelationshipDelete extends HttpServlet {
         doPost(request, response);
     }
 
-    // edit rights on either individual are enough; older relationships only store the ids
-    static boolean canEdit(Relationship rel, HttpServletRequest request, Shepherd myShepherd) {
-        MarkedIndividual one = rel.getMarkedIndividual1();
-        MarkedIndividual two = rel.getMarkedIndividual2();
-        if (one == null) one = myShepherd.getMarkedIndividual(rel.getMarkedIndividualName1());
-        if (two == null) two = myShepherd.getMarkedIndividual(rel.getMarkedIndividualName2());
-        return ServletUtilities.isUserAuthorizedForIndividual(one, request, myShepherd) ||
-                   ServletUtilities.isUserAuthorizedForIndividual(two, request, myShepherd);
-    }
-
     public void doPost(HttpServletRequest request, HttpServletResponse response)
     throws ServletException, IOException {
         // set up for response
@@ -51,15 +41,16 @@ public class RelationshipDelete extends HttpServlet {
                 Relationship rel = myShepherd.getRelationship(
                     request.getParameter("persistenceID"));
                 if (rel != null) {
-                    if (ServletUtilities.denyUnless(canEdit(rel, request, myShepherd), response,
-                        myShepherd))
+                    if (!RelationshipPermissions.canDelete(request, myShepherd, rel)) {
+                        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                        out.println("<strong>Failure:</strong> Deleting a relationship requires " +
+                            "edit permission on both individuals and access to any relationship notes.");
                         return;
+                    }
                     myShepherd.getPM().deletePersistent(rel);
-                    myShepherd.updateDBTransaction();
-                    out.println("<strong>Success:</strong> The relationship of type " +
-                        request.getParameter("type") + " between " +
-                        request.getParameter("markedIndividualName1") + " and " +
-                        request.getParameter("markedIndividualName2") + " was deleted.");
+                    if (!myShepherd.commitDBTransactionWithStatus())
+                        throw new IllegalStateException("Relationship deletion did not commit");
+                    out.println("<strong>Success:</strong> The relationship was deleted.");
                 } else if (Shepherd.parseRelationshipKey(request.getParameter("persistenceID")) ==
                     null) {
                     response.setStatus(HttpServletResponse.SC_BAD_REQUEST);

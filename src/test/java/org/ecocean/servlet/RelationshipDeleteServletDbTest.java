@@ -11,6 +11,8 @@ import javax.jdo.JDOHelper;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import org.ecocean.CommonConfiguration;
+import org.ecocean.MarkedIndividual;
+import org.ecocean.User;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.shepherd.core.TestPMFUtil;
 import org.ecocean.social.Relationship;
@@ -59,6 +61,13 @@ class RelationshipDeleteServletDbTest {
         Shepherd sh = new Shepherd("context0", props);
         try {
             sh.beginDBTransaction();
+            sh.getPM().makePersistent(new User("admin", "pw", "salt"));
+            for (String id : new String[] { "indiv-one", "indiv-two" }) {
+                MarkedIndividual individual = new MarkedIndividual();
+                individual.setId(id);
+                individual.setSkipAutoIndexing(true);
+                sh.getPM().makePersistent(individual);
+            }
             Relationship rel = new Relationship();
             rel.setType("familial");
             rel.setMarkedIndividualName1("indiv-one");
@@ -88,7 +97,11 @@ class RelationshipDeleteServletDbTest {
         HttpServletRequest request = mock(HttpServletRequest.class);
 
         when(request.getParameter("context")).thenReturn("context0");
-        when(request.getUserPrincipal()).thenReturn(() -> "admin");
+        java.security.Principal admin = mock(java.security.Principal.class);
+        when(admin.getName()).thenReturn("admin");
+        when(admin.toString()).thenReturn("admin");
+        when(request.getUserPrincipal()).thenReturn(admin);
+        when(request.isUserInRole("researcher")).thenReturn(true);
         when(request.isUserInRole("admin")).thenReturn(true);
         when(request.getParameter("persistenceID")).thenReturn(persistenceID);
         when(request.getParameter("type")).thenReturn("familial");

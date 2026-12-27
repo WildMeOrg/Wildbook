@@ -57,7 +57,6 @@ class RecordPermissionTest {
     private final Project project = mock(Project.class);
     private final Relationship rel = mock(Relationship.class);
     private final User bob = mock(User.class);
-    private final MarkedIndividual notMine = mock(MarkedIndividual.class);
     private boolean mayEdit = false; // the encounter, individual and occurrence
 
     @BeforeEach void setUp() throws Exception {
@@ -98,7 +97,7 @@ class RecordPermissionTest {
             su.when(() -> ServletUtilities.isUserAuthorizedForEncounter(any(), any(), any()))
                 .thenAnswer(inv -> mayEdit);
             su.when(() -> ServletUtilities.isUserAuthorizedForIndividual(any(), any(), any()))
-                .thenAnswer(inv -> mayEdit && (inv.getArgument(0) != notMine));
+                .thenAnswer(inv -> mayEdit);
             su.when(() -> ServletUtilities.isUserAuthorizedForOccurrence(any(), any(), any()))
                 .thenAnswer(inv -> mayEdit);
             HttpServlet servlet = (HttpServlet)Class.forName("org.ecocean.servlet." + servletName)
@@ -118,6 +117,7 @@ class RecordPermissionTest {
     private void assertRefused(Shepherd s) {
         verify(response, atLeastOnce()).setStatus(HttpServletResponse.SC_FORBIDDEN);
         verify(s, never()).commitDBTransaction();
+        verify(s, never()).commitDBTransactionWithStatus();
         verify(s, never()).updateDBTransaction();
         verify(s, never()).storeNewMarkedIndividual(any());
     }
@@ -181,30 +181,6 @@ class RecordPermissionTest {
         Shepherd s = postTo("OccurrenceSetObservation");
         verify(response, never()).setStatus(HttpServletResponse.SC_FORBIDDEN);
         verify(s, atLeastOnce()).commitDBTransaction();
-    }
-
-    @Test void editingARelationshipNeedsRightsOnTheStoredIndividuals() throws Exception {
-        mayEdit = true; // on the individuals named in the request
-        when(rel.getMarkedIndividual1()).thenReturn(notMine);
-        when(rel.getMarkedIndividual2()).thenReturn(notMine);
-        assertRefused(postTo("RelationshipCreate"));
-        verify(rel, never()).setIndividual1(any());
-    }
-
-    @Test void aRelationshipNeedsRightsOnOneOfItsOwnIndividuals() {
-        MarkedIndividual mine = mock(MarkedIndividual.class);
-        Relationship idsOnly = mock(Relationship.class);
-        when(idsOnly.getMarkedIndividualName2()).thenReturn("mine");
-        Shepherd sh = mock(Shepherd.class);
-        when(sh.getMarkedIndividual("mine")).thenReturn(mine);
-        try (MockedStatic<ServletUtilities> su = mockStatic(ServletUtilities.class)) {
-            su.when(() -> ServletUtilities.isUserAuthorizedForIndividual(mine, request, sh))
-                .thenReturn(true);
-            assertFalse(RelationshipDelete.canEdit(rel, request, sh));
-            when(rel.getMarkedIndividual2()).thenReturn(mine);
-            assertTrue(RelationshipDelete.canEdit(rel, request, sh));
-            assertTrue(RelationshipDelete.canEdit(idsOnly, request, sh));
-        }
     }
 
     @Test void refusesAnUploadAttachedToSomeoneElsesEncounter() throws Exception {

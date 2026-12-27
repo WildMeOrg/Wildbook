@@ -1,6 +1,7 @@
 package org.ecocean.servlet;
 
 import org.ecocean.*;
+import org.ecocean.api.RelationshipPermissions;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.social.*;
 
@@ -57,13 +58,6 @@ public class RelationshipCreate extends HttpServlet {
                         request.getParameter("markedIndividualName1"));
                     MarkedIndividual individual2 = myShepherd.getMarkedIndividual(
                         request.getParameter("markedIndividualName2"));
-                    if (ServletUtilities.denyUnless(
-                        ServletUtilities.isUserAuthorizedForIndividual(individual1, request,
-                            myShepherd) ||
-                        ServletUtilities.isUserAuthorizedForIndividual(individual2, request,
-                            myShepherd),
-                        response, myShepherd))
-                        return;
                     if ((request.getParameter("persistenceID") != null) &&
                         (!request.getParameter("persistenceID").equals(""))) {
                         rel = myShepherd.getRelationship(request.getParameter("persistenceID"));
@@ -82,15 +76,19 @@ public class RelationshipCreate extends HttpServlet {
                             out.close();
                             return;
                         }
-                        if (ServletUtilities.denyUnless(RelationshipDelete.canEdit(rel, request,
-                            myShepherd), response, myShepherd))
-                            return;
-                    } else {
+                    }
+                    if (!RelationshipPermissions.canSave(request, myShepherd, rel, individual1,
+                        individual2)) {
+                        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                        out.println("<strong>Failure:</strong> You need edit permission on both " +
+                            "individuals. Changing partners also requires permission on the " +
+                            "original pair and access to any relationship notes.");
+                        return;
+                    }
+                    if (rel == null) {
                         rel = new Relationship(request.getParameter("type"), individual1,
                             individual2);
                         myShepherd.getPM().makePersistent(rel);
-                        myShepherd.commitDBTransaction();
-                        myShepherd.beginDBTransaction();
                     }
                     if (request.getParameter("type") != null) {
                         rel.setType(request.getParameter("type"));
@@ -156,35 +154,29 @@ public class RelationshipCreate extends HttpServlet {
                             rel.setBidirectional(false);
                         } else { rel.setBidirectional(null); }
                     } else { rel.setBidirectional(null); }
-                    myShepherd.commitDBTransaction();
-
-                    createThisRelationship = true;
                     // check the community and create it if not present
                     if ((request.getParameter("relatedCommunityName") != null) &&
                         (!request.getParameter("relatedCommunityName").trim().equals("")) &&
                         (!myShepherd.isCommunity(request.getParameter("relatedCommunityName")))) {
                         comm.setSocialUnitName(request.getParameter("relatedCommunityName"));
-                        myShepherd.beginDBTransaction();
                         myShepherd.getPM().makePersistent(comm);
-                        myShepherd.commitDBTransaction();
                     }
+                    createThisRelationship = myShepherd.commitDBTransactionWithStatus();
+                    serverError = !createThisRelationship;
                 }
             } catch (Exception e) {
                 myShepherd.rollbackDBTransaction();
                 serverError = true;
                 e.printStackTrace();
             } finally {
-                myShepherd.closeDBTransaction();
+                myShepherd.rollbackAndClose();
                 myShepherd = null;
             }
             // output success statement
             // out.println(ServletUtilities.getHeader(request));
             if (createThisRelationship && !serverError) {
                 response.setStatus(HttpServletResponse.SC_OK);
-                out.println("<strong>Success:</strong> A relationship of type " +
-                    request.getParameter("type") + " was created between " +
-                    request.getParameter("markedIndividualName1") + " and " +
-                    request.getParameter("markedIndividualName2") + ".");
+                out.println("<strong>Success:</strong> The relationship was saved.");
             } else {
                 out.println(
                     "<strong>Failure:</strong>  I could not create the relationship. Have your administrator check the log files for you to understand the problem.");
