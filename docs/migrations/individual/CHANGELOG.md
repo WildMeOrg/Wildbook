@@ -17,15 +17,17 @@ both profiles. If it cannot confirm access, it disables Save or Remove and
 explains how to proceed. Use **Check access again** after a grant or network
 failure. Selecting a different partner keeps your draft. To protect private
 records, an inaccessible partner and an unknown ID get the same warning.
-If you lose edit access to the current profile, the editor closes and the
-page warns that unsaved changes have been discarded.
+If a profile recheck confirms that you lost edit access to the current
+individual or can no longer see its full history when you previously could,
+the editor closes. The page warns that unsaved changes were discarded.
 
 The check reads current database grants for the selected pair. It sends no
 encounter or owner details to the browser. The server still checks both
 individuals when you save. A refusal identifies which side needs access.
 Restrictions on relationship notes or a social unit have separate messages.
-If an edit is refused because notes are no longer accessible, the form removes
-the notes field. Save again to update the other fields and leave stored notes intact.
+If you lose permission to see some of the partner’s encounters while keeping
+edit rights on both profiles, a refused notes edit removes just the notes
+field. Save again to update the other fields and leave stored notes intact.
 Deploy the API and React build together. No reindex or schema change is needed.
 
 ## 2026-12-26 · Adaptive profile photo

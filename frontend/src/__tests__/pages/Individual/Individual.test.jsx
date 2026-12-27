@@ -716,7 +716,7 @@ test("recognizes a new grant when the table loads after the profile", async () =
   ).toBeNull();
 });
 
-test("after a notes refusal the remaining draft can be saved without touching stored notes", async () => {
+async function editWithNotes() {
   show("?id=isla#relationshipTable", animal, {
     ...network,
     relationships: [
@@ -733,11 +733,35 @@ test("after a notes refusal the remaining draft can be saved without touching st
   const notes = form.getByLabelText(messages.RECORD_COMMENTS);
   fireEvent.change(description, { target: { value: "New detail" } });
   fireEvent.change(notes, { target: { value: "New notes" } });
-  axios.patch
-    .mockRejectedValueOnce({
-      response: { status: 403, data: { error: "relationshipNotes" } },
-    })
-    .mockResolvedValueOnce({ data: { success: true } });
+  await waitFor(() =>
+    expect(form.getByRole("button", { name: messages.SAVE })).toBeEnabled(),
+  );
+  axios.patch.mockRejectedValueOnce({
+    response: { status: 403, data: { error: "relationshipNotes" } },
+  });
+  return { form, description, notes };
+}
+
+test("a narrower view of the current profile closes the editor even if it is still editable", async () => {
+  const { form, description, notes } = await editWithNotes();
+  axios.get.mockImplementation(async (_, { params }) => ({
+    data: {
+      ...(params.section === "network" ? network : animal),
+      editable: true,
+      partial: true,
+    },
+  }));
+  await saveRelationship(form);
+  const notice = await expectEditorClosed();
+  expect(notice).toHaveTextContent(messages.IND_REL_NOTES);
+  expect(notes).not.toBeInTheDocument();
+  expect(description).not.toBeInTheDocument();
+  expect(axios.patch).toHaveBeenCalledTimes(1);
+});
+
+test("a partner notes refusal allows a second save without touching the stored notes", async () => {
+  const { form, description, notes } = await editWithNotes();
+  axios.patch.mockResolvedValueOnce({ data: { success: true } });
   await saveRelationship(form);
   expect(await form.findByRole("alert")).toHaveTextContent(
     messages.IND_REL_NOTES_CHANGED,
