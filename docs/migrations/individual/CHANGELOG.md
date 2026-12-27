@@ -5,10 +5,11 @@
 Creating, editing or deleting a relationship requires edit rights on at least
 one encounter for each individual. The React API and the older relationship
 handlers now use the same database grants. View-only collaborations, public
-visibility and location roles alone do not qualify. Both handlers lock the stored
-relationship before writing. Replacing a partner in the classic handler
-requires permissions on the old and new pair. Restricted notes stay intact.
-The React editor continues to keep the original partner fixed.
+visibility and location roles alone do not qualify. Both editors lock the
+relationship and reload the partners and notes before writing. This avoids
+using an old copy after another server changes the record. Replacing a
+partner in the classic handler requires permissions on the old and new pair.
+Restricted notes stay intact. The React editor keeps the original partner fixed.
 
 ## 2026-12-26 · Adaptive profile photo
 

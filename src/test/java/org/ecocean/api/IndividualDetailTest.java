@@ -54,6 +54,29 @@ class IndividualDetailTest {
         assertTrue(IndividualNetwork.canRemove(tie, true));
     }
 
+    @Test void removalStopsIfTheRelationshipDisappearsOrChangesPartnerAfterLookup() {
+        when(request.isUserInRole("admin")).thenReturn(true);
+        IndividualAccess access = access();
+        MarkedIndividual peer = new MarkedIndividual();
+        Relationship tie = new Relationship("family", animal, peer);
+        var pm = mock(javax.jdo.PersistenceManager.class);
+        when(db.getPM()).thenReturn(pm);
+        when(db.getMarkedIndividual(peer.getId())).thenReturn(peer);
+        when(db.getAllRelationshipsReferencing(animal)).thenReturn(List.of(tie));
+        JSONObject remove = new JSONObject().put("remove", true)
+            .put("relationshipId", "1").put("partnerId", peer.getId());
+        try (var ids = mockStatic(MarkedIndividualInfo.class);
+            var locks = mockStatic(RelationshipPermissions.class)) {
+            ids.when(() -> MarkedIndividualInfo.relationshipDatastoreId(tie)).thenReturn("1");
+            locks.when(() -> RelationshipPermissions.lockAndRefresh(db, tie))
+                .thenThrow(new javax.jdo.JDOObjectNotFoundException())
+                .thenAnswer(call -> { tie.setIndividual2(new MarkedIndividual()); return null; });
+            assertEquals(404, IndividualNetwork.relationship(animal, remove, access).getInt("statusCode"));
+            assertEquals(409, IndividualNetwork.relationship(animal, remove, access).getInt("statusCode"));
+            verify(pm, never()).deletePersistent(tie);
+        }
+    }
+
     @Test void uploadAndConcurrentCommentBothSurvive(@TempDir Path dir) throws Exception {
         concurrentUpload("comment", dir);
     }
