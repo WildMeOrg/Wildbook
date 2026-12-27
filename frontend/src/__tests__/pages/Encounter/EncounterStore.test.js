@@ -190,7 +190,9 @@ describe("EncounterStore", () => {
       expect(axios.post).toHaveBeenCalledWith(
         "/api/v3/search/individual?size=20&from=0",
         expect.objectContaining({
-          sort: [{ names: { order: "desc", unmapped_type: "keyword" } }],
+          sort: [
+            { names: { order: "desc", mode: "min", unmapped_type: "keyword" } },
+          ],
         }),
       );
     });
@@ -739,26 +741,48 @@ describe("EncounterStore", () => {
     });
 
     describe("Encounter Annotations / Match Result Clickable", () => {
+      const box = { encounterId: "enc-123", boundingBox: [0, 0, 10, 10] };
+
       it("filters encounter annotations by selected image and encounter id", () => {
         store.setEncounterData({
           id: "enc-123",
           mediaAssets: [
             {
               annotations: [
-                { id: "ann-1", encounterId: "enc-123" },
-                { id: "ann-2", encounterId: "enc-456" },
-                { id: "ann-3", encounterId: "enc-123" },
+                { ...box, id: "ann-1" },
+                { ...box, id: "ann-2", encounterId: "enc-456" },
+                { ...box, id: "ann-3" },
               ],
             },
+            { annotations: [{ ...box, id: "ann-4" }] },
           ],
         });
 
         store.setSelectedImageIndex(0);
-
         expect(store.encounterAnnotations.map((a) => a.id)).toEqual([
           "ann-1",
           "ann-3",
         ]);
+
+        store.setSelectedImageIndex(1);
+        expect(store.encounterAnnotations.map((a) => a.id)).toEqual(["ann-4"]);
+      });
+
+      it("excludes trivial annotations and missing or zero-area boxes", () => {
+        const annotations = [
+          { ...box, id: "keep" },
+          { ...box, id: "trivial", isTrivial: true },
+          { id: "no-bbox", encounterId: "enc-123" },
+          { ...box, id: "zero-width", boundingBox: [0, 0, 0, 10] },
+          { ...box, id: "zero-height", boundingBox: [0, 0, 10, 0] },
+        ];
+        store.setEncounterData({
+          id: "enc-123",
+          mediaAssets: [{ annotations }],
+        });
+        store.setSelectedImageIndex(0);
+
+        expect(store.encounterAnnotations.map((a) => a.id)).toEqual(["keep"]);
       });
 
       it("hasMatchableAnnotations is true for a matchAgainst+acmId unity annotation (isTrivial, full-image bbox)", () => {
@@ -829,6 +853,7 @@ describe("EncounterStore", () => {
                 {
                   id: "ann-1",
                   encounterId: "enc-123",
+                  boundingBox: [0, 0, 10, 10],
                   iaTaskId: "task-123",
                   iaTaskParameters: { skipIdent: false },
                   identificationStatus: "complete",
@@ -854,6 +879,7 @@ describe("EncounterStore", () => {
                 {
                   id: "ann-1",
                   encounterId: "enc-123",
+                  boundingBox: [0, 0, 10, 10],
                   iaTaskId: "task-123",
                   iaTaskParameters: { skipIdent: true },
                   identificationStatus: "complete",

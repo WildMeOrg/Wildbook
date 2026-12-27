@@ -5,12 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { IntlProvider } from "react-intl";
 import axios from "axios";
 import { useSiteSettings } from "../../../SiteSettingsContext";
-
-jest.mock("react", () => jest.requireActual("react"));
-
-jest.mock("mobx-react-lite", () => ({
-  observer: (Comp) => Comp,
-}));
+import Encounter from "../../../pages/Encounter/Encounter";
 
 jest.mock("axios", () => {
   const api = { get: jest.fn() };
@@ -150,6 +145,7 @@ jest.mock("../../../pages/Encounter/AttributesSectionEdit", () => ({
 }));
 
 jest.mock("../../../pages/Encounter/stores", () => {
+  const { action, makeObservable, observable } = require("mobx");
   const makeFn = () => jest.fn();
 
   class EncounterStore {
@@ -171,14 +167,18 @@ jest.mock("../../../pages/Encounter/stores", () => {
         id: "E-INIT",
         state: "unidentifiable",
       };
-      this.setEncounterData = jest.fn((data) => {
-        this.encounterData = data;
-      });
-      this.setMediaAssets = jest.fn((assets) => {
-        if (this.encounterData) {
+      // The page starts polling after an observed change to the media assets.
+      makeObservable(this, { encounterData: observable });
+      this.setEncounterData = jest.fn(
+        action((data) => {
+          this.encounterData = data;
+        }),
+      );
+      this.setMediaAssets = jest.fn(
+        action((assets) => {
           this.encounterData.mediaAssets = assets;
-        }
-      });
+        }),
+      );
       this.refreshEncounterData = makeFn();
 
       this.access = preset.access ?? "write";
@@ -232,38 +232,30 @@ const setUrl = (id = "E-555") => {
   window.history.pushState({}, "", `/encounter?number=${id}`);
 };
 
-const renderEncounter = () => {
-  let Encounter;
-  jest.isolateModules(() => {
-    Encounter = require("../../../pages/Encounter/Encounter").default;
-  });
-
+const renderEncounter = () =>
   render(
     <IntlProvider locale="en" messages={{}}>
       <Encounter />
     </IntlProvider>,
   );
-};
 
-// Flush all pending promises / React state updates (works with fake timers)
-const flushPromises = async () => {
-  await act(async () => {});
-};
+// Let the mocked response and the resulting MobX update settle under fake timers.
+const flushPromises = () => act(() => Promise.resolve());
+
+beforeEach(() => {
+  global.__MOCK_STORE_PRESET__ = undefined;
+  global.__LAST_ENCOUNTER_STORE__ = undefined;
+  jest.clearAllMocks();
+  axios.get.mockReset();
+  useSiteSettings.mockReturnValue({
+    data: { encounterState: ["unidentifiable", "identified", "rejected"] },
+    isLoading: false,
+    error: null,
+  });
+});
 
 describe("Encounter page – stable behavior tests", () => {
-  beforeEach(() => {
-    useSiteSettings.mockReturnValue({
-      data: { encounterState: ["unidentifiable", "identified", "rejected"] },
-      isLoading: false,
-      error: null,
-    });
-    jest.useRealTimers();
-    global.__MOCK_STORE_PRESET__ = undefined;
-    global.__LAST_ENCOUNTER_STORE__ = undefined;
-    jest.clearAllMocks();
-  });
-
-  test("loads encounter by id from URL and renders main sections", () => {
+  test("loads encounter by id from URL and renders main sections", async () => {
     setUrl("E-999");
 
     axios.get.mockResolvedValueOnce({
@@ -271,6 +263,7 @@ describe("Encounter page – stable behavior tests", () => {
     });
 
     renderEncounter();
+    await flushPromises();
 
     expect(screen.getByTestId("pill-selected")).toBeInTheDocument();
 
@@ -285,6 +278,7 @@ describe("Encounter page – stable behavior tests", () => {
     });
 
     renderEncounter();
+    await flushPromises();
 
     const user = userEvent.setup();
     await user.click(await screen.findByTestId("pill-select-identified"));
@@ -302,6 +296,7 @@ describe("Encounter page – stable behavior tests", () => {
     });
 
     renderEncounter();
+    await flushPromises();
 
     const user = userEvent.setup();
     await user.click(await screen.findByTestId("icon-contact"));
@@ -324,6 +319,7 @@ describe("Encounter page – stable behavior tests", () => {
     });
 
     renderEncounter();
+    await flushPromises();
 
     const user = userEvent.setup();
 
@@ -358,22 +354,7 @@ describe("Encounter page – stable behavior tests", () => {
 });
 
 describe("Encounter page – polling behavior", () => {
-  const renderWithResult = () => {
-    let Encounter;
-    jest.isolateModules(() => {
-      Encounter = require("../../../pages/Encounter/Encounter").default;
-    });
-    return render(
-      <IntlProvider locale="en" messages={{}}>
-        <Encounter />
-      </IntlProvider>,
-    );
-  };
-
   beforeEach(() => {
-    global.__MOCK_STORE_PRESET__ = undefined;
-    global.__LAST_ENCOUNTER_STORE__ = undefined;
-    jest.clearAllMocks();
     jest.useFakeTimers();
   });
 
@@ -385,7 +366,7 @@ describe("Encounter page – polling behavior", () => {
     setUrl("E-POLL-1");
     axios.get.mockResolvedValue({ data: { id: "E-POLL-1", mediaAssets: [] } });
 
-    renderWithResult();
+    renderEncounter();
     await flushPromises();
 
     expect(axios.get).toHaveBeenCalledTimes(1);
@@ -402,7 +383,7 @@ describe("Encounter page – polling behavior", () => {
       data: { id: "E-POLL-2", mediaAssets: [{ detectionStatus: "complete" }] },
     });
 
-    renderWithResult();
+    renderEncounter();
     await flushPromises();
 
     expect(axios.get).toHaveBeenCalledTimes(1);
@@ -419,7 +400,7 @@ describe("Encounter page – polling behavior", () => {
       data: { id: "E-POLL-2b", mediaAssets: [{ detectionStatus: "error" }] },
     });
 
-    renderWithResult();
+    renderEncounter();
     await flushPromises();
 
     act(() => jest.advanceTimersByTime(3001));
@@ -441,7 +422,7 @@ describe("Encounter page – polling behavior", () => {
         },
       });
 
-    renderWithResult();
+    renderEncounter();
     await flushPromises(); // first fetch resolves, setTimeout(fetchEncounter, 3000) is scheduled
 
     expect(axios.get).toHaveBeenCalledTimes(1);
@@ -458,7 +439,7 @@ describe("Encounter page – polling behavior", () => {
       data: { id: "E-POLL-3b", mediaAssets: [{ detectionStatus: null }] },
     });
 
-    renderWithResult();
+    renderEncounter();
     await flushPromises();
 
     expect(axios.get).toHaveBeenCalledTimes(1);
@@ -475,7 +456,7 @@ describe("Encounter page – polling behavior", () => {
       data: { id: "E-POLL-3c", mediaAssets: [{ detectionStatus: "" }] },
     });
 
-    renderWithResult();
+    renderEncounter();
     await flushPromises();
 
     expect(axios.get).toHaveBeenCalledTimes(1);
@@ -492,7 +473,7 @@ describe("Encounter page – polling behavior", () => {
       data: { id: "E-POLL-3d", mediaAssets: [{}] },
     });
 
-    renderWithResult();
+    renderEncounter();
     await flushPromises();
 
     expect(axios.get).toHaveBeenCalledTimes(1);
@@ -516,7 +497,7 @@ describe("Encounter page – polling behavior", () => {
         },
       });
 
-    renderWithResult();
+    renderEncounter();
     await flushPromises();
 
     act(() => jest.advanceTimersByTime(3000));
@@ -542,7 +523,7 @@ describe("Encounter page – polling behavior", () => {
         data: { id: "E-POLL-6", mediaAssets: secondMediaAssets },
       });
 
-    renderWithResult();
+    renderEncounter();
     await flushPromises();
 
     const store = global.__LAST_ENCOUNTER_STORE__;
@@ -557,13 +538,46 @@ describe("Encounter page – polling behavior", () => {
     expect(store.setMediaAssets).toHaveBeenCalledWith(secondMediaAssets);
   });
 
+  test("polling restarts when a new photo is awaiting detection", async () => {
+    const id = "E-POLL-RESTART";
+    setUrl(id);
+    const firstRunning = { id: "m1", detectionStatus: "running" };
+    const first = { id: "m1", detectionStatus: "complete" };
+    const added = { id: "m2", detectionStatus: "running" };
+    const complete = { ...added, detectionStatus: "complete-mlservice" };
+    axios.get
+      .mockResolvedValueOnce({ data: { id, mediaAssets: [firstRunning] } })
+      .mockResolvedValueOnce({ data: { id, mediaAssets: [first] } })
+      .mockResolvedValueOnce({ data: { id, mediaAssets: [first, complete] } });
+
+    renderEncounter();
+    await flushPromises();
+    act(() => jest.advanceTimersByTime(3000));
+    await flushPromises();
+    expect(axios.get).toHaveBeenCalledTimes(2);
+
+    act(() => jest.advanceTimersByTime(3000));
+    expect(axios.get).toHaveBeenCalledTimes(2);
+
+    const store = global.__LAST_ENCOUNTER_STORE__;
+    act(() => store.setMediaAssets([first, added]));
+    act(() => jest.advanceTimersByTime(3000));
+    await flushPromises();
+
+    expect(axios.get).toHaveBeenCalledTimes(3);
+    expect(axios.get).toHaveBeenLastCalledWith(`/api/v3/encounters/${id}`);
+    expect(store.encounterData.mediaAssets).toEqual([first, complete]);
+    act(() => jest.advanceTimersByTime(3000));
+    expect(axios.get).toHaveBeenCalledTimes(3);
+  });
+
   test("unmounting before the poll fires cancels the scheduled fetch", async () => {
     setUrl("E-POLL-5");
     axios.get.mockResolvedValue({
       data: { id: "E-POLL-5", mediaAssets: [{ detectionStatus: "running" }] },
     });
 
-    const { unmount } = renderWithResult();
+    const { unmount } = renderEncounter();
     await flushPromises(); // first fetch resolves, setTimeout is scheduled
 
     expect(axios.get).toHaveBeenCalledTimes(1);
