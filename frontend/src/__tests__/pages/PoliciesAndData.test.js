@@ -10,6 +10,9 @@ import ThemeColorContext from "../../ThemeColorProvider";
 import AuthContext from "../../AuthProvider";
 import messages from "../../locale/en.json";
 
+// Exercise the same locale interpolation that users see in PDF errors.
+jest.unmock("react-intl");
+
 jest.mock("../../pages/Citation", () => {
   const React = require("react");
   const MockCitingWildbook = () =>
@@ -33,7 +36,7 @@ const mockTheme = {
 const renderComponent = ({
   locale = "en",
   theme = mockTheme,
-  initialPath = "/policies",
+  initialPath = "/policies-and-data",
 } = {}) => {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -60,30 +63,46 @@ const renderComponent = ({
 
 describe("PoliciesAndData Component", () => {
   beforeEach(() => {
-    jest.clearAllMocks();
+    fetch.mockReset().mockResolvedValue({ ok: true });
   });
 
   describe("Initial Rendering", () => {
     test("renders the main title", () => {
-      renderComponent();
-      expect(screen.getByText("MENU_POLICIES_AND_DATA")).toBeInTheDocument();
+      renderComponent({
+        initialPath: "/policies-and-data?section=citing_wildbook",
+      });
+      expect(
+        screen.getByText(messages.MENU_POLICIES_AND_DATA),
+      ).toBeInTheDocument();
     });
 
     test("renders all navigation sections", () => {
-      renderComponent();
-      expect(screen.getByText("MENU_LEARN_PRIVACYPOLICY")).toBeInTheDocument();
-      expect(screen.getByText("MENU_LEARN_TERMSOFUSE")).toBeInTheDocument();
-      expect(screen.getByText("MENU_LEARN_CITINGWILDBOOK")).toBeInTheDocument();
+      renderComponent({
+        initialPath: "/policies-and-data?section=citing_wildbook",
+      });
+      expect(
+        screen.getByText(messages.MENU_LEARN_PRIVACYPOLICY),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(messages.MENU_LEARN_TERMSOFUSE),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(messages.MENU_LEARN_CITINGWILDBOOK),
+      ).toBeInTheDocument();
     });
 
-    test("renders default section (Privacy Policy) when no section param provided", () => {
+    test("defaults to Privacy Policy without a section parameter", async () => {
       renderComponent();
-      expect(screen.queryByTestId("citing-wildbook")).not.toBeInTheDocument();
-      expect(fetch).toHaveBeenCalled();
+      expect(await screen.findByTitle("PRIVACY_POLICY-pdf")).toHaveAttribute(
+        "src",
+        "/files/privacy_policy_en.pdf",
+      );
     });
 
     test("renders chevron icons for all sections", () => {
-      renderComponent();
+      renderComponent({
+        initialPath: "/policies-and-data?section=citing_wildbook",
+      });
       const chevrons = document.querySelectorAll(".bi-chevron-right");
       expect(chevrons).toHaveLength(3);
     });
@@ -93,49 +112,49 @@ describe("PoliciesAndData Component", () => {
     test("renders Privacy Policy when section param is 'privacy_policy'", async () => {
       fetch.mockResolvedValueOnce({ ok: true });
       renderComponent({
-        initialPath: "/policies?section=privacy_policy",
+        initialPath: "/policies-and-data?section=privacy_policy",
       });
 
-      await waitFor(() => {
-        expect(fetch).toHaveBeenCalled();
-      });
+      expect(
+        await screen.findByTitle("PRIVACY_POLICY-pdf"),
+      ).toBeInTheDocument();
     });
 
     test("renders Terms of Use when section param is 'terms_of_use'", async () => {
       fetch.mockResolvedValueOnce({ ok: true });
       renderComponent({
-        initialPath: "/policies?section=terms_of_use",
+        initialPath: "/policies-and-data?section=terms_of_use",
       });
 
-      await waitFor(() => {
-        expect(fetch).toHaveBeenCalled();
-      });
+      expect(await screen.findByTitle("TERMS_OF_USE-pdf")).toBeInTheDocument();
     });
 
     test("renders Citing Wildbook when section param is 'citing_wildbook'", () => {
       renderComponent({
-        initialPath: "/policies?section=citing_wildbook",
+        initialPath: "/policies-and-data?section=citing_wildbook",
       });
       expect(screen.getByTestId("citing-wildbook")).toBeInTheDocument();
     });
 
-    test("handles uppercase section params", async () => {
+    test("falls back to Privacy Policy for uppercase section params", async () => {
       fetch.mockResolvedValueOnce({ ok: true });
       renderComponent({
-        initialPath: "/policies?section=PRIVACY_POLICY",
+        initialPath: "/policies-and-data?section=TERMS_OF_USE",
       });
 
-      await waitFor(() => {
-        expect(fetch).toHaveBeenCalled();
-      });
+      expect(
+        await screen.findByTitle("PRIVACY_POLICY-pdf"),
+      ).toBeInTheDocument();
     });
 
-    test("defaults to Privacy Policy for invalid section param", () => {
+    test("defaults to Privacy Policy for invalid section param", async () => {
       renderComponent({
-        initialPath: "/policies?section=invalid",
+        initialPath: "/policies-and-data?section=invalid",
       });
-      expect(screen.queryByTestId("citing-wildbook")).not.toBeInTheDocument();
-      expect(fetch).toHaveBeenCalled();
+      expect(await screen.findByTitle("PRIVACY_POLICY-pdf")).toHaveAttribute(
+        "src",
+        "/files/privacy_policy_en.pdf",
+      );
     });
   });
 
@@ -144,28 +163,32 @@ describe("PoliciesAndData Component", () => {
       const user = userEvent.setup();
       fetch.mockResolvedValue({ ok: true });
 
-      renderComponent();
+      renderComponent({
+        initialPath: "/policies-and-data?section=citing_wildbook",
+      });
 
-      const privacyPolicyLink = screen.getByText("MENU_LEARN_PRIVACYPOLICY");
+      const privacyPolicyLink = screen.getByText(
+        messages.MENU_LEARN_PRIVACYPOLICY,
+      );
       await user.click(privacyPolicyLink);
 
-      await waitFor(() => {
-        expect(fetch).toHaveBeenCalled();
-      });
+      expect(
+        await screen.findByTitle("PRIVACY_POLICY-pdf"),
+      ).toBeInTheDocument();
     });
 
     test("switches to Terms of Use when clicked", async () => {
       const user = userEvent.setup();
       fetch.mockResolvedValue({ ok: true });
 
-      renderComponent();
+      renderComponent({
+        initialPath: "/policies-and-data?section=citing_wildbook",
+      });
 
-      const termsLink = screen.getByText("MENU_LEARN_TERMSOFUSE");
+      const termsLink = screen.getByText(messages.MENU_LEARN_TERMSOFUSE);
       await user.click(termsLink);
 
-      await waitFor(() => {
-        expect(fetch).toHaveBeenCalled();
-      });
+      expect(await screen.findByTitle("TERMS_OF_USE-pdf")).toBeInTheDocument();
     });
 
     test("switches to Citing Wildbook when clicked", async () => {
@@ -173,10 +196,10 @@ describe("PoliciesAndData Component", () => {
       fetch.mockResolvedValue({ ok: true });
 
       renderComponent({
-        initialPath: "/policies?section=privacy_policy",
+        initialPath: "/policies-and-data?section=privacy_policy",
       });
 
-      const citingLink = screen.getByText("MENU_LEARN_CITINGWILDBOOK");
+      const citingLink = screen.getByText(messages.MENU_LEARN_CITINGWILDBOOK);
       await user.click(citingLink);
 
       await waitFor(() => {
@@ -186,10 +209,10 @@ describe("PoliciesAndData Component", () => {
 
     test("applies active styling to selected section", () => {
       renderComponent({
-        initialPath: "/policies?section=citing_wildbook",
+        initialPath: "/policies-and-data?section=citing_wildbook",
       });
 
-      const citingLink = screen.getByText("MENU_LEARN_CITINGWILDBOOK");
+      const citingLink = screen.getByText(messages.MENU_LEARN_CITINGWILDBOOK);
       const spanElement = citingLink.closest("span");
 
       expect(spanElement).toHaveClass("fw-semibold");
@@ -206,7 +229,7 @@ describe("PoliciesAndData Component", () => {
       );
 
       renderComponent({
-        initialPath: "/policies?section=privacy_policy",
+        initialPath: "/policies-and-data?section=privacy_policy",
       });
 
       expect(screen.getByText("Loading…")).toBeInTheDocument();
@@ -214,15 +237,17 @@ describe("PoliciesAndData Component", () => {
       expect(spinner).toBeInTheDocument();
     });
 
-    test("shows 'PDF not found' message when PDF does not exist", async () => {
+    test("explains when the PDF is unavailable", async () => {
       fetch.mockResolvedValue({ ok: false });
 
       renderComponent({
-        initialPath: "/policies?section=privacy_policy",
+        initialPath: "/policies-and-data?section=privacy_policy",
       });
 
       await waitFor(() => {
-        expect(screen.getByText(/PDF not available for locale/)).toBeInTheDocument();
+        expect(
+          screen.getByText(/PDF not available for locale/),
+        ).toBeInTheDocument();
       });
     });
 
@@ -230,7 +255,7 @@ describe("PoliciesAndData Component", () => {
       fetch.mockResolvedValue({ ok: true });
 
       renderComponent({
-        initialPath: "/policies?section=privacy_policy",
+        initialPath: "/policies-and-data?section=privacy_policy",
       });
 
       await waitFor(() => {
@@ -241,7 +266,7 @@ describe("PoliciesAndData Component", () => {
 
     test("does not show loading state for component sections", () => {
       renderComponent({
-        initialPath: "/policies?section=citing_wildbook",
+        initialPath: "/policies-and-data?section=citing_wildbook",
       });
 
       expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
@@ -254,7 +279,7 @@ describe("PoliciesAndData Component", () => {
       fetch.mockResolvedValueOnce({ ok: true });
 
       renderComponent({
-        initialPath: "/policies?section=privacy_policy",
+        initialPath: "/policies-and-data?section=privacy_policy",
         locale: "es",
       });
 
@@ -271,15 +296,15 @@ describe("PoliciesAndData Component", () => {
         .mockResolvedValueOnce({ ok: true });
 
       renderComponent({
-        initialPath: "/policies?section=privacy_policy",
+        initialPath: "/policies-and-data?section=privacy_policy",
         locale: "es",
       });
 
-      await waitFor(() => {
-        expect(fetch).toHaveBeenCalledTimes(2);
-        const secondCall = fetch.mock.calls[1][0];
-        expect(secondCall).toContain("privacy_policy_en.pdf");
-      });
+      expect(await screen.findByTitle("PRIVACY_POLICY-pdf")).toHaveAttribute(
+        "src",
+        "/files/privacy_policy_en.pdf",
+      );
+      expect(fetch).toHaveBeenCalledTimes(2);
     });
 
     test("shows error when both locale-specific and English PDFs not found", async () => {
@@ -288,7 +313,7 @@ describe("PoliciesAndData Component", () => {
         .mockResolvedValueOnce({ ok: false });
 
       renderComponent({
-        initialPath: "/policies?section=privacy_policy",
+        initialPath: "/policies-and-data?section=privacy_policy",
         locale: "fr",
       });
 
@@ -304,7 +329,7 @@ describe("PoliciesAndData Component", () => {
       fetch.mockResolvedValue({ ok: true });
 
       renderComponent({
-        initialPath: "/policies?section=terms_of_use",
+        initialPath: "/policies-and-data?section=terms_of_use",
       });
 
       await waitFor(() => {
@@ -326,10 +351,10 @@ describe("PoliciesAndData Component", () => {
 
       renderComponent({
         theme: customTheme,
-        initialPath: "/policies?section=citing_wildbook",
+        initialPath: "/policies-and-data?section=citing_wildbook",
       });
 
-      const citingLink = screen.getByText("MENU_LEARN_CITINGWILDBOOK");
+      const citingLink = screen.getByText(messages.MENU_LEARN_CITINGWILDBOOK);
       const listItem = citingLink.closest(".list-group-item");
 
       expect(listItem).toHaveStyle({ color: "#ff0000" });
@@ -337,10 +362,10 @@ describe("PoliciesAndData Component", () => {
 
     test("applies GrayText color to inactive sections", () => {
       renderComponent({
-        initialPath: "/policies?section=citing_wildbook",
+        initialPath: "/policies-and-data?section=citing_wildbook",
       });
 
-      const privacyLink = screen.getByText("MENU_LEARN_PRIVACYPOLICY");
+      const privacyLink = screen.getByText(messages.MENU_LEARN_PRIVACYPOLICY);
       const listItem = privacyLink.closest(".list-group-item");
 
       expect(listItem).toHaveStyle({ color: "GrayText" });
@@ -354,7 +379,7 @@ describe("PoliciesAndData Component", () => {
       );
 
       const { unmount } = renderComponent({
-        initialPath: "/policies?section=privacy_policy",
+        initialPath: "/policies-and-data?section=privacy_policy",
       });
 
       unmount();
@@ -370,7 +395,7 @@ describe("PoliciesAndData Component", () => {
       fetch.mockResolvedValue({ ok: true });
 
       renderComponent({
-        initialPath: "/policies?section=privacy_policy",
+        initialPath: "/policies-and-data?section=privacy_policy",
         locale: "en",
       });
 
@@ -387,7 +412,7 @@ describe("PoliciesAndData Component", () => {
       fetch.mockResolvedValue({ ok: true });
 
       renderComponent({
-        initialPath: "/policies?section=terms_of_use",
+        initialPath: "/policies-and-data?section=terms_of_use",
       });
 
       await waitFor(() => {
@@ -404,11 +429,13 @@ describe("PoliciesAndData Component", () => {
       fetch.mockRejectedValue(new Error("Network error"));
 
       renderComponent({
-        initialPath: "/policies?section=privacy_policy",
+        initialPath: "/policies-and-data?section=privacy_policy",
       });
 
       await waitFor(() => {
-        expect(screen.getByText(/PDF not available for locale/)).toBeInTheDocument();
+        expect(
+          screen.getByText(/PDF not available for locale/),
+        ).toBeInTheDocument();
       });
     });
 
@@ -416,7 +443,7 @@ describe("PoliciesAndData Component", () => {
       fetch.mockResolvedValue({ ok: false });
 
       renderComponent({
-        initialPath: "/policies?section=privacy_policy",
+        initialPath: "/policies-and-data?section=privacy_policy",
         locale: "de",
       });
 
@@ -433,7 +460,7 @@ describe("PoliciesAndData Component", () => {
       fetch.mockResolvedValue({ ok: true });
 
       renderComponent({
-        initialPath: "/policies?section=privacy_policy",
+        initialPath: "/policies-and-data?section=privacy_policy",
       });
 
       await waitFor(() => {
@@ -443,7 +470,9 @@ describe("PoliciesAndData Component", () => {
     });
 
     test("chevron icons are hidden from screen readers", () => {
-      renderComponent();
+      renderComponent({
+        initialPath: "/policies-and-data?section=citing_wildbook",
+      });
 
       const chevrons = document.querySelectorAll(".bi-chevron-right");
       chevrons.forEach((chevron) => {
@@ -451,13 +480,20 @@ describe("PoliciesAndData Component", () => {
       });
     });
 
-    test("navigation items are keyboard accessible", () => {
-      renderComponent();
+    test("keyboard navigation opens the Privacy Policy", async () => {
+      const user = userEvent.setup();
+      renderComponent({
+        initialPath: "/policies-and-data?section=citing_wildbook",
+      });
 
-      const listItems = screen
-        .getByText("MENU_LEARN_PRIVACYPOLICY")
-        .closest(".list-group-item");
-      expect(listItems).toHaveStyle({ cursor: "pointer" });
+      await user.tab();
+      expect(
+        screen.getByRole("button", { name: messages.MENU_LEARN_PRIVACYPOLICY }),
+      ).toHaveFocus();
+      await user.keyboard("{Enter}");
+      expect(
+        await screen.findByTitle("PRIVACY_POLICY-pdf"),
+      ).toBeInTheDocument();
     });
   });
 });

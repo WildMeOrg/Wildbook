@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, screen, act } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import LoginPage from "../../../pages/Login";
 import useLogin from "../../../models/auth/useLogin";
 import { renderWithProviders } from "../../../utils/utils";
@@ -31,36 +31,27 @@ describe("LoginPage Tests", () => {
   let mockAuthenticate;
   let mockSetError;
 
-  test("cannot submit an empty username and password", async () => {
+  test("cannot submit an empty username and password", () => {
     renderWithProviders(<LoginPage />);
 
-    // the page used to call authenticate("", "") here; it now refuses the submit outright
     fireEvent.click(screen.getByRole("checkbox"));
     expect(screen.getByRole("button", { name: /sign in/i })).toBeDisabled();
 
-    await act(async () => {
-      screen.getByRole("button", { name: /sign in/i }).click();
-    });
+    fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
 
     expect(mockAuthenticate).not.toHaveBeenCalled();
   });
 
-  test("should show error when entering incorrect credentials", async () => {
+  test("clears the prior error and submits the supplied credentials", () => {
     renderWithProviders(<LoginPage />);
 
     const usernameInput = screen.getByPlaceholderText("Username");
     const passwordInput = screen.getByPlaceholderText("Password");
 
-    await act(async () => {
-      fireEvent.change(usernameInput, { target: { value: "wrongUser" } });
-      fireEvent.change(passwordInput, { target: { value: "wrongPass" } });
-    });
-
-    await act(async () => {
-      // Sign In stays disabled until the terms checkbox is ticked
-      fireEvent.click(screen.getByRole("checkbox"));
-      screen.getByRole("button", { name: /sign in/i }).click();
-    });
+    fireEvent.change(usernameInput, { target: { value: "wrongUser" } });
+    fireEvent.change(passwordInput, { target: { value: "wrongPass" } });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
 
     expect(mockSetError).toHaveBeenCalledWith(null);
     expect(mockAuthenticate).toHaveBeenCalledWith("wrongUser", "wrongPass");

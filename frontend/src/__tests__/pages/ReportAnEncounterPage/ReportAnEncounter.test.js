@@ -3,6 +3,7 @@ import { screen, fireEvent, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "../../../utils/utils";
 import ReportEncounter from "../../../pages/ReportsAndManagamentPages/ReportEncounter";
 import { useSiteSettings } from "../../../SiteSettingsContext";
+import { ReportEncounterStore } from "../../../pages/ReportsAndManagamentPages/ReportEncounterStore";
 
 beforeEach(() => {
   jest.spyOn(Storage.prototype, "removeItem");
@@ -46,8 +47,6 @@ jest.mock("../../../pages/ReportsAndManagamentPages/SpeciesSection", () => ({
 jest.mock("../../../components/FollowUpSection", () => ({
   FollowUpSection: () => <div data-testid="followup-section" />,
 }));
-
-import { ReportEncounterStore } from "../../../pages/ReportsAndManagamentPages/ReportEncounterStore";
 
 jest.mock(
   "../../../pages/ReportsAndManagamentPages/ReportEncounterStore",
@@ -94,8 +93,10 @@ describe("ReportEncounter Component", () => {
   test("displays missing required fields message on validation fail", async () => {
     ReportEncounterStore.mockImplementation(() => ({
       validateFields: jest.fn(() => false),
-      showSubmissionFailedAlert: true,
-      setShowSubmissionFailedAlert: jest.fn(),
+      showSubmissionFailedAlert: false,
+      setShowSubmissionFailedAlert(show) {
+        this.showSubmissionFailedAlert = show;
+      },
       setIsHumanLocal: jest.fn(),
       submitReport: jest.fn().mockResolvedValue({ someKey: "someValue" }),
       finished: false,
@@ -107,12 +108,12 @@ describe("ReportEncounter Component", () => {
 
     renderComponent();
 
-    // anonymous submitters must accept the terms before Submit is enabled
-    fireEvent.click(screen.getByRole("checkbox"));
-
     const submitButton = screen.getByRole("button", {
       name: /SUBMIT_ENCOUNTER/i,
     });
+    expect(submitButton).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(submitButton).toBeEnabled();
     fireEvent.click(submitButton);
 
     await waitFor(() => {
@@ -127,7 +128,9 @@ describe("ReportEncounter Component", () => {
       finished: true,
       success: true,
       setIsHumanLocal: jest.fn(),
-      setShowSubmissionFailedAlert: jest.fn(),
+      setShowSubmissionFailedAlert(show) {
+        this.showSubmissionFailedAlert = show;
+      },
       validateFields: jest.fn(() => true),
       showSubmissionFailedAlert: false,
       isHumanLocal: true,
@@ -137,12 +140,12 @@ describe("ReportEncounter Component", () => {
 
     renderComponent();
 
-    // anonymous submitters must accept the terms before Submit is enabled
-    fireEvent.click(screen.getByRole("checkbox"));
-
     const submitButton = screen.getByRole("button", {
       name: /SUBMIT_ENCOUNTER/i,
     });
+    expect(submitButton).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(submitButton).toBeEnabled();
     fireEvent.click(submitButton);
 
     await waitFor(() => {
@@ -155,8 +158,10 @@ describe("ReportEncounter Component", () => {
       validateFields: jest.fn(() => true),
       finished: true,
       success: false,
-      setShowSubmissionFailedAlert: jest.fn(),
-      showSubmissionFailedAlert: true,
+      setShowSubmissionFailedAlert(show) {
+        this.showSubmissionFailedAlert = show;
+      },
+      showSubmissionFailedAlert: false,
       setIsHumanLocal: jest.fn(),
       submitReport: jest.fn().mockResolvedValue({ someKey: "someValue" }),
       isHumanLocal: true,
@@ -166,12 +171,12 @@ describe("ReportEncounter Component", () => {
 
     renderComponent();
 
-    // anonymous submitters must accept the terms before Submit is enabled
-    fireEvent.click(screen.getByRole("checkbox"));
-
     const submitButton = screen.getByRole("button", {
       name: /SUBMIT_ENCOUNTER/i,
     });
+    expect(submitButton).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(submitButton).toBeEnabled();
     fireEvent.click(submitButton);
 
     await waitFor(() => {
@@ -193,6 +198,10 @@ describe("ReportEncounter Component", () => {
       setImageRequired: jest.fn(),
     }));
     renderWithProviders(<ReportEncounter />, true);
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /SUBMIT_ENCOUNTER/i }),
+    ).toBeEnabled();
     expect(
       document.getElementById("procaptcha-container"),
     ).not.toBeInTheDocument();

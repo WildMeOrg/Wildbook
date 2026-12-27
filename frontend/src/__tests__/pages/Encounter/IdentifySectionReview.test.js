@@ -1,5 +1,6 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
+import { IdentifySectionReview } from "../../../pages/Encounter/IdentifySectionReview";
 
 jest.mock("mobx-react-lite", () => ({
   observer: (Comp) => Comp,
@@ -7,9 +8,6 @@ jest.mock("mobx-react-lite", () => ({
 
 jest.mock("react-intl", () => ({
   FormattedMessage: ({ id }) => <span>{id}</span>,
-  useIntl: () => ({
-    formatMessage: ({ defaultMessage, id }) => defaultMessage ?? id,
-  }),
 }));
 
 jest.mock("../../../components/AttributesAndValueComponent", () => {
@@ -25,18 +23,29 @@ jest.mock("../../../components/AttributesAndValueComponent", () => {
   return { AttributesAndValueComponent: MockAttr };
 });
 
-import { IdentifySectionReview } from "../../../pages/Encounter/IdentifySectionReview";
-
 const makeStore = (values = {}) => ({
   getFieldValue: jest.fn((section, key) => values?.[section]?.[key]),
 });
 
 describe("IdentifySectionReview", () => {
+  test.each([
+    ["name only", { individualDisplayName: "Flipper" }],
+    ["ID only", { individualId: "one" }],
+    ["neither name nor ID", {}],
+  ])("links only the sighting with %s for the individual", (_, fields) => {
+    const store = makeStore({
+      identify: { occurrenceId: "occ-999", ...fields },
+    });
+    render(<IdentifySectionReview store={store} />);
+
+    expect(screen.getByRole("link")).toHaveAccessibleName("occ-999");
+  });
+
   test("renders identify fields and SIGHTING_ID link", () => {
     const store = makeStore({
       identify: {
         individualDisplayName: "Flipper",
-        individualId: "indiv-7",
+        individualId: "one",
         identificationRemarks: "auto",
         otherCatalogNumbers: "ALT-123",
         occurrenceId: "occ-999",
@@ -49,11 +58,9 @@ describe("IdentifySectionReview", () => {
     expect(screen.getByTestId("attr-MATCHED_BY")).toBeInTheDocument();
     expect(screen.getByTestId("attr-ALTERNATE_ID")).toBeInTheDocument();
 
-    // the identified-as value is rendered as a link to the individual
-    const individualLink = screen.getByRole("link", { name: "Flipper" });
-    expect(individualLink).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Flipper" })).toHaveAttribute(
       "href",
-      "/individuals.jsp?id=indiv-7",
+      "/individuals.jsp?id=one",
     );
     expect(screen.getByTestId("val-MATCHED_BY")).toHaveTextContent("auto");
     expect(screen.getByTestId("val-ALTERNATE_ID")).toHaveTextContent("ALT-123");
@@ -86,9 +93,7 @@ describe("IdentifySectionReview", () => {
 
     render(<IdentifySectionReview store={store} />);
 
-    // with no individual on the store the heading still renders but the link does not
     expect(screen.getByText("IDENTIFIED_AS")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Flipper" })).toBeNull();
     expect(screen.getByTestId("val-MATCHED_BY")).toHaveTextContent("");
     expect(screen.getByTestId("val-ALTERNATE_ID")).toHaveTextContent("");
   });

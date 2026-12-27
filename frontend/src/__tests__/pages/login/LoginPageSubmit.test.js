@@ -1,5 +1,4 @@
 import useLogin from "../../../models/auth/useLogin";
-jest.mock("../../../models/auth/useLogin");
 import React from "react";
 import LoginPage from "../../../pages/Login";
 import {

@@ -1,6 +1,7 @@
 /* eslint-disable react/display-name */
 import React from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
+import { MoreDetails } from "../../../pages/Encounter/MoreDetails";
 
 jest.mock("mobx-react-lite", () => ({
   observer: (Comp) => Comp,
@@ -8,9 +9,6 @@ jest.mock("mobx-react-lite", () => ({
 
 jest.mock("react-intl", () => ({
   FormattedMessage: ({ id }) => <span>{id}</span>,
-  useIntl: () => ({
-    formatMessage: ({ defaultMessage, id }) => defaultMessage ?? id,
-  }),
 }));
 
 jest.mock("../../../pages/Encounter/TrackingReview", () => ({
@@ -72,8 +70,6 @@ jest.mock("../../../components/CardWithSaveAndCancelButtons", () => (props) => (
     </button>
   </div>
 ));
-
-import { MoreDetails } from "../../../pages/Encounter/MoreDetails";
 
 const makeStore = (overrides = {}) => ({
   measurementsAndTrackingSection: true,
@@ -166,6 +162,7 @@ describe("MoreDetails", () => {
     fireEvent.click(projectsTab);
 
     expect(store.setProjectsSection).toHaveBeenCalledWith(true);
+    expect(store.setSpotMappingSection).toHaveBeenCalledWith(false);
     expect(store.setMeasurementsAndTrackingSection).toHaveBeenCalledWith(false);
     expect(store.setBiologicalSamplesSection).toHaveBeenCalledWith(false);
   });
@@ -192,6 +189,7 @@ describe("MoreDetails", () => {
 
     expect(store.setMeasurementsAndTrackingSection).toHaveBeenCalledWith(true);
     expect(store.setProjectsSection).toHaveBeenCalledWith(false);
+    expect(store.setSpotMappingSection).toHaveBeenCalledWith(false);
     expect(window.open).toHaveBeenCalledWith(
       "/encounters/biologicalSamples.jsp?number=E-123",
       "_blank",
