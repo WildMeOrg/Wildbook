@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useState } from "react";
+import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Modal, Nav, Tab } from "react-bootstrap";
 import axios from "axios";
@@ -24,6 +24,7 @@ import {
   SocialDiagram,
   Memberships,
   Relationships,
+  RelationshipDialog,
 } from "./Networks";
 import ViewSwitch, { Icon } from "./ViewSwitch";
 import Samples from "./Samples";
@@ -227,18 +228,23 @@ function SocialView({ data, kind, mode, choose, together, linked, openEdit }) {
       ) : mode === "diagram" ? (
         <SocialDiagram data={data} network={network.data} />
       ) : (
-        <Relationships data={data} network={network.data} openEdit={openEdit} />
+        <Relationships
+          data={data}
+          network={network.data}
+          openEdit={(action) =>
+            openEdit({ ...action, refreshRows: network.refetch })
+          }
+        />
       )}
     </>
   );
 }
 
-function Animal({ data, refetch }) {
+function Animal({ data, refetch, setEditor }) {
   const t = useLabels();
   const location = useLocation();
   const [params] = useSearchParams();
   const [draft, setEdit] = useState(null);
-  const [revoked, setRevoked] = useState(false);
   // A change in encounter visibility need not interrupt a comment or other
   // permitted edit. Never retain a restricted form when its rights narrow.
   const valid =
@@ -253,12 +259,22 @@ function Animal({ data, refetch }) {
             ? !data.partial || draft.partial
             : true);
   const edit = draft && valid ? draft : null;
+  const Editor =
+    edit?.operation === "relationship" ? RelationshipDialog : EditDialog;
   useEffect(() => {
     if (draft && !valid) {
       setEdit(null);
-      setRevoked(true);
+      setEditor({
+        closed: true,
+        reason:
+          draft.operation === "relationship"
+            ? data.editable
+              ? "IND_REL_NOTES"
+              : "IND_PARTNER_HELP"
+            : null,
+      });
     }
-  }, [draft, valid]);
+  }, [draft, valid, data.editable, setEditor]);
   const [dialog, open] = useState(null);
   const [expanded, expand] = useState(false);
   const [picking, pick] = useState(false);
@@ -278,7 +294,7 @@ function Animal({ data, refetch }) {
     ...(socialLink && { [kind]: mode }),
   });
   const openEdit = (action) => {
-    setRevoked(false);
+    setEditor({ open: true });
     setEdit({ partial: data.partial, version: data.version, ...action });
   };
   const editName = params.get("edit");
@@ -341,7 +357,6 @@ function Animal({ data, refetch }) {
   return (
     <>
       <article className="individual">
-        {revoked && <p role="alert">{t("IND_EDIT_CLOSED")}</p>}
         <Tab.Container
           id="individual-sections"
           activeKey={page}
@@ -476,7 +491,7 @@ function Animal({ data, refetch }) {
       )}
 
       {edit && (
-        <EditDialog
+        <Editor
           {...edit}
           onConflict={refetch}
           errorMessages={{
@@ -486,7 +501,10 @@ function Animal({ data, refetch }) {
             propertiesTooLong: "IND_PROPERTIES_LIMIT",
             413: "IND_TOO_LARGE",
           }}
-          onClose={() => setEdit(null)}
+          onClose={() => {
+            setEdit(null);
+            setEditor(null);
+          }}
           onSave={async (values) => {
             if (edit.operation === "upload")
               await upload(data, values.file, edit.version);
@@ -513,14 +531,49 @@ export default function Individual() {
   const [params] = useSearchParams();
   const id = params.get("id")?.trim();
   const number = params.get("number")?.trim();
+  return (
+    <IndividualPage
+      key={id ? "id-" + id : "number-" + number}
+      id={id}
+      number={number}
+    />
+  );
+}
+
+function IndividualPage({ id, number }) {
+  const t = useLabels();
+  // Keep only the editor status outside the private profile. If we lose the
+  // profile entirely, its form unmounts but the discard warning survives.
+  const [editor, setEditor] = useState(null);
+  const closedNotice = useRef(null);
   const query = useDetail(
     endpoint,
     id ? { id } : { number },
     Boolean(id || number),
   );
+  const lostView = !query.data || query.data.anonymous;
+  useEffect(() => {
+    if (editor?.open && lostView) setEditor({ closed: true });
+  }, [editor, lostView]);
+  useEffect(() => {
+    if (editor?.closed) {
+      closedNotice.current?.focus();
+      closedNotice.current?.scrollIntoView?.({ block: "center" });
+    }
+  }, [editor]);
   return (
     <RecordPage>
       <RefreshWarning query={query} />
+      {editor?.closed && (
+        <p
+          ref={closedNotice}
+          tabIndex={-1}
+          role="alert"
+          className="alert alert-warning"
+        >
+          {t("IND_EDIT_CLOSED")} {editor.reason && t(editor.reason)}
+        </p>
+      )}
       {query.data && (id || number) ? (
         <DetailScope.Provider
           value={{
@@ -539,6 +592,7 @@ export default function Individual() {
             key={query.data.id + "-" + !!query.data.anonymous}
             data={query.data}
             refetch={query.refetch}
+            setEditor={setEditor}
           />
         </DetailScope.Provider>
       ) : (

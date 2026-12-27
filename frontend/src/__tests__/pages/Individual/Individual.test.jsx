@@ -2,6 +2,7 @@ import React from "react";
 import axios from "axios";
 import userEvent from "@testing-library/user-event";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -118,31 +119,45 @@ const samples = [
     ],
   },
 ];
+const checkAccess = jest.fn();
+const accessResult = (
+  { id, partnerId },
+  editable = true,
+  partnerEditable = true,
+) => ({
+  data: { success: true, id, partnerId, editable, partnerEditable },
+});
+
 function show(search = "?id=isla", profile = animal, social = network) {
   axios.get.mockImplementation((_, { params }) =>
-    Promise.resolve({
-      data:
-        {
-          companions: { ...profile, companions: peers },
-          network: social,
-          memberships: {
-            ...animal,
-            memberships: network.memberships,
-            roles: network.roles,
-          },
-          connections:
-            params.id === "p&1"
-              ? {
-                  id: lua.id,
-                  success: true,
-                  relationships: [
-                    { type: "Neighbor", partner: { name: "Bay", id: "b1" } },
-                  ],
-                }
-              : social,
-          samples: { ...profile, samples },
-        }[params.section] || profile,
-    }),
+    params.section === "relationshipAccess"
+      ? checkAccess(params)
+      : Promise.resolve({
+          data:
+            {
+              companions: { ...profile, companions: peers },
+              network: social,
+              memberships: {
+                ...animal,
+                memberships: network.memberships,
+                roles: network.roles,
+              },
+              connections:
+                params.id === "p&1"
+                  ? {
+                      id: lua.id,
+                      success: true,
+                      relationships: [
+                        {
+                          type: "Neighbor",
+                          partner: { name: "Bay", id: "b1" },
+                        },
+                      ],
+                    }
+                  : social,
+              samples: { ...profile, samples },
+            }[params.section] || profile,
+        }),
   );
   return render(
     <MemoryRouter initialEntries={["/individual" + search]}>
@@ -159,7 +174,10 @@ const tab = async (name) =>
   userEvent.click(await screen.findByRole("tab", { name }));
 const click = async (name) =>
   userEvent.click(await screen.findByRole("button", { name }));
-beforeEach(() => jest.resetAllMocks());
+beforeEach(() => {
+  jest.resetAllMocks();
+  checkAccess.mockImplementation(async (params) => accessResult(params));
+});
 
 test("missing identifier sends no request", () => {
   show("");
@@ -401,8 +419,25 @@ test.each(["focal", "partner"])(
     expect(await screen.findByText(/Mother ← Calf/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Edit Lua" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove Lua" })).toBeNull();
+    expect(screen.getByRole("note")).toHaveTextContent(
+      editable ? messages.IND_REL_ROWS : messages.IND_REL_PROFILE_READ_ONLY,
+    );
+    expect(screen.getByRole("note")).toHaveTextContent(
+      messages.IND_PARTNER_HELP,
+    );
   },
 );
+
+test("explains why a researcher can edit an otherwise non-removable relationship", async () => {
+  show("?id=isla#relationshipTable", animal, {
+    ...network,
+    relationships: [{ ...network.relationships[0], removable: false }],
+  });
+  expect(await screen.findByRole("button", { name: "Edit Lua" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Remove Lua" })).toBeNull();
+  expect(screen.getByRole("note")).toHaveTextContent(messages.IND_REL_NOTES);
+  expect(screen.getByRole("note")).not.toHaveTextContent(messages.IND_REL_ROWS);
+});
 
 async function newRelationship(profile = animal) {
   show("?id=" + profile.id + "#relationshipTable", profile);
@@ -423,6 +458,294 @@ async function newRelationship(profile = animal) {
   axios.patch.mockResolvedValue({ data: { success: true } });
   return form;
 }
+
+async function saveRelationship(form) {
+  const submit = form.getByRole("button", { name: messages.SAVE });
+  await waitFor(() => expect(submit).toBeEnabled());
+  await userEvent.click(submit);
+}
+
+test("warns about a read-only search match on selection and keeps the draft for another partner", async () => {
+  const form = await newRelationship();
+  const search = form.getByRole("combobox", { name: messages.IND_PARTNER });
+  axios.post.mockResolvedValue({
+    data: { hits: [{ id: "b", displayName: "Bay" }] },
+  });
+  checkAccess.mockImplementationOnce(async (params) =>
+    accessResult(params, true, false),
+  );
+  await userEvent.type(search, "Bay");
+  const option = await form.findByRole("option", { name: /Bay/ });
+  expect(checkAccess).not.toHaveBeenCalled();
+  await userEvent.click(option);
+  expect(await form.findByRole("alert")).toHaveTextContent(
+    messages.IND_REL_PARTNER,
+  );
+  expect(search).toHaveAttribute("aria-invalid", "true");
+  expect(form.getByRole("button", { name: messages.SAVE })).toBeDisabled();
+  fireEvent.submit(search.form);
+  expect(axios.patch).not.toHaveBeenCalled();
+  axios.post.mockResolvedValue({
+    data: { hits: [{ id: "l", displayName: "Lagoon" }] },
+  });
+  await userEvent.type(search, "Lag");
+  await userEvent.click(await form.findByRole("option", { name: /Lagoon/ }));
+  expect(form.getByLabelText(messages.IND_FOCAL_ROLE)).toHaveValue("mother");
+  await saveRelationship(form);
+  expect(axios.patch).toHaveBeenCalledWith(
+    api,
+    expect.objectContaining({ partnerId: "l" }),
+    expect.anything(),
+  );
+});
+
+test("checks exact IDs after typing and offers a retry when access cannot be checked", async () => {
+  const form = await newRelationship();
+  checkAccess.mockRejectedValueOnce(new Error("offline"));
+  await userEvent.click(
+    form.getByRole("button", { name: messages.IND_PARTNER_EXACT }),
+  );
+  const input = form.getByRole("textbox", { name: messages.IND_PARTNER_ID });
+  await userEvent.type(input, "isla");
+  expect(form.getByRole("alert")).toHaveTextContent(messages.IND_REL_SELF);
+  expect(checkAccess).not.toHaveBeenCalled();
+  await userEvent.clear(input);
+  await userEvent.type(input, "Old-ID");
+  const save = form.getByRole("button", { name: messages.SAVE });
+  expect(save).toBeDisabled();
+  expect(await form.findByRole("alert")).toHaveTextContent(
+    messages.IND_REL_CHECK_FAILED,
+  );
+  expect(checkAccess).toHaveBeenCalledTimes(1);
+  expect(axios.patch).not.toHaveBeenCalled();
+  let complete;
+  checkAccess.mockImplementationOnce(
+    (params) =>
+      new Promise((resolve) => {
+        complete = () => resolve(accessResult(params));
+      }),
+  );
+  const feedback = document.getElementById(
+    save.getAttribute("aria-describedby"),
+  );
+  await userEvent.click(
+    form.getByRole("button", { name: messages.IND_REL_RECHECK }),
+  );
+  expect(feedback).toHaveFocus();
+  expect(feedback).toHaveTextContent(messages.IND_REL_CHECKING);
+  expect(save).toBeDisabled();
+  await act(async () => complete());
+  await waitFor(() => expect(save).toBeEnabled());
+  expect(feedback).toHaveFocus();
+  expect(within(feedback).getByRole("status")).toHaveTextContent(
+    messages.IND_REL_OK,
+  );
+  expect(input).toHaveValue("Old-ID");
+});
+
+test("a late permission result from a previous ID cannot enable Save", async () => {
+  const form = await newRelationship();
+  let finish;
+  checkAccess
+    .mockImplementationOnce(
+      (params) =>
+        new Promise((resolve) => {
+          finish = () => resolve(accessResult(params));
+        }),
+    )
+    .mockImplementationOnce(async (params) =>
+      accessResult(params, true, false),
+    );
+  await userEvent.click(
+    form.getByRole("button", { name: messages.IND_PARTNER_EXACT }),
+  );
+  const input = form.getByLabelText(messages.IND_PARTNER_ID);
+  fireEvent.change(input, { target: { value: "First" } });
+  await waitFor(() => expect(checkAccess).toHaveBeenCalledTimes(1));
+  fireEvent.change(input, { target: { value: "Next" } });
+  expect(await form.findByRole("alert")).toHaveTextContent(
+    messages.IND_REL_PARTNER,
+  );
+  await act(async () => finish());
+  expect(form.getByRole("alert")).toHaveTextContent(messages.IND_REL_PARTNER);
+  expect(form.getByRole("button", { name: messages.SAVE })).toBeDisabled();
+  expect(axios.patch).not.toHaveBeenCalled();
+});
+
+test("checks the current profile again before offering to remove a relationship", async () => {
+  checkAccess.mockImplementation(async (params) =>
+    accessResult(params, false, false),
+  );
+  show("?id=isla#relationshipTable");
+  await click("Remove Lua");
+  const form = within(await screen.findByRole("dialog"));
+  expect(await form.findByRole("alert")).toHaveTextContent(
+    messages.IND_REL_FOCAL,
+  );
+  expect(
+    form.getByRole("button", { name: messages.RECORD_REMOVE }),
+  ).toBeDisabled();
+  expect(axios.patch).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["relationshipFocal", "IND_REL_FOCAL"],
+  ["relationshipPartner", "IND_REL_PARTNER"],
+  ["relationshipNotes", "IND_REL_NOTES"],
+  ["relationshipUnit", "IND_REL_UNIT"],
+  [undefined, "IND_REL_FORBIDDEN"],
+])("explains a %s refusal after the initial check", async (error, message) => {
+  show("?id=isla#relationshipTable");
+  await click("Edit Lua");
+  const form = within(await screen.findByRole("dialog"));
+  axios.patch.mockRejectedValue({ response: { status: 403, data: { error } } });
+  await saveRelationship(form);
+  expect(await form.findByRole("alert")).toHaveTextContent(messages[message]);
+  expect(form.getByLabelText(messages.IND_PARTNER_ROLE)).toHaveValue("Calf");
+  if (["relationshipFocal", "relationshipPartner"].includes(error)) {
+    const save = form.getByRole("button", { name: messages.SAVE });
+    expect(save).toBeDisabled();
+    await userEvent.click(
+      form.getByRole("button", { name: messages.IND_REL_RECHECK }),
+    );
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(form.queryByRole("alert")).toBeNull();
+  }
+});
+
+test("explains a closed relationship editor when the current individual loses edit access", async () => {
+  show("?id=isla#relationshipTable");
+  await click("Edit Lua");
+  const form = within(await screen.findByRole("dialog"));
+  await waitFor(() =>
+    expect(form.getByRole("button", { name: messages.SAVE })).toBeEnabled(),
+  );
+  axios.patch.mockRejectedValueOnce({
+    response: { status: 403, data: { error: "relationshipFocal" } },
+  });
+  axios.get.mockImplementation((_, { params }) =>
+    Promise.resolve({
+      data: {
+        ...(params.section === "network" ? network : animal),
+        editable: false,
+      },
+    }),
+  );
+  await saveRelationship(form);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByRole("alert")).toHaveTextContent(messages.IND_EDIT_CLOSED);
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    messages.IND_PARTNER_HELP,
+  );
+  expect(screen.getByRole("alert")).toHaveFocus();
+  expect(await screen.findByRole("note")).toHaveTextContent(
+    messages.IND_PARTNER_HELP,
+  );
+});
+
+test.each(["read-only", "guest", 403, 401])(
+  "a profile recheck returning %s closes the private editor and warns before Save",
+  async (result) => {
+    const form = await newRelationship();
+    await userEvent.click(
+      form.getByRole("button", { name: messages.IND_PARTNER_EXACT }),
+    );
+    const draft = form.getByLabelText(messages.IND_FOCAL_DESC);
+    fireEvent.change(draft, { target: { value: "private draft" } });
+    axios.get.mockImplementation(async (_, { params }) => {
+      if (params.section === "relationshipAccess")
+        return accessResult(params, false, false);
+      if (typeof result === "number") throw { response: { status: result } };
+      return {
+        data: {
+          ...(params.section === "network" ? network : animal),
+          editable: false,
+          anonymous: result === "guest",
+        },
+      };
+    });
+    fireEvent.change(form.getByLabelText(messages.IND_PARTNER_ID), {
+      target: { value: "p&1" },
+    });
+    const notice = await screen.findByText(messages.IND_EDIT_CLOSED, {
+      exact: false,
+    });
+    expect(notice).toBeVisible();
+    expect(notice).toHaveFocus();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(draft).not.toBeInTheDocument();
+    expect(axios.patch).not.toHaveBeenCalled();
+  },
+);
+
+test("refetches an existing partner’s permission even when the focal revision has not changed", async () => {
+  const row = {
+    ...network.relationships[0],
+    partner: { ...lua, editable: false },
+  };
+  show("?id=isla#relationshipTable");
+  const edit = await screen.findByRole("button", { name: "Edit Lua" });
+  axios.get.mockImplementation(async (_, { params }) =>
+    params.section === "network"
+      ? { data: { ...network, relationships: [row] } }
+      : accessResult(params, true, false),
+  );
+  await userEvent.click(edit);
+  const form = within(await screen.findByRole("dialog"));
+  expect(await form.findByRole("alert")).toHaveTextContent(
+    messages.IND_REL_PARTNER,
+  );
+  await userEvent.click(form.getByRole("button", { name: messages.CANCEL }));
+  expect(await screen.findByRole("note")).toHaveTextContent(
+    messages.IND_REL_ROWS,
+  );
+  expect(screen.queryByRole("button", { name: "Edit Lua" })).toBeNull();
+});
+
+test("recognizes a new grant when the table loads after the profile", async () => {
+  axios.get.mockResolvedValueOnce({ data: { ...animal, editable: false } });
+  show("?id=isla#relationshipTable");
+  await click("Edit Lua");
+  const form = within(await screen.findByRole("dialog"));
+  expect(await form.findByText(messages.IND_REL_OK)).toBeVisible();
+  expect(
+    screen.queryByText(messages.IND_EDIT_CLOSED, { exact: false }),
+  ).toBeNull();
+});
+
+test("after a notes refusal the remaining draft can be saved without touching stored notes", async () => {
+  show("?id=isla#relationshipTable", animal, {
+    ...network,
+    relationships: [
+      {
+        ...network.relationships[0],
+        partner: { ...lua, showNotes: true },
+        comments: "Original notes",
+      },
+    ],
+  });
+  await click("Edit Lua");
+  const form = within(await screen.findByRole("dialog"));
+  const description = form.getByLabelText(messages.IND_FOCAL_DESC);
+  const notes = form.getByLabelText(messages.RECORD_COMMENTS);
+  fireEvent.change(description, { target: { value: "New detail" } });
+  fireEvent.change(notes, { target: { value: "New notes" } });
+  axios.patch
+    .mockRejectedValueOnce({
+      response: { status: 403, data: { error: "relationshipNotes" } },
+    })
+    .mockResolvedValueOnce({ data: { success: true } });
+  await saveRelationship(form);
+  expect(await form.findByRole("alert")).toHaveTextContent(
+    messages.IND_REL_NOTES_CHANGED,
+  );
+  expect(notes).not.toBeInTheDocument();
+  expect(description).toHaveValue("New detail");
+  await saveRelationship(form);
+  const change = axios.patch.mock.calls[1][1];
+  expect(change.descriptor).toBe("New detail");
+  expect(change).not.toHaveProperty("comments");
+});
 
 test("00000003 can find 00000002 by catalog number and select its UUID with the keyboard", async () => {
   const id = "78282647-e79d-44d4-9a72-31581bd21ada";
@@ -455,7 +778,7 @@ test("00000003 can find 00000002 by catalog number and select its UUID with the 
     "00000003 ↔ 00000002",
   );
   expect(axios.patch).not.toHaveBeenCalled();
-  await userEvent.click(form.getByRole("button", { name: messages.SAVE }));
+  await saveRelationship(form);
   expect(axios.patch).toHaveBeenCalledWith(
     api,
     expect.objectContaining({ operation: "relationship", partnerId: id }),
@@ -488,7 +811,7 @@ test("a relationship search shows the matching alias and saves the selected anim
   expect(options.getAllByText("5560 · Pinchy")).toHaveLength(2);
   expect(options.getByText(first)).toBeVisible();
   await userEvent.click(match);
-  await userEvent.click(form.getByRole("button", { name: messages.SAVE }));
+  await saveRelationship(form);
   expect(axios.patch).toHaveBeenCalledWith(
     api,
     expect.objectContaining({
@@ -520,13 +843,21 @@ test("retry distinguishes an error from no matches and exact entry must be delib
   await userEvent.tab();
   expect(search.form.checkValidity()).toBe(false);
   expect(new FormData(search.form).get("partnerId")).toBe("");
+  const blocked = form.getByRole("button", { name: messages.SAVE });
+  expect(blocked).toBeDisabled();
+  expect(
+    document.getElementById(blocked.getAttribute("aria-describedby")),
+  ).toHaveTextContent(messages.IND_PARTNER_CHOOSE);
   await userEvent.click(
     form.getByRole("button", { name: messages.IND_PARTNER_EXACT }),
   );
   const exact = form.getByRole("textbox", { name: messages.IND_PARTNER_ID });
   expect(exact).toHaveValue("");
-  await userEvent.type(exact, "Old-ID");
-  await userEvent.click(form.getByRole("button", { name: messages.SAVE }));
+  await userEvent.type(exact, "\u00a0Old-ID\u00a0");
+  await saveRelationship(form);
+  expect(checkAccess).toHaveBeenCalledWith(
+    expect.objectContaining({ partnerId: "Old-ID" }),
+  );
   expect(axios.patch).toHaveBeenCalledWith(
     api,
     expect.objectContaining({ operation: "relationship", partnerId: "Old-ID" }),
@@ -559,7 +890,7 @@ test("changing a chosen partner never submits the previous ID", async () => {
   ]);
   expect(direction).toHaveDisplayValue("Isla ← Q");
   expect(search.form.checkValidity()).toBe(true);
-  await userEvent.click(form.getByRole("button", { name: messages.SAVE }));
+  await saveRelationship(form);
   expect(axios.patch).toHaveBeenCalledWith(
     api,
     expect.objectContaining({

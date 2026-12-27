@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useContext, useEffect, useId, useRef, useState } from "react";
 import { Button } from "react-bootstrap";
 import {
+  DetailScope,
   individualUrl,
   LoadState,
   RefreshWarning,
@@ -10,11 +11,11 @@ import {
   useLabels,
 } from "../RecordDetail/RecordLayout";
 import { RecordTable } from "../RecordDetail/RecordTable";
-import { EditButton, Field } from "../RecordDetail/EditDialog";
+import { EditButton, EditDialog, Field } from "../RecordDetail/EditDialog";
 import { SharedSightings } from "./EncounterHistory";
 import { IconButton } from "./ViewSwitch";
 import ConnectionDiagram, { directionArrow } from "./ConnectionDiagram";
-import PartnerPicker from "./PartnerPicker";
+import PartnerPicker, { useRelationshipAccess } from "./PartnerPicker";
 
 const animalLink = (p) => (
   <a title={p.id} href={individualUrl(p.id)}>
@@ -197,9 +198,8 @@ export function Memberships({ network, openEdit }) {
   );
 }
 
-function RelationshipFields({ data, network, item }) {
+function RelationshipFields({ data, network, item, picked, showNotes }) {
   const t = useLabels();
-  const [picked, choose] = useState(null);
   const roles = network.roles?.length ? ["", ...network.roles] : undefined;
   const names = [
     data.displayName,
@@ -235,14 +235,6 @@ function RelationshipFields({ data, network, item }) {
   ];
   return (
     <>
-      {!item ? (
-        <PartnerPicker animalId={data.id} picked={picked} choose={choose} />
-      ) : (
-        <p>
-          {item.partner.name} ·{" "}
-          <span className="record-id">{item.partner.id}</span>
-        </p>
-      )}
       <Field
         field={{
           label: "IND_DIRECTION",
@@ -267,7 +259,7 @@ function RelationshipFields({ data, network, item }) {
           </div>
         ))}
       </div>
-      {item?.partner.showNotes && (
+      {showNotes && (
         <Field
           field={{
             label: "RECORD_COMMENTS",
@@ -281,9 +273,129 @@ function RelationshipFields({ data, network, item }) {
   );
 }
 
+export function RelationshipDialog({
+  data,
+  network,
+  item,
+  refreshRows,
+  ...dialog
+}) {
+  const t = useLabels();
+  const id = useId();
+  const [picked, choose] = useState(null);
+  const [showNotes, setShowNotes] = useState(!!item?.partner.showNotes);
+  const other = item?.partner.id || picked?.value || "";
+  const access = useRelationshipAccess(data.id, other, picked?.manual);
+  const feedback = useRef(null);
+  useEffect(() => {
+    // The submit button may be a full screen away from the partner field.
+    if (access.message && !access.pending)
+      feedback.current?.scrollIntoView?.({ block: "nearest" });
+  }, [access.message, access.pending]);
+  useEffect(() => {
+    // Changing an owner's grants may leave the focal profile version unchanged.
+    if (item && access.message === "IND_REL_PARTNER") refreshRows?.();
+  }, [item, access.message, refreshRows]);
+  const notice = other ? (
+    <div id={id + "-notice"} className="my-2" ref={feedback} tabIndex={-1}>
+      <div className="small" role="status">
+        {access.pending && t("IND_REL_CHECKING")}
+        {access.allowed && t("IND_REL_OK")}
+      </div>
+      {access.message && !access.pending && (
+        <div className="alert alert-warning py-2" role="alert">
+          {t(access.message)}
+          {access.retry && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline-dark"
+              className="d-block mt-2"
+              onClick={() => {
+                // Keep keyboard focus in place when the button disappears.
+                feedback.current.focus();
+                access.retry();
+              }}
+            >
+              {t("IND_REL_RECHECK")}
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  ) : null;
+  return (
+    <EditDialog
+      {...dialog}
+      blockedBy={
+        access.allowed ? undefined : id + (other ? "-notice" : "-help")
+      }
+      onSave={(values) => dialog.onSave({ ...values, partnerId: other })}
+      onFieldError={(issue) => {
+        if (issue === "relationshipNotes") {
+          // Omit the field on the next save so the stored notes stay intact.
+          setShowNotes(false);
+          refreshRows?.();
+        }
+        return access.onFieldError?.(issue);
+      }}
+      errorContext={other}
+      errorMessages={{
+        ...dialog.errorMessages,
+        relationshipNotes:
+          showNotes && !dialog.remove
+            ? "IND_REL_NOTES_CHANGED"
+            : "IND_REL_NOTES",
+        relationshipUnit: "IND_REL_UNIT",
+        403: "IND_REL_FORBIDDEN",
+      }}
+    >
+      {item ? (
+        <>
+          <p>
+            {item.partner.name} · <span className="record-id">{other}</span>
+          </p>
+          {notice}
+        </>
+      ) : (
+        <PartnerPicker
+          id={id}
+          animalId={data.id}
+          picked={picked}
+          choose={choose}
+          notice={notice}
+          invalid={access.invalid}
+        />
+      )}
+      {!dialog.remove && (
+        <RelationshipFields
+          data={data}
+          network={network}
+          item={item}
+          picked={picked}
+          showNotes={showNotes}
+        />
+      )}
+    </EditDialog>
+  );
+}
+
 export function Relationships({ data, network, openEdit }) {
   const [all, showAll] = useState(false);
   const t = useLabels();
+  // A collaboration can change between loading the profile and opening Social.
+  const recheck = useContext(DetailScope)?.recheck;
+  useEffect(() => {
+    if (network.editable !== data.editable) recheck?.({ cancelRefetch: false });
+  }, [network.editable, data.editable, recheck]);
+  const editable = network.editable && data.editable;
+  const readOnly =
+    !editable || network.relationships.some((r) => !r.partner.editable);
+  const protectedNotes =
+    editable &&
+    network.relationships.some(
+      (r) => r.partner.editable && r.removable === false,
+    );
   const edit = (item, remove = false) =>
     openEdit({
       title: "IND_RELATIONS",
@@ -293,11 +405,9 @@ export function Relationships({ data, network, openEdit }) {
       values: item
         ? { partnerId: item.partner.id, relationshipId: item.id, remove }
         : {},
-      children: remove ? (
-        item.partner.name
-      ) : (
-        <RelationshipFields data={data} network={network} item={item} />
-      ),
+      data,
+      network,
+      item,
     });
   const introduction = (r) =>
     [
@@ -356,7 +466,7 @@ export function Relationships({ data, network, openEdit }) {
         ]
       : []),
   ];
-  if (network.editable)
+  if (editable)
     columns.push({
       label: "RECORD_EDIT",
       render: (item) =>
@@ -386,11 +496,22 @@ export function Relationships({ data, network, openEdit }) {
       id="relationshipTable"
       icon="link-45deg"
       action={
-        network.editable && (
+        editable && (
           <EditButton add context={t("IND_RELATIONS")} onClick={() => edit()} />
         )
       }
     >
+      {(readOnly || protectedNotes) && (
+        <div className="alert alert-secondary py-2" role="note">
+          {readOnly && (
+            <div>
+              {t(editable ? "IND_REL_ROWS" : "IND_REL_PROFILE_READ_ONLY")}{" "}
+              {t("IND_PARTNER_HELP")}
+            </div>
+          )}
+          {protectedNotes && <div>{t("IND_REL_NOTES")}</div>}
+        </div>
+      )}
       {network.relationships.length > 0 && (
         <label className="small mb-2">
           <input

@@ -13,6 +13,7 @@ import org.ecocean.CommonConfiguration;
 import org.ecocean.Encounter;
 import org.ecocean.MarkedIndividual;
 import org.ecocean.Util;
+import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.social.Membership;
 import org.ecocean.social.Relationship;
 import org.ecocean.social.SocialUnit;
@@ -229,13 +230,31 @@ final class IndividualNetwork {
         return showNotes || rel.getRelatedComments() == null || rel.getRelatedComments().isBlank();
     }
 
+    // Advisory check for the picker. Read distinct live owners without loading the two
+    // histories or trusting search results. The write rechecks permissions under lock.
+    static JSONObject relationshipAccess(Shepherd db, RecordGrants grants, String id, String other) {
+        Set<String> editable = new LinkedHashSet<>();
+        IndividualSightings.lookup(db, "SELECT DISTINCT a.\"INDIVIDUALID\", e.\"SUBMITTERID\"" +
+            " FROM \"MARKEDINDIVIDUAL\" a" +
+            " LEFT JOIN \"MARKEDINDIVIDUAL_ENCOUNTERS\" m ON m.\"INDIVIDUALID_OID\" = a.\"INDIVIDUALID\"" +
+            " LEFT JOIN \"ENCOUNTER\" e ON e.\"CATALOGNUMBER\" = m.\"CATALOGNUMBER_EID\"" +
+            " WHERE a.\"INDIVIDUALID\"", List.of(id, other), row -> {
+                if (grants.canEdit((String)row[1])) editable.add((String)row[0]);
+            });
+        // Echo only the submitted IDs. Hidden and nonexistent partners look identical.
+        return status(200).put("id", id).put("partnerId", other)
+            .put("editable", editable.contains(id))
+            .put("partnerEditable", editable.contains(id) && editable.contains(other));
+    }
+
     static JSONObject relationship(MarkedIndividual animal, JSONObject edit, IndividualAccess access) {
         String other = required(edit, "partnerId");
         if (other.equals(animal.getId())) return status(400);
         MarkedIndividual peer = access.db.getMarkedIndividual(other);
         if (peer != null) access.db.getPM().refresh(peer);
         // IndividualDetail has already checked the focal animal. Both ends must be editable.
-        if (!access.view(peer) || !access.edit(peer)) return status(403);
+        if (!access.view(peer) || !access.edit(peer))
+            return status(403).put("error", "relationshipPartner");
         String id = edit.optString("relationshipId", null);
         boolean remove = edit.optBoolean("remove");
         List<Relationship> existing = access.db.getAllRelationshipsReferencing(animal);
@@ -257,7 +276,7 @@ final class IndividualNetwork {
         if (remove) {
             if (rel == null) return status(400);
             if (!canRemove(rel, access.researchDetails(animal) && access.researchDetails(peer)))
-                return status(403);
+                return status(403).put("error", "relationshipNotes");
             access.db.getPM().deletePersistent(rel);
         } else {
             Long start = dateValue(edit, "start");
@@ -266,7 +285,8 @@ final class IndividualNetwork {
             for (String field : List.of("type", "group", "role", "partnerRole", "descriptor", "partnerDescriptor")) {
                 if (edit.getString(field).length() > 100) return status(400);
             }
-            if (edit.has("comments") && (!access.researchDetails(animal) || !access.researchDetails(peer))) return status(403);
+            if (edit.has("comments") && (!access.researchDetails(animal) || !access.researchDetails(peer)))
+                return status(403).put("error", "relationshipNotes");
             String direction = required(edit, "direction");
             if (!List.of("both", "in", "out").contains(direction)) return status(400);
             boolean first = "out".equals(direction) || ("both".equals(direction) &&
@@ -286,7 +306,7 @@ final class IndividualNetwork {
             if (group != null) {
                 SocialUnit unit = lockedUnit(group, access);
                 if ((rel == null || !group.equals(rel.getRelatedSocialUnitName())) && !canUse(unit, access))
-                    return status(403);
+                    return status(403).put("error", "relationshipUnit");
                 // Naming a unit must resolve to a real record. Membership is a
                 // separate observation and is never inferred from a relationship.
                 if (unit == null) access.db.getPM().makePersistent(new SocialUnit(group));

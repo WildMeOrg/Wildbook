@@ -65,20 +65,29 @@ export function EditDialog({
   onSave,
   onClose,
   onConflict,
+  onFieldError,
   errorMessages = {},
+  errorContext,
+  blockedBy,
   remove = false,
   children,
 }) {
   const t = useLabels();
   const labelId = useId();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const [failure, setFailure] = useState(null);
+  // A refusal for one partner does not apply to the next selection.
+  // A version conflict still applies to the entire draft.
+  const error =
+    failure?.context === errorContext || failure?.message === "RECORD_CONFLICT"
+      ? failure?.message
+      : null;
   const submit = async (event) => {
     event.preventDefault();
-    if (busy || error === "RECORD_CONFLICT") return;
+    if (busy || blockedBy || error === "RECORD_CONFLICT") return;
     const values = Object.fromEntries(new FormData(event.currentTarget));
     setBusy(true);
-    setError(null);
+    setFailure(null);
     try {
       await onSave(values);
       onClose();
@@ -97,7 +106,8 @@ export function EditDialog({
           409: "RECORD_CONFLICT",
         }[status] ||
         "RECORD_SAVE_FAILED";
-      setError(message);
+      if (!onFieldError?.(issue))
+        setFailure({ message, context: errorContext });
       // Keep the draft and its original version until the user closes it.
       if (message === "RECORD_CONFLICT" || [401, 403, 404].includes(status))
         await onConflict?.({ cancelRefetch: true });
@@ -134,7 +144,8 @@ export function EditDialog({
           <Button
             type="submit"
             variant={remove ? "danger" : "primary"}
-            disabled={busy || error === "RECORD_CONFLICT"}
+            disabled={busy || !!blockedBy || error === "RECORD_CONFLICT"}
+            aria-describedby={blockedBy}
           >
             {t(remove ? "RECORD_REMOVE" : "SAVE")}
           </Button>
@@ -149,7 +160,10 @@ EditDialog.propTypes = {
   onSave: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
   onConflict: PropTypes.func,
+  onFieldError: PropTypes.func,
   errorMessages: PropTypes.object,
+  errorContext: PropTypes.string,
+  blockedBy: PropTypes.string,
   remove: PropTypes.bool,
   children: PropTypes.node,
 };

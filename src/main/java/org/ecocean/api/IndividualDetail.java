@@ -32,9 +32,19 @@ final class IndividualDetail extends RecordDetail {
         if (legacy) id = request.getParameter("number");
         if (!Util.stringExists(id)) return status(400);
         id = id.trim();
+        String section = request.getParameter("section");
+        if (edit == null && "relationshipAccess".equals(section)) {
+            if (viewer == null) return status(401);
+            if (!catalogEditable(request, db, viewer)) return status(403);
+            String other = request.getParameter("partnerId");
+            if (legacy || !Util.stringExists(other) || id.equals(other.trim())) return status(400);
+            return IndividualNetwork.relationshipAccess(db, new RecordGrants(request, db, viewer),
+                id, other.trim());
+        }
+        boolean relationship = edit != null && "relationship".equals(edit.optString("operation"));
         if (edit != null) {
             // Lock in stable order for edits made concurrently from opposite profiles.
-            String partner = "relationship".equals(edit.optString("operation")) ? required(edit, "partnerId") : id;
+            String partner = relationship ? required(edit, "partnerId") : id;
             if (partner.compareTo(id) < 0) lock(db, LOCK, partner);
             lock(db, LOCK, id);
             if (partner.compareTo(id) > 0) lock(db, LOCK, partner);
@@ -48,14 +58,15 @@ final class IndividualDetail extends RecordDetail {
         IndividualAccess access = new IndividualAccess(request, db, viewer);
         List<Encounter> visible = access.visible(animal);
         if (visible.isEmpty() && !access.view(animal))
-            return denied(viewer, animal.getAllAssignedUsers(), db, access.grants);
+            return relationship ? status(403).put("error", "relationshipFocal") :
+                denied(viewer, animal.getAllAssignedUsers(), db, access.grants);
 
         boolean partial = animal.getEncounters() != null && visible.size() < animal.getEncounters().size();
         boolean editable = catalogEditable(request, db, viewer) && access.edit(animal);
         boolean fullEdit = editable && !partial && visible.stream().allMatch(access::edit);
         boolean researchDetails = access.researchDetails(animal);
         if (edit != null) {
-            if (!editable) return status(403);
+            if (!editable) return relationship ? status(403).put("error", "relationshipFocal") : status(403);
             if (edit.getLong("version") != animal.getVersion()) return status(409);
             switch (required(edit, "operation")) {
                 case "portrait":
@@ -67,7 +78,6 @@ final class IndividualDetail extends RecordDetail {
         }
         JSONObject result = status(200).put("id", animal.getId()).put("version", animal.getVersion())
             .put("editable", editable).put("partial", partial).put("anonymous", viewer == null);
-        String section = request.getParameter("section");
         if (section == null) return profile(animal, visible, access, result, fullEdit, researchDetails);
         if ("gallery".equals(section))
             return IndividualMedia.page(animal, visible, Map.of(), access, result, false, fullEdit);

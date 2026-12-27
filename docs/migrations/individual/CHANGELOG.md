@@ -11,6 +11,23 @@ using an old copy after another server changes the record. Replacing a
 partner in the classic handler requires permissions on the old and new pair.
 Restricted notes stay intact. The React editor keeps the original partner fixed.
 
+The React table explains read-only rows. When you select a partner, paste an
+exact ID or open an existing relationship for editing or removal, the form checks
+both profiles. If it cannot confirm access, it disables Save or Remove and
+explains how to proceed. Use **Check access again** after a grant or network
+failure. Selecting a different partner keeps your draft. To protect private
+records, an inaccessible partner and an unknown ID get the same warning.
+If you lose edit access to the current profile, the editor closes and the
+page warns that unsaved changes have been discarded.
+
+The check reads current database grants for the selected pair. It sends no
+encounter or owner details to the browser. The server still checks both
+individuals when you save. A refusal identifies which side needs access.
+Restrictions on relationship notes or a social unit have separate messages.
+If an edit is refused because notes are no longer accessible, the form removes
+the notes field. Save again to update the other fields and leave stored notes intact.
+Deploy the API and React build together. No reindex or schema change is needed.
+
 ## 2026-12-26 · Adaptive profile photo
 
 The header frames the animal using its visible annotation, including the angle of the box. Tall subjects appear above Details on the left. Use **Move right** or **Move left** to switch sides. Very wide subjects appear in a banner above the name. Other photos sit beside the name. On a phone the landscape photo sits below the name and the tall photo stays beside it.
