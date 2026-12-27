@@ -544,10 +544,9 @@ public class ServletUtilities {
                     editGrant.getAsBoolean())) {
                     return true;
                 }
-                // whatever the API and the React pages let this user edit
-                if (!isOwner && editGrant == null &&
-                    enc.canUserEdit(myShepherd.getUser(request), myShepherd)) {
-                    return true;
+                // Match the API's encounter grants when no live lookup was supplied.
+                if (!isOwner && editGrant == null) {
+                    isOwner = enc.canUserEdit(myShepherd.getUser(request), myShepherd);
                 }
                 // allow WDP edit stenella frontalis cit sci encounters
                 if (!isOwner && "wdp".equals(request.getUserPrincipal().getName())) {

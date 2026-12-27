@@ -3,6 +3,8 @@ package org.ecocean.api;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.TreeSet;
+import javax.jdo.FetchPlan;
 import javax.jdo.JDOObjectNotFoundException;
 import javax.jdo.Query;
 import javax.servlet.http.HttpServletRequest;
@@ -35,6 +37,7 @@ public final class RelationshipPermissions {
         User viewer = db.getUser(request);
         if (viewer == null || User.isUsernameAnonymous(viewer.getUsername())) return false;
 
+        if (!proposed.isEmpty()) lockIndividuals(db, proposed);
         Set<String> affected = new HashSet<>();
         boolean checkNotes = false;
         if (stored != null) {
@@ -78,6 +81,22 @@ public final class RelationshipPermissions {
         }
     }
 
+    // A save may update foreign keys. Like IndividualDetail, lock the target profiles
+    // in ID order before the relationship, even if the form lists them in reverse.
+    private static void lockIndividuals(Shepherd db, Set<String> ids) {
+        Query lock = db.getPM().newQuery(MarkedIndividual.class, "individualID == :id");
+        try {
+            lock.setResult("individualID");
+            lock.setSerializeRead(true);
+            lock.setIgnoreCache(true);
+            for (String id : new TreeSet<>(ids))
+                if (((Collection<?>)lock.execute(id)).isEmpty())
+                    throw new JDOObjectNotFoundException("Individual no longer exists");
+        } finally {
+            lock.closeAll();
+        }
+    }
+
     // Keep the pair we authorize from changing before the write commits.
     static void lockAndRefresh(Shepherd db, Relationship stored) {
         Query lock = db.getPM().newQuery(Relationship.class, "this == :stored");
@@ -87,7 +106,16 @@ public final class RelationshipPermissions {
             lock.setIgnoreCache(true);
             if (((Collection<?>)lock.execute(stored)).isEmpty())
                 throw new JDOObjectNotFoundException("Relationship no longer exists");
-            db.getPM().refresh(stored);
+            // Plain refresh skips lazy fields. Loading them afterwards can restore a
+            // previous partner or empty notes from DataNucleus's shared object cache.
+            FetchPlan plan = db.getPM().getFetchPlan();
+            Set<String> groups = new HashSet<>(plan.getGroups());
+            try {
+                plan.addGroup(FetchPlan.DEFAULT).addGroup("relationshipWrite");
+                db.getPM().refresh(stored);
+            } finally {
+                plan.setGroups(groups);
+            }
         } finally {
             lock.closeAll();
         }

@@ -343,6 +343,24 @@ class RelationshipCreateEditServletDbTest {
         }
     }
 
+    @Test void aSaveProtectsBothTargetIndividualsUntilCommit() throws Exception {
+        Shepherd sh = new Shepherd("context0");
+        try (var conn = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(),
+            postgres.getPassword());
+            var lock = conn.prepareStatement("SELECT \"INDIVIDUALID\" FROM \"MARKEDINDIVIDUAL\" " +
+                "WHERE \"INDIVIDUALID\" = ? FOR UPDATE NOWAIT")) {
+            sh.beginDBTransaction();
+            assertTrue(RelationshipPermissions.canSave(request("alice"), sh, null,
+                sh.getMarkedIndividual(ind2Id), sh.getMarkedIndividual(ind1Id)));
+            for (String id : new String[]{ind1Id, ind2Id}) {
+                lock.setString(1, id);
+                assertEquals("55P03", assertThrows(SQLException.class, lock::executeQuery).getSQLState());
+            }
+        } finally {
+            sh.rollbackAndClose();
+        }
+    }
+
     @Test void aRevokedEditGrantTakesEffectOnTheNextWrite() throws Exception {
         String id = seedIds(ind1Id, ind2Id, null);
         assertEquals(200, post("alice", false, id, "before", ind1Id, ind2Id).status);
@@ -361,6 +379,39 @@ class RelationshipCreateEditServletDbTest {
                 assertEquals(1, change.executeUpdate());
             }
         }
+    }
+
+    @Test void cachedReferencesCannotAuthorizeADifferentPairSavedByAnotherServer() throws Exception {
+        String id = seedIds(ind1Id, ind2Id, null);
+        assertEquals(200, post("alice", false, id, "before", ind1Id, ind2Id).status);
+        assertRow(id, ind1Id, ind2Id, "before", null);
+        // Change both the object reference and the legacy ID without evicting this PMF's cache.
+        try (var conn = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(),
+            postgres.getPassword());
+            var move = conn.prepareStatement("UPDATE \"RELATIONSHIP\" SET \"MARKEDINDIVIDUALNAME2\" = ?, " +
+                "\"INDIVIDUAL2_INDIVIDUALID_OID\" = ? WHERE \"RELATIONSHIP_ID\" = ?")) {
+            move.setString(1, readOnlyId);
+            move.setString(2, readOnlyId);
+            move.setLong(3, Shepherd.parseRelationshipKey(id));
+            assertEquals(1, move.executeUpdate());
+        }
+        assertEquals(403, post("alice", false, id, "after", ind1Id, ind2Id).status);
+        assertEquals(403, post("alice", true, id, "before", ind1Id, ind2Id).status);
+        assertRow(id, ind1Id, readOnlyId, "before", null);
+    }
+
+    @Test void notesAddedByAnotherServerCannotBeDeletedByAPartialViewer() throws Exception {
+        String id = seedIds(mixedId, ind2Id, null);
+        assertRow(id, mixedId, ind2Id, "social", null);
+        try (var conn = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(),
+            postgres.getPassword());
+            var change = conn.prepareStatement("UPDATE \"RELATIONSHIP\" SET \"RELATEDCOMMENTS\" = " +
+                "'restricted' WHERE \"RELATIONSHIP_ID\" = ?")) {
+            change.setLong(1, Shepherd.parseRelationshipKey(id));
+            assertEquals(1, change.executeUpdate());
+        }
+        assertEquals(403, post("alice", true, id, "social", mixedId, ind2Id).status);
+        assertRow(id, mixedId, ind2Id, "social", "restricted");
     }
 
     @Test void editWithValidPersistenceIdUpdatesThePersistedRow() throws Exception {

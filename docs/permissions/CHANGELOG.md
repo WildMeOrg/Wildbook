@@ -15,10 +15,12 @@ moving nonempty notes requires visibility of all linked encounters. Updating
 other fields on the same pair preserves the notes.
 
 The handlers check current encounter ownership, collaborations and organization
-membership in the database. They lock the relationship while saving so a
-concurrent partner change cannot invalidate the check. Older relationships
-that contain only individual IDs follow the same rule. Viewing an individual,
-social unit memberships and co-occurrence counts are unchanged.
+membership in the database. Before writing, they lock the relationship and
+reload its partner references and notes. A normal JDO refresh skips those
+fields and can return old values after another server changes a record.
+Older relationships that contain only individual IDs follow the same rule.
+Viewing an individual, social unit memberships and co-occurrence counts are
+unchanged.
 
 Run `RelationshipCreateEditServletDbTest` and `RelationshipDeleteServletDbTest`
 with PostgreSQL Testcontainers to check both handlers and the stored records.
