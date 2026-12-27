@@ -56,26 +56,21 @@ public class ScheduledIndividualMerge extends WildbookScheduledTask {
 
     private void mergeIndividuals(MarkedIndividual primaryIndividual,
         MarkedIndividual secondaryIndividual, Shepherd myShepherd) {
-        if (primaryIndividual != null && secondaryIndividual != null) {
-            try {
-                System.out.println(
-                    "MergeIndividual task is within execution time. Trying to merge individuals.");
-                primaryIndividual.mergeIndividual(secondaryIndividual, initiatorName, myShepherd);
-                myShepherd.updateDBTransaction();
-                MarkedIndividual tempSecondaryIndividual = secondaryIndividual;
-                // avoiding a foreign key error
-                this.secondaryIndividual = null;
-                myShepherd.updateDBTransaction();
-                myShepherd.throwAwayMarkedIndividual(tempSecondaryIndividual);
-            } catch (Exception e) {
-                System.out.println(
-                    "[ERROR]: Could not perform automatic mergeIndividuals action with ScheduledIndividualMerge.");
-                e.printStackTrace();
-            }
-        } else {
+        if (primaryIndividual == null || secondaryIndividual == null) {
             System.out.println(
                 "[ERROR]: Could not perform automatic mergeIndividuals action with ScheduledIndividualMerge due to null candidate individual.");
+            return;
         }
+        System.out.println(
+            "MergeIndividual task is within execution time. Trying to merge individuals.");
+        primaryIndividual.mergeIndividual(secondaryIndividual, initiatorName, myShepherd);
+        // throwAwayMarkedIndividual deletes the scheduled merges that still point at the
+        // individual, so this task lets go of it first. execute() commits the null, the delete
+        // and the completed state together with the rest of the merge, and rolls all of it back
+        // if anything here throws. a failed task keeps its secondary individual, so the next run
+        // retries it
+        this.secondaryIndividual = null;
+        myShepherd.throwAwayMarkedIndividual(secondaryIndividual);
     }
 
     private void setParticipants() {

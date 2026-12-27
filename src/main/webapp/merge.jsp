@@ -1,3 +1,4 @@
+<%@ page import="org.apache.commons.lang3.StringEscapeUtils" %>
 <%@ page contentType="text/html; charset=iso-8859-1" language="java"
          import="org.ecocean.servlet.ServletUtilities,javax.servlet.http.HttpUtils,
 org.json.JSONObject, org.json.JSONArray,
@@ -95,6 +96,7 @@ table.compareZone tr th {
         data: JSON.stringify(requestJSON),
         dataType: 'json',
         contentType: 'application/json',
+        timeout: 300000,
         success: function(data) {
             incrementalIdResults = data.incrementalIdArr;
             projectNameResults = data.projects;
@@ -107,20 +109,42 @@ table.compareZone tr th {
                 requestJsonForCurrentUsersProjects['participantId'] = '<%= currentUser.getUsername()%>';
                 doAjaxForProject(requestJsonForCurrentUsersProjects);
               }
+            }else if(numProjects === undefined){
+              //the current user's projects: decide whether the merge is permitted, even if the user has none
+              let projNameOptions = (projectNameResults || []).map(entry =>{return entry.researchProjectName});
+              compareUserProjectsToConflictedOnesOnIndividuals(projNameOptions,conflictingProjs);
             }else{
-              if(projectNameResults){
-                let projNameOptions = projectNameResults.map(entry =>{return entry.researchProjectName});
-                let prjIdOptions = projectNameResults.map(entry =>{return entry.projectIdPrefix});
-                  if(projNameOptions.length>0){
-                    compareUserProjectsToConflictedOnesOnIndividuals(projNameOptions,conflictingProjs);
-                  }
-              }
+              //no incremental ID data for this project, so its row can't be completed
+              showLoadError();
             }
         },
         error: function(x,y,z) {
             console.warn('%o %o %o', x, y, z);
+            showLoadError();
         }
     });
+  }
+  function showLoadError(){
+    $('#everything-else').hide();
+    $('#progress-div').hide();
+    $('#load-error').show();
+  }
+  //project rows are keyed by name and incremental IDs are requested by prefix, so every project
+  //needs both and they must match one to one; otherwise a project row would be silently skipped
+  function projectNamesAndPrefixesMatch(projectByIndividArr){
+    let prefixByName = new Map();
+    let nameByPrefix = new Map();
+    for(const projects of projectByIndividArr){
+      for(const entry of (projects || [])){
+        let name = entry.researchProjectName;
+        let prefix = entry.projectIdPrefix;
+        if(!name || !prefix) return false;
+        if((prefixByName.has(name) && prefixByName.get(name) !== prefix) || (nameByPrefix.has(prefix) && nameByPrefix.get(prefix) !== name)) return false;
+        prefixByName.set(name, prefix);
+        nameByPrefix.set(prefix, name);
+      }
+    }
+    return true;
   }
   function compareUserProjectsToConflictedOnesOnIndividuals(userProjNames, conflictingProjsOnIndividuals){
     let shouldShow = true;
@@ -171,9 +195,14 @@ table.compareZone tr th {
         data: JSON.stringify(requestJSON),
         dataType: 'json',
         contentType: 'application/json',
+        timeout: 300000,
         success: function(data) {
             let projectByIndividArr = data.projectByIndividArr;
-            if(projectByIndividArr && projectByIndividArr.length>0){
+            if(!projectByIndividArr || projectByIndividArr.length==0 || !projectNamesAndPrefixesMatch(projectByIndividArr)){
+              //an empty list means neither individual was found (individuals without projects return empty lists)
+              showLoadError();
+            }
+            else{
               for(let i=0; i< projectByIndividArr.length; i++){
                 let currentIndividaulsProjects = projectByIndividArr[i];
                 if(currentIndividaulsProjects && currentIndividaulsProjects.length>0){
@@ -189,12 +218,10 @@ table.compareZone tr th {
               //done with fetching project names and id prefixes belonging to individuals
               populateProjectRows(projNamesBelongingToIndividuals, projIdPrefixesBelongingToIndividuals);
             }
-            else{
-            // no projects on the individuals, so no project rows to populate
-            }
           },
           error: function(x,y,z) {
               console.warn('%o %o %o', x, y, z);
+              showLoadError();
           }
       });
   }
@@ -343,6 +370,9 @@ table.compareZone tr th {
       </div>
     </div>
   </div>
+  <div id="load-error" style="display: none;">
+    <h4 style="margin-top: 0px; margin-bottom: 0px;"><%= props.getProperty("LoadError")%></h4>
+  </div>
   <div id="not-permitted" style="display: none;">
     <h4 style="margin-top: 0px; margin-bottom: 0px;"><%= props.getProperty("NotPermitted")%></h4>
     <div id="proj-contact-list"></div>
@@ -439,7 +469,7 @@ table.compareZone tr th {
     			<th><h4 style="margin-top: 0px; margin-bottom: 0px;"><%= props.getProperty("Species") %></h4></th>
     			<% for (MarkedIndividual ind: inds) {%>
     			<td class="col-md-2 diff_check">
-    				<%=ind.getGenusSpeciesDeep()%>
+    				<%=StringEscapeUtils.escapeHtml4(ind.getGenusSpeciesDeep())%>
     			</td>
     			<%}%>
     			<td class="merge-field">
@@ -448,15 +478,15 @@ table.compareZone tr th {
             		if(markA.getGenusSpeciesDeep()!= null && markB.getGenusSpeciesDeep()!= null && !markA.getGenusSpeciesDeep().equals("") && !markB.getGenusSpeciesDeep().equals("") && !markA.getGenusSpeciesDeep().equals(markB.getGenusSpeciesDeep())){
               %>
                 <select name="taxonomy-dropdown" id="taxonomy-dropdown" class="">
-                	<option value="<%= markA.getGenusSpeciesDeep()%>" selected><%= markA.getGenusSpeciesDeep()%></option>
-                	<option value="<%= markB.getGenusSpeciesDeep()%>"><%= markB.getGenusSpeciesDeep()%></option>
+                	<option value="<%= StringEscapeUtils.escapeHtml4(markA.getGenusSpeciesDeep())%>" selected><%= StringEscapeUtils.escapeHtml4(markA.getGenusSpeciesDeep())%></option>
+                	<option value="<%= StringEscapeUtils.escapeHtml4(markB.getGenusSpeciesDeep())%>"><%= StringEscapeUtils.escapeHtml4(markB.getGenusSpeciesDeep())%></option>
                 </select>
               <%
             }
             else{
               System.out.println("getting here");
               %>
-              <%= mergeTaxy%>
+              <%= StringEscapeUtils.escapeHtml4(mergeTaxy)%>
               <%
             }
     				%>
@@ -497,10 +527,10 @@ table.compareZone tr th {
         $("#mergeBtn").click(function(event) {
           event.preventDefault();
           
-        	let id1="<%=indIdA%>";
-        	let id2="<%=indIdB%>";
-        	let fullNameA = '<%=fullNameA%>';
-        	let fullNameB = '<%=fullNameB%>';
+        	let id1="<%=Util.escapeJsString(indIdA)%>";
+        	let id2="<%=Util.escapeJsString(indIdB)%>";
+        	let fullNameA = '<%=Util.escapeJsString(fullNameA)%>';
+        	let fullNameB = '<%=Util.escapeJsString(fullNameB)%>';
           
         	//let's check the dropdown
         	var nameSelect = document.getElementById("default-ID-dropdown").value;
@@ -525,7 +555,7 @@ table.compareZone tr th {
           let taxonomy = $("#taxonomy-dropdown").val();
           if(!taxonomy){
             //It's because they match
-            taxonomy = '<%= Util.betterValue(markA.getGenusSpeciesDeep(), markB.getGenusSpeciesDeep()) %>';
+            taxonomy = '<%= Util.escapeJsString(Util.betterValue(markA.getGenusSpeciesDeep(), markB.getGenusSpeciesDeep())) %>';
           }
           let projIdElems = $('[data-id^=proj-confirm-dropdown-]');
           let projIdConsolidated = '';
@@ -574,7 +604,7 @@ table.compareZone tr th {
     				window.location = confirmUrl;
           })
           .fail(function(response) {
-          	alert("FAILURE!!");
+          	alert(response.status === 409 ? response.responseText : "FAILURE!!");
           });
         	
     	  });

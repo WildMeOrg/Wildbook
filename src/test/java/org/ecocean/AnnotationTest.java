@@ -176,4 +176,45 @@ class AnnotationTest {
         assertEquals(trivial, Annotation.findTrivialPlaceholder(null, ma));
         assertNull(Annotation.findTrivialPlaceholder(null, new MediaAsset(store, null)));
     }
+
+    // a whole-image annotation that is a match candidate (e.g. a spot crop) is
+    // real data: manual-annotation cleanup must not consume it as a placeholder
+    @Test void findTrivialPlaceholderSkipsMatchableWholeImageAnnotation() {
+        AssetStore store = null;
+        MediaAsset ma = new MediaAsset(store, null);
+        Annotation placeholder = new Annotation("species", ma);
+        Annotation matchable = new Annotation("species", ma);
+        placeholder.getFeatures().get(0).setAnnotation(placeholder);
+        matchable.getFeatures().get(0).setAnnotation(matchable);
+        matchable.setMatchAgainst(true);
+        Encounter enc = new Encounter();
+        enc.addAnnotation(placeholder);
+        enc.addAnnotation(matchable);
+
+        assertEquals(placeholder, Annotation.findTrivialPlaceholder(enc, ma));
+
+        Encounter onlyMatchable = new Encounter();
+        onlyMatchable.addAnnotation(matchable);
+        assertNull(Annotation.findTrivialPlaceholder(onlyMatchable, ma));
+    }
+
+    // matching can be switched off on a spot crop; it still carries its iaClass
+    // and acmId, and is still not a placeholder
+    @Test void findTrivialPlaceholderSkipsClassedOrRegisteredWholeImageAnnotation() {
+        AssetStore store = null;
+        MediaAsset ma = new MediaAsset(store, null);
+        Annotation classed = new Annotation("species", ma);
+        Annotation registered = new Annotation("species", ma);
+        classed.getFeatures().get(0).setAnnotation(classed);
+        registered.getFeatures().get(0).setAnnotation(registered);
+        classed.setIAClass("whaleshark");
+        registered.setAcmId("acm-1");
+        Encounter enc = new Encounter();
+        enc.addAnnotation(classed);
+        enc.addAnnotation(registered);
+
+        assertFalse(classed.getMatchAgainst());
+        assertFalse(registered.getMatchAgainst());
+        assertNull(Annotation.findTrivialPlaceholder(enc, ma));
+    }
 }

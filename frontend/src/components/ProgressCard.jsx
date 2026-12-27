@@ -13,7 +13,7 @@ export const ProgressCard = ({
   progress = 0,
   status = "not_started",
 }) => {
-  const isComplete = progress === 1;
+  const isComplete = progress === 1 && status !== "failed";
 
   return (
     <Card

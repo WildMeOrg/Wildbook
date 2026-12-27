@@ -13,6 +13,7 @@ import org.ecocean.CommonConfiguration;
 import org.ecocean.Encounter;
 import org.ecocean.Occurrence;
 import org.ecocean.servlet.importer.ImportTask;
+import org.ecocean.servlet.importer.RunningImports;
 import org.ecocean.servlet.ReCAPTCHA;
 import org.ecocean.servlet.ServletUtilities;
 import org.ecocean.shepherd.core.Shepherd;
@@ -48,6 +49,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -299,6 +301,46 @@ class BulkApiOtherTest {
                 verify(mockPM).deletePersistent(any(ImportTask.class));
                 verify(fakeTask).removeEncounter(testEnc);
             }
+        }
+    }
+
+    @Test void apiDeleteRefusedWhileImporting()
+    throws ServletException, IOException {
+        String id = java.util.UUID.randomUUID().toString();
+        User user = mock(User.class);
+
+        when(user.isAdmin(any(Shepherd.class))).thenReturn(true);
+        ImportTask fakeTask = mock(ImportTask.class);
+        when(fakeTask.getEncounters()).thenReturn(new ArrayList<Encounter>());
+        when(mockRequest.getRequestURI()).thenReturn("/api/v3/bulk-import/" + id);
+
+        RunningImports.Mark mark = RunningImports.start("context0", id);
+        try (MockedConstruction<Shepherd> mockShepherd = mockConstruction(Shepherd.class,
+                (mock, context) -> {
+            when(mock.getUser(any(HttpServletRequest.class))).thenReturn(user);
+            when(mock.getImportTask(any(String.class))).thenReturn(fakeTask);
+            when(mock.getPM()).thenReturn(mockPM);
+            when(mock.getContext()).thenReturn("context0");
+        })) {
+            try (MockedStatic<ShepherdPMF> mockService = mockStatic(ShepherdPMF.class)) {
+                mockService.when(() -> ShepherdPMF.getPMF(any(String.class))).thenReturn(mockPMF);
+                apiServlet.doDelete(mockRequest, mockResponse);
+                verify(mockResponse).setStatus(409);
+                JSONObject jout = new JSONObject(responseOut.toString());
+                assertFalse(jout.getBoolean("success"));
+                assertTrue(jout.getString("error").contains("still importing"));
+                verify(mockPM, never()).deletePersistent(any());
+                verify(mockShepherd.constructed().get(0)).rollbackDBTransaction();
+                verify(mockShepherd.constructed().get(0), never()).commitDBTransaction();
+
+                // the same delete works once the import has ended
+                mark.finish();
+                apiServlet.doDelete(mockRequest, mockResponse);
+                verify(mockResponse).setStatus(204);
+                verify(mockPM).deletePersistent(fakeTask);
+            }
+        } finally {
+            mark.finish();
         }
     }
 
