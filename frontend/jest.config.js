@@ -23,5 +23,5 @@ module.exports = {
     // "\\.json$": "<rootDir>/src/__mocks__/jsonMock.js",
   },
 
-  setupFilesAfterEnv: ["<rootDir>/src/__tests__/setupTests.js"],
+  setupFilesAfterEnv: ["<rootDir>/config/setupTests.js"],
 };

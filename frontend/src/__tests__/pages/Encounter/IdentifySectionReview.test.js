@@ -1,5 +1,6 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
+import { IdentifySectionReview } from "../../../pages/Encounter/IdentifySectionReview";
 
 jest.mock("mobx-react-lite", () => ({
   observer: (Comp) => Comp,
@@ -22,13 +23,24 @@ jest.mock("../../../components/AttributesAndValueComponent", () => {
   return { AttributesAndValueComponent: MockAttr };
 });
 
-import { IdentifySectionReview } from "../../../pages/Encounter/IdentifySectionReview";
-
 const makeStore = (values = {}) => ({
   getFieldValue: jest.fn((section, key) => values?.[section]?.[key]),
 });
 
 describe("IdentifySectionReview", () => {
+  test.each([
+    ["name only", { individualDisplayName: "Flipper" }],
+    ["ID only", { individualId: "one" }],
+    ["neither name nor ID", {}],
+  ])("links only the sighting with %s for the individual", (_, fields) => {
+    const store = makeStore({
+      identify: { occurrenceId: "occ-999", ...fields },
+    });
+    render(<IdentifySectionReview store={store} />);
+
+    expect(screen.getByRole("link")).toHaveAccessibleName("occ-999");
+  });
+
   test("renders identify fields and SIGHTING_ID link", () => {
     const store = makeStore({
       identify: {
@@ -81,6 +93,7 @@ describe("IdentifySectionReview", () => {
 
     render(<IdentifySectionReview store={store} />);
 
+    expect(screen.getByText("IDENTIFIED_AS")).toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(screen.getByTestId("val-MATCHED_BY")).toHaveTextContent("");
     expect(screen.getByTestId("val-ALTERNATE_ID")).toHaveTextContent("");
