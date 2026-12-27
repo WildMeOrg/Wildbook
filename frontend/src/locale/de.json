@@ -977,5 +977,13 @@
   "MOBILE_PACK_READY": "Paket bereit",
   "MOBILE_PACK_CODE": "Paketcode",
   "MOBILE_PACK_QR": "QR-Code des Pakets",
-  "MOBILE_PACK_SKIPPED": "Übersprungene Datensätze ohne bekannte Identität oder kompatibles Embedding: {count}"
+  "MOBILE_PACK_SKIPPED": "Übersprungene Datensätze ohne bekannte Identität oder kompatibles Embedding: {count}",
+  "LOCATION_ID_CHECK_TITLE": "Doppelte Standort-IDs",
+  "LOCATION_ID_CHECK_DESCRIPTION": "Jede Standort-ID sollte nur einmal verwendet werden. Diese Seite zeigt jede mehrfach verwendete ID und den Namen jedes Standorts, der sie verwendet.",
+  "LOCATION_ID_CHECK_ID_COLUMN": "Doppelte Standort-ID",
+  "LOCATION_ID_CHECK_NAME_COLUMN": "Standortname {number}",
+  "LOCATION_ID_CHECK_NONE": "Keine Duplikate zu beheben",
+  "LOCATION_ID_CHECK_UNAVAILABLE": "Die Standortliste konnte nicht geladen werden, daher konnte nicht auf Duplikate geprüft werden. Laden Sie die Seite neu, um es erneut zu versuchen.",
+  "LOCATION_ID_CHECK_INCOMPLETE": "{count, plural, one {# Teil der Standortliste ist fehlerhaft und wurde nicht geprüft.} other {# Teile der Standortliste sind fehlerhaft und wurden nicht geprüft.}} Möglicherweise gibt es Duplikate, die hier nicht angezeigt werden.",
+  "LOCATION_ID_CHECK_UNNAMED": "(kein Name)"
 }

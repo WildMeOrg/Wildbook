@@ -977,5 +977,13 @@
   "MOBILE_PACK_READY": "Pack prêt",
   "MOBILE_PACK_CODE": "Code du pack",
   "MOBILE_PACK_QR": "Code QR du pack",
-  "MOBILE_PACK_SKIPPED": "Enregistrements ignorés sans identité connue ou embedding compatible : {count}"
+  "MOBILE_PACK_SKIPPED": "Enregistrements ignorés sans identité connue ou embedding compatible : {count}",
+  "LOCATION_ID_CHECK_TITLE": "IDs de localisation en double",
+  "LOCATION_ID_CHECK_DESCRIPTION": "Chaque ID de localisation ne doit être utilisé qu'une seule fois. Cette page présente chaque ID utilisé plusieurs fois et le nom de chaque lieu qui l'utilise.",
+  "LOCATION_ID_CHECK_ID_COLUMN": "ID de localisation en double",
+  "LOCATION_ID_CHECK_NAME_COLUMN": "Nom du lieu {number}",
+  "LOCATION_ID_CHECK_NONE": "Aucun doublon à résoudre",
+  "LOCATION_ID_CHECK_UNAVAILABLE": "La liste des lieux n'a pas pu être chargée ; la recherche de doublons n'a donc pas pu être effectuée. Rechargez la page pour réessayer.",
+  "LOCATION_ID_CHECK_INCOMPLETE": "{count, plural, one {# partie de la liste des lieux est mal formée et n'a pas été vérifiée.} other {# parties de la liste des lieux sont mal formées et n'ont pas été vérifiées.}} Il peut exister des doublons qui ne sont pas affichés ici.",
+  "LOCATION_ID_CHECK_UNNAMED": "(sans nom)"
 }
