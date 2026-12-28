@@ -19,12 +19,15 @@ import javax.jdo.JDOObjectNotFoundException;
 import javax.jdo.Query;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import org.apache.shiro.subject.Subject;
+import org.apache.shiro.util.ThreadContext;
 import org.ecocean.CommonConfiguration;
 import org.ecocean.Encounter;
 import org.ecocean.MarkedIndividual;
 import org.ecocean.MultiValue;
 import org.ecocean.User;
 import org.ecocean.Util;
+import org.ecocean.auth.FreshObjects;
 import org.ecocean.shepherd.core.Shepherd;
 import org.joda.time.LocalDate;
 import org.json.JSONArray;
@@ -42,6 +45,14 @@ final class SocialUnitRoster {
         response.setHeader("Cache-Control", "no-store");
         response.setContentType("application/json");
         response.setCharacterEncoding("UTF-8");
+        Subject subject = ThreadContext.getSubject();
+        String username = request.getUserPrincipal() == null ? null : request.getUserPrincipal().getName();
+        if (subject == null || !subject.isAuthenticated() || User.isUsernameAnonymous(username) ||
+            !username.equals(subject.getPrincipal())) {
+            response.setStatus(401);
+            response.getWriter().write(failure(401).toString());
+            return;
+        }
         if (!"GET".equals(request.getMethod())) {
             response.setHeader("Allow", "GET");
             response.setStatus(405);
@@ -52,7 +63,8 @@ final class SocialUnitRoster {
         try {
             db.setAction("api.SocialUnitRoster");
             db.beginDBTransaction();
-            result = read(request, db, db.getUser(request));
+            User viewer = FreshObjects.load(db.getPM(), User.class, "username == :u", username);
+            result = read(request, db, viewer);
         } catch (RuntimeException e) {
             request.getServletContext().log("Could not load social unit", e);
             result = failure(500);
@@ -68,12 +80,13 @@ final class SocialUnitRoster {
     }
 
     static JSONObject read(HttpServletRequest request, Shepherd db, User viewer) {
+        if (viewer == null) return failure(401);
         String name = request.getParameter("name");
         if (name == null || name.isBlank() || name.length() > 200 || name.indexOf('\0') >= 0)
             return failure(400);
         String[] ids = request.getParameterValues("member");
         if (ids != null && (ids.length == 0 || ids.length > 10)) return failure(400);
-        boolean admin = viewer != null && request.isUserInRole("admin");
+        boolean admin = request.isUserInRole("admin");
         Map<String, History> members = new LinkedHashMap<>();
         List<String> args = new ArrayList<>();
         args.add(name);
@@ -105,16 +118,9 @@ final class SocialUnitRoster {
             " FROM \"MARKEDINDIVIDUAL_ENCOUNTERS\" m JOIN \"ENCOUNTER\" e ON e.\"CATALOGNUMBER\" = m.\"CATALOGNUMBER_EID\"" +
             " WHERE m.\"INDIVIDUALID_OID\"", members.keySet(), row -> {
                 String id = (String)row[1], owner = (String)row[2], location = (String)row[3];
-                // canView (including isPubliclyReadable) depends on the owner and location.
-                // Verify these fields once per distinct pair against the live join.
-                if (!admin) {
-                    Boolean allowed = checks.computeIfAbsent(Arrays.asList(owner, location), key -> {
-                        // isPubliclyReadable checks context0. Also respect the database being visited.
-                        if (viewer == null && !grants.canViewOwner(owner)) return Boolean.FALSE;
-                        return visible(db, grants, id, owner, location);
-                    });
-                    if (!Boolean.TRUE.equals(allowed)) return;
-                }
+                // Verify the owner and location once per distinct pair against the live join.
+                if (!admin && !Boolean.TRUE.equals(checks.computeIfAbsent(Arrays.asList(owner, location),
+                    key -> visible(db, grants, id, owner, location)))) return;
                 History h = members.get(row[0]);
                 h.add(id, location, integer(row[4]), integer(row[5]), integer(row[6]), ids != null);
             });
@@ -157,7 +163,7 @@ final class SocialUnitRoster {
     }
 
     private static String preferredKey(Shepherd db, User viewer, boolean admin) {
-        if (viewer == null || !Util.stringExists(viewer.getProjectIdForPreferredContext())) return null;
+        if (!Util.stringExists(viewer.getProjectIdForPreferredContext())) return null;
         Query q = db.getPM().newQuery(org.ecocean.Project.class,
             admin ? "id == :id" : "id == :id && users.contains(u) && u.uuid == :viewer");
         try {

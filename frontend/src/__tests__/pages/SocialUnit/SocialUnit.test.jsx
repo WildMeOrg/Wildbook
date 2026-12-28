@@ -1,6 +1,7 @@
 import React from "react";
 import axios from "axios";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -11,6 +12,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "react-query";
 import { IntlProvider } from "react-intl";
 import messages from "../../../locale/en.json";
+import queryKeys from "../../../constants/queryKeys";
 import SocialUnit from "../../../pages/SocialUnit/SocialUnit";
 
 jest.unmock("react-intl");
@@ -56,7 +58,7 @@ function respond(url, { params }) {
   });
 }
 
-function open(viewerId = "anna", unit = name) {
+function open(unit = name) {
   const client = new QueryClient();
   const dom = render(
     <QueryClientProvider client={client}>
@@ -64,7 +66,7 @@ function open(viewerId = "anna", unit = name) {
         <MemoryRouter
           initialEntries={["/social-unit?name=" + encodeURIComponent(unit)]}
         >
-          <SocialUnit viewerId={viewerId} />
+          <SocialUnit />
         </MemoryRouter>
       </IntlProvider>
     </QueryClientProvider>,
@@ -73,6 +75,9 @@ function open(viewerId = "anna", unit = name) {
 }
 
 beforeEach(() => {
+  axios.request
+    .mockReset()
+    .mockResolvedValue({ status: 200, data: { id: "anna" } });
   axios.get.mockReset().mockImplementation(respond);
 });
 const filter = (value) =>
@@ -124,11 +129,8 @@ test("preserves the periods, legacy links and date precision with one metric per
 });
 
 test("searches every period, pages and sorts the full roster and resets the page with the year filter", async () => {
-  open(null);
+  open();
   await screen.findByText("Whale 0", { selector: "strong" });
-  expect(
-    screen.queryByText("Open in Individual Search"),
-  ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   expect(screen.getByText("21–23 of 23")).toBeInTheDocument();
@@ -176,10 +178,54 @@ test("cannot restore the roster after a photo request reports lost access", asyn
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });
 
-test("missing name does not start a request", () => {
-  open(null, " ");
-  expect(screen.getByText(messages.UNIT_UNAVAILABLE)).toBeInTheDocument();
+test("missing name does not start a roster request", async () => {
+  open(" ");
+  expect(
+    await screen.findByText(messages.UNIT_UNAVAILABLE),
+  ).toBeInTheDocument();
   expect(axios.get).not.toHaveBeenCalled();
+});
+
+test("an expired sign-in cannot start a roster request", async () => {
+  axios.request.mockRejectedValue({ response: { status: 401 } });
+  open();
+  expect(await screen.findByText(messages.LOGIN_SIGN_IN)).toBeVisible();
+  expect(axios.get).not.toHaveBeenCalled();
+});
+
+test("a 401 on account refresh hides the old roster even with a cached account", async () => {
+  const { client } = open();
+  await screen.findByText("Star");
+  axios.request.mockRejectedValue({ response: { status: 401 } });
+  await act(() => client.refetchQueries(queryKeys.me));
+  expect(await screen.findByText(messages.LOGIN_SIGN_IN)).toBeVisible();
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  expect(screen.queryByText("Star")).not.toBeInTheDocument();
+});
+
+test("an expired session on the photo request clears the roster and offers sign-in", async () => {
+  axios.get
+    .mockImplementationOnce(respond)
+    .mockRejectedValue({ response: { status: 401 } });
+  open();
+  await screen.findByText("Star");
+  expect(
+    await screen.findByRole("link", { name: messages.LOGIN_SIGN_IN }),
+  ).toHaveAttribute("href", window.location.href);
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  expect(screen.queryByText("Star")).not.toBeInTheDocument();
+});
+
+test("unexpected HTML on the photo request rechecks roster access", async () => {
+  axios.get
+    .mockImplementationOnce(respond)
+    .mockResolvedValueOnce({ data: "<html></html>" })
+    .mockRejectedValueOnce({ response: { status: 401 } });
+  open();
+  await screen.findByText("Star");
+  await screen.findByText(messages.LOGIN_SIGN_IN);
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  expect(screen.queryByText("Star")).not.toBeInTheDocument();
 });
 
 test("rejects malformed HTML success and allows retry", async () => {

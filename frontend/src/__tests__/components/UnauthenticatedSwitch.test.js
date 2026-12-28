@@ -91,4 +91,15 @@ describe("UnAuthenticatedSwitch", () => {
     renderComponent({ showAlert: false, setShowAlert: jest.fn() });
     expect(window.location.search).toMatch(/redirect=%2Funknown-page/);
   });
+
+  test("sign-in preserves the Social Unit bookmark", async () => {
+    const path = "/social-unit?name=" + encodeURIComponent("Pod A&B + 守");
+    window.history.pushState({}, "", path);
+    renderComponent({ showAlert: false, setShowAlert: jest.fn() });
+    expect(await screen.findByText("Login Page")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/login");
+    expect(new URLSearchParams(window.location.search).get("redirect")).toBe(
+      path,
+    );
+  });
 });

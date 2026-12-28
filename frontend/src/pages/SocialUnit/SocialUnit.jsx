@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { useQuery } from "react-query";
 import { useIntl } from "react-intl";
 import axios from "axios";
+import useGetMe from "../../models/auth/users/useGetMe";
 import {
   Cell,
   Filter,
@@ -16,6 +17,8 @@ import {
 import "./socialUnit.css";
 
 const endpoint = "/api/v3/individuals/info/social-unit";
+class InvalidUnitResponse extends Error {}
+
 const span = (years) =>
   years.length ? years[years.length - 1] - years[0] : null;
 const yearRange = (years) =>
@@ -40,16 +43,20 @@ function useUnit(name, viewerId, members, refresh) {
       const { data } = await axios.get(endpoint, { params, signal });
       const list = members ? data?.photos : data?.members;
       if (data?.success !== true || data.name !== name || !Array.isArray(list))
-        throw new Error("Invalid social unit response");
+        throw new InvalidUnitResponse("Invalid social unit response");
       return data;
     },
     {
-      enabled: !!name && (!members || members.length > 0),
+      enabled: !!viewerId && !!name && (!members || members.length > 0),
       retry: false,
       cacheTime: 0,
       refetchOnWindowFocus: false,
       onError: (error) => {
-        if (refresh && [401, 403, 404].includes(error?.response?.status))
+        if (
+          refresh &&
+          (error instanceof InvalidUnitResponse ||
+            [401, 403, 404].includes(error?.response?.status))
+        )
           refresh();
       },
     },
@@ -375,21 +382,39 @@ function Members({ data, viewerId, refresh }) {
   );
 }
 
-export default function SocialUnit({ viewerId = null }) {
+export default function SocialUnit() {
   const t = useLabels();
+  const account = useGetMe();
+  const viewerId =
+    account.isLoading || account.isError ? null : account.data?.id;
   const [params] = useSearchParams();
   const value = params.get("name");
   const name = value?.trim() ? value : "";
   const unit = useUnit(name, viewerId);
+  if (account.isLoading) return <LoadState />;
+  if (account.errorStatusCode === 401 || unit.error?.response?.status === 401) {
+    return (
+      <RosterPage kind={t("UNIT_LABEL")} title={t("UNIT_MEMBERS")}>
+        <p role="alert">{t("ERROR_PAGE_UNAUTHORIZED_DESC")}</p>
+        <a
+          className="btn btn-primary"
+          href={window.location.href.split("#")[0]}
+        >
+          {t("LOGIN_SIGN_IN")}
+        </a>
+      </RosterPage>
+    );
+  }
+  if (!viewerId)
+    return <LoadState message={t("ROSTER_ERROR")} retry={account.refetch} />;
   const unavailable =
-    !name || [400, 401, 403, 404].includes(unit.error?.response?.status);
+    !name || [400, 403, 404].includes(unit.error?.response?.status);
   return (
     <RosterPage
       className="unit-page"
       kind={t("UNIT_LABEL")}
       title={unit.isSuccess ? unit.data.name : t("UNIT_MEMBERS")}
       actions={
-        viewerId &&
         unit.isSuccess && (
           <a
             className="btn btn-outline-primary"

@@ -69,7 +69,7 @@ public class MarkedIndividualInfo extends ApiBase {
         }
     }
 
-    // This read-only projection also includes public encounters for signed-out visitors.
+    // The roster and its photo pages share the same session and visibility checks.
     @Override protected void service(HttpServletRequest request, HttpServletResponse response)
         throws ServletException, IOException {
         if ("/social-unit".equals(request.getPathInfo())) {

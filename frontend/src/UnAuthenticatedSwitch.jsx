@@ -9,7 +9,6 @@ const PoliciesAndData = lazy(
 );
 const HowToPhotograph = lazy(() => import("./pages/HowToPhotograph"));
 const AboutUs = lazy(() => import("./pages/AboutUs"));
-const SocialUnit = lazy(() => import("./pages/SocialUnit/SocialUnit"));
 
 // Lazy load pages
 const Login = lazy(() => import("./pages/Login"));
@@ -68,7 +67,6 @@ export default function UnAuthenticatedSwitch({
               element={<Unauthorized setHeader={setHeader} />}
             />
             <Route path="/encounter" element={<EncounterPageViewOnly />} />
-            <Route path="/social-unit" element={<SocialUnit />} />
             <Route path="/policies-and-data" element={<PoliciesAndData />} />
             <Route path="/about-us" element={<AboutUs />} />
             <Route

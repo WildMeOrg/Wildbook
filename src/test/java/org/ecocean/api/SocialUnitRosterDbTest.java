@@ -3,12 +3,17 @@ package org.ecocean.api;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.sql.DriverManager;
 import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import org.apache.shiro.subject.Subject;
+import org.apache.shiro.util.ThreadContext;
 import org.ecocean.Annotation;
 import org.ecocean.CommonConfiguration;
 import org.ecocean.Keyword;
@@ -183,7 +188,7 @@ class SocialUnitRosterDbTest {
     }
 
     @Test void acceptsPublicCollaborationOrganizationAndLocationGrants() {
-        assertEquals(1, read("public group", null, null).getJSONArray("members").length());
+        assertEquals(1, read("public group", "anna", null).getJSONArray("members").length());
         for (String viewer : List.of("approved", "edit", "manager")) {
             String role = "manager".equals(viewer) ? "orgAdmin" : null;
             var rows = read(NAME, viewer, role).getJSONArray("members");
@@ -195,45 +200,22 @@ class SocialUnitRosterDbTest {
         assertTrue(read("empty", "anna", "admin").getJSONArray("members").isEmpty());
     }
 
-    @Test void visitorsMustAlsoHaveAccessInTheCurrentDatabase() {
-        String secondary = "social-unit-secondary";
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getParameter("name")).thenReturn(NAME);
-        Shepherd db = new Shepherd(secondary, props);
-        try (var security = mockStatic(Collaboration.class, CALLS_REAL_METHODS)) {
-            security.when(() -> Collaboration.securityEnabled(CTX)).thenReturn(false);
-            security.when(() -> Collaboration.securityEnabled(secondary)).thenReturn(true);
-            db.beginDBTransaction();
-            assertEquals(404, SocialUnitRoster.read(request, db, null).optInt("statusCode", 200));
-            when(request.getParameterValues("member")).thenReturn(new String[]{"visible"});
-            assertEquals(404, SocialUnitRoster.read(request, db, null).optInt("statusCode", 200));
-            when(request.getParameterValues("member")).thenReturn(null);
-            when(request.getParameter("name")).thenReturn("public group");
-            var members = SocialUnitRoster.read(request, db, null).getJSONArray("members");
-            assertEquals(1, members.length());
-            assertEquals("P01", members.getJSONObject(0).getString("displayName"));
-
-            when(request.getParameter("name")).thenReturn(NAME);
-            security.when(() -> Collaboration.securityEnabled(secondary)).thenReturn(false);
-            assertEquals(2, SocialUnitRoster.read(request, db, null).getJSONArray("members").length());
-            security.when(() -> Collaboration.securityEnabled(CTX)).thenReturn(true);
-            assertEquals(404, SocialUnitRoster.read(request, db, null).optInt("statusCode", 200));
-        } finally {
-            db.rollbackAndClose();
-            TestPMFUtil.closePMF(secondary);
-        }
+    @Test void missingAccountCannotReadEvenPublicMembersOrTheirPhotos() {
+        JSONObject denied = read("missing", null, null);
+        assertEquals(401, denied.getInt("statusCode"));
+        assertTrue(denied.similar(read("public group", null, null)));
+        assertTrue(denied.similar(read(NAME, null, "admin", "visible")));
     }
 
     @Test void doesNotDistinguishPrivateUnitsFromMissingOnes() {
-        JSONObject missing = read("missing", null, null);
+        JSONObject missing = read("missing", "anna", null);
         assertEquals(404, missing.getInt("statusCode"));
-        assertTrue(missing.similar(read(NAME, null, null)));
         assertTrue(missing.similar(read(NAME, "rejected", null)));
         assertTrue(missing.similar(read("empty", "approved", null)));
-        assertEquals(400, read(" ", null, null).getInt("statusCode"));
-        assertEquals(400, read("bad\0name", null, null).getInt("statusCode"));
+        assertEquals(400, read(" ", "anna", null).getInt("statusCode"));
+        assertEquals(400, read("bad\0name", "anna", null).getInt("statusCode"));
         assertEquals(400, read(NAME, "anna", null, "bad\0id").getInt("statusCode"));
-        assertEquals(400, read(NAME, null, null, new String[11]).getInt("statusCode"));
+        assertEquals(400, read(NAME, "anna", null, new String[11]).getInt("statusCode"));
     }
 
     @Test void photosRequireCurrentUnitMembershipAndVisibleParentEvenForPinnedAssets() {
@@ -256,14 +238,49 @@ class SocialUnitRosterDbTest {
         assertNull(SocialUnitRoster.visible(db, null, "deleted", "anna", "Bay"));
     }
 
+    @Test void servletRequiresAuthenticationEvenWithAnOlderDescriptor() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        StringWriter body = new StringWriter();
+        when(response.getWriter()).thenReturn(new PrintWriter(body));
+        when(request.getMethod()).thenReturn("GET");
+        when(request.getPathInfo()).thenReturn("/social-unit");
+        when(request.getUserPrincipal()).thenReturn(() -> "anna");
+        Subject subject = mock(Subject.class);
+        when(subject.getPrincipal()).thenReturn("anna");
+        when(subject.isRemembered()).thenReturn(true);
+        ThreadContext.bind(subject);
+        try {
+            new MarkedIndividualInfo().service(request, response);
+            verify(response).setHeader("Cache-Control", "no-store");
+            verify(response).setStatus(401);
+            assertFalse(new JSONObject(body.toString()).getBoolean("success"));
+            when(subject.isAuthenticated()).thenReturn(true);
+            when(subject.getPrincipal()).thenReturn("someone-else");
+            new MarkedIndividualInfo().service(request, response);
+            verify(response, times(2)).setStatus(401);
+        } finally {
+            ThreadContext.unbindSubject();
+        }
+    }
+
     @Test void servletIsReadOnlyAndNeverCachesTheRoster() throws Exception {
         HttpServletRequest request = mock(HttpServletRequest.class);
-        var response = mock(javax.servlet.http.HttpServletResponse.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
         when(request.getMethod()).thenReturn("POST");
         when(request.getPathInfo()).thenReturn("/social-unit");
-        new MarkedIndividualInfo().service(request, response);
-        verify(response).setStatus(405);
-        verify(response).setHeader("Cache-Control", "no-store");
+        when(request.getUserPrincipal()).thenReturn(() -> "anna");
+        Subject subject = mock(Subject.class);
+        when(subject.getPrincipal()).thenReturn("anna");
+        when(subject.isAuthenticated()).thenReturn(true);
+        ThreadContext.bind(subject);
+        try {
+            new MarkedIndividualInfo().service(request, response);
+            verify(response).setStatus(405);
+            verify(response).setHeader("Cache-Control", "no-store");
+        } finally {
+            ThreadContext.unbindSubject();
+        }
     }
 
     @Test void aRevokedGrantCannotAuthorizeTheNextPhotoPage() throws Exception {

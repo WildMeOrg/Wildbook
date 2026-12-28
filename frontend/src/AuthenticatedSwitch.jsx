@@ -89,7 +89,8 @@ export default function AuthenticatedSwitch({
             <Route path="/citation" element={<Citation />} />
             <Route
               path="/social-unit"
-              element={<SocialUnit viewerId={data?.id || "session"} />}
+              caseSensitive
+              element={<SocialUnit />}
             />
             <Route path="/policies-and-data" element={<PoliciesAndData />} />
             <Route

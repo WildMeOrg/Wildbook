@@ -98,6 +98,8 @@
 				tokenAuthSearch = org.ecocean.security.WildbookTokenAuthenticationFilter
 				submissionAuth = org.ecocean.security.SubmissionAuthenticationFilter
 				authc.loginUrl = /react/login
+				authcPage = org.ecocean.security.PageAuthenticationFilter
+				authcPage.loginUrl = /react/login
 
 				[filters]
 
@@ -127,6 +129,7 @@
 				/api/v3/bulk-export = authc, roles[researcher]
 				/api/v3/bulk-export/** = authc, roles[researcher]
 				/api/v3/match-inspection/** = authc
+				/api/v3/individuals/info/social-unit/** = authcPage
 				# token-authenticated scoped search (Artifact D): token filter ONLY, no authc/roles chained.
 				# No Bearer => falls through to SearchApi (which self-401s if no session). Filter handles auth.
 				/api/v3/search/** = tokenAuthSearch
@@ -229,6 +232,8 @@
 				/GetIndividualSearchGoogleMapsPoints = authc, roles[researcher]
 				/merge.jsp = authc, roles[researcher]
 				/mergeComplete.jsp = authc, roles[researcher]
+				/react/social-unit/** = authcPage
+				/socialUnit.jsp = authcPage
 
 				/gallery.jsp = authc
 				/pictureBook.jsp = authc, roles[researcher]
