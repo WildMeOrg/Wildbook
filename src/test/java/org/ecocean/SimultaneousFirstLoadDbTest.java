@@ -54,8 +54,8 @@ class SimultaneousFirstLoadDbTest {
 
     @TempDir static Path files;
 
-    // one photo with two children, and one encounter in one project, at each index;
-    // the last photo has no children and the last encounter no project
+    // one photo with two children, and one encounter in one project and one sighting, at each index;
+    // the last photo has no children and the last encounter no project or sighting
     static final List<Integer> photoIds = new ArrayList<>();
     static final List<String> photoUuids = new ArrayList<>();
     static final List<String> encounterIds = new ArrayList<>();
@@ -96,7 +96,11 @@ class SimultaneousFirstLoadDbTest {
                 b.setParentId(photo.getIdInt());
                 Project project = new Project("P" + i, "project" + i);
                 project.addEncounter(enc);
-                sh.getPM().makePersistentAll(a, b, project);
+                Occurrence sighting = new Occurrence("sighting" + i, enc);
+                sighting.setSkipAutoIndexing(true);
+                sighting.addObservation(new Observation("weather", "sun" + i, sighting,
+                    sighting.getOccurrenceID()));
+                sh.getPM().makePersistentAll(a, b, project, sighting);
             }
             sh.commitDBTransaction();
         } finally {
@@ -168,6 +172,22 @@ class SimultaneousFirstLoadDbTest {
             List<String> expected(int index) {
                 return Arrays.asList("project" + index + " [" + encounterIds.get(index) + "]");
             }
+        },
+        SIGHTING {
+            List<String> find(int index, Shepherd sh, CyclicBarrier together) throws Exception {
+                meet(together);
+                Occurrence sighting = sh.getOccurrenceForEncounter(encounterIds.get(index));
+                List<String> found = new ArrayList<>();
+                if (sighting == null) return found;
+                found.add(sighting.getOccurrenceID());
+                for (Observation obs : sighting.getObservationArrayList())
+                    found.add(obs.getName() + " " + obs.getValue());
+                return found;
+            }
+
+            List<String> expected(int index) {
+                return Arrays.asList("sighting" + index, "weather sun" + index);
+            }
         };
 
         abstract List<String> find(int index, Shepherd sh, CyclicBarrier together) throws Exception;
@@ -198,6 +218,9 @@ class SimultaneousFirstLoadDbTest {
 
     @Test @Timeout(120) void simultaneousFirstLookupsOfProjects()
     throws Exception { simultaneousFirstLookupsAllFindTheRecord(Lookup.PROJECTS); }
+
+    @Test @Timeout(120) void simultaneousFirstLookupsOfASighting()
+    throws Exception { simultaneousFirstLookupsAllFindTheRecord(Lookup.SIGHTING); }
 
     private static void simultaneousFirstLookupsAllFindTheRecord(Lookup lookup)
     throws Exception {
@@ -240,6 +263,9 @@ class SimultaneousFirstLoadDbTest {
     @Test void theProjectsLookupIsNotCached()
     throws Exception { theLookupIsNotCached(Lookup.PROJECTS); }
 
+    @Test void theSightingLookupIsNotCached()
+    throws Exception { theLookupIsNotCached(Lookup.SIGHTING); }
+
     private static void theLookupIsNotCached(Lookup lookup)
     throws Exception {
         Shepherd sh = new Shepherd("context0");
@@ -268,10 +294,12 @@ class SimultaneousFirstLoadDbTest {
     throws Exception {
         assertEquals(new ArrayList<String>(), request(Lookup.CHILDREN, RECORDS, null));
         assertEquals(new ArrayList<String>(), request(Lookup.PROJECTS, RECORDS, null));
+        assertEquals(new ArrayList<String>(), request(Lookup.SIGHTING, RECORDS, null));
         Shepherd sh = new Shepherd("context0");
         sh.beginDBTransaction();
         try {
             assertNull(MediaAssetFactory.loadByUuid(Util.generateUUID(), sh));
+            assertNull(sh.getOccurrenceForEncounter(null));
         } finally {
             sh.rollbackAndClose();
         }

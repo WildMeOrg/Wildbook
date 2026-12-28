@@ -2610,10 +2610,12 @@ public class Shepherd {
 
     public Occurrence getOccurrenceForEncounter(String encounterID) {
         String filter =
-            "SELECT FROM org.ecocean.Occurrence WHERE encounters.contains(enc) && enc.catalogNumber == \""
-            + encounterID + "\"  VARIABLES org.ecocean.Encounter enc";
+            "SELECT FROM org.ecocean.Occurrence WHERE encounters.contains(enc) && "
+            + "enc.catalogNumber == :encId VARIABLES org.ecocean.Encounter enc";
         Query query = getPM().newQuery(filter);
-        Collection c = (Collection)(query.execute());
+        // not cached: see AssetStore.findAllChildren
+        query.addExtension("datanucleus.query.compilation.cached", "false");
+        Collection c = (Collection)(query.execute(encounterID));
         Iterator it = c.iterator();
 
         while (it.hasNext()) {
