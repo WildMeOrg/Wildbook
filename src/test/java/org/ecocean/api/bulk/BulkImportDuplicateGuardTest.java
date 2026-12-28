@@ -790,6 +790,37 @@ class BulkImportDuplicateGuardTest {
         return withFile().put("processInBackground", false);
     }
 
+    @Test void aFastWorkerDoesNotChangeTheResponse() throws Exception {
+        // the worker ends, failed, before the request has written its response
+        Call c = new Call(withFile());
+        c.runWorker = true;
+        c.mediaFailure = new ApiException("bad image", new JSONObject().put("code", "INVALID"));
+        post(c);
+        assertEquals("failed", c.held.getStatus());
+        assertEquals(200, c.status(), c.response.toString());
+        assertTrue(c.response.getBoolean("success"));
+        assertTrue(c.response.getBoolean("backgrounded"));
+        assertFalse(c.response.has("errors"), "the worker's errors: " + c.response);
+        assertFalse(c.response.has("numberMediaAssetsCreated"),
+            "the worker's result: " + c.response);
+    }
+
+    @Test void detectionHandoffUsesRequestContext() throws Exception {
+        for (boolean inBackground : new boolean[] { true, false }) {
+            Call c = new Call(withFile().put("skipDetection", false).put("processInBackground",
+                inBackground));
+            c.requestContext = "context1";
+            c.runWorker = true;
+            c.iaEligible = true;
+            post(c);
+            assertEquals(200, c.status(), c.response.toString());
+            assertEquals(1, c.iaHandoffs);
+            c.byAction("BulkImport.initiateIA()");
+            for (Object context : c.shepherdContexts)
+                assertEquals("context1", context, c.shepherdContexts.toString());
+        }
+    }
+
     @Test void workerRuntimeFailureMarksTheTaskFailed() throws Exception {
         Call c = new Call(withFile());
         c.requestContext = "context1";
