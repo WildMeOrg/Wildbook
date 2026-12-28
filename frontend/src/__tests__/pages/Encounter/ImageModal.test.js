@@ -2,6 +2,7 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import en from "../../../locale/en.json";
+import ImageModal from "../../../components/ImageModal";
 
 jest.mock("mobx-react-lite", () => ({
   observer: (Comp) => Comp,
@@ -82,8 +83,6 @@ jest.mock("../../../ThemeColorProvider", () => {
   };
 });
 
-import ImageModal from "../../../components/ImageModal";
-
 const makeImageStore = (overrides = {}) => ({
   access: "write",
   showAnnotations: true,
@@ -127,6 +126,30 @@ const assets = [
   { id: "ma-1", url: "https://img/1.jpg", width: 800, height: 600 },
   { id: "ma-2", url: "https://img/2.jpg", width: 800, height: 600 },
 ];
+
+// jsdom has no layout: stub the measurements the component reads on image load.
+const setDims = (el, width, height) => {
+  Object.defineProperty(el, "clientWidth", {
+    value: width,
+    configurable: true,
+  });
+  Object.defineProperty(el, "clientHeight", {
+    value: height,
+    configurable: true,
+  });
+};
+
+// 800x600 source shown in a 400x300 box -> every source px is half a display px.
+const loadImage = ({ measureBox = true } = {}) => {
+  const img = screen.getByAltText("asset-ma-1");
+  const box = document.getElementById("image-modal-image-box");
+  setDims(img, 400, 300);
+  if (measureBox) setDims(box, 400, 300);
+  fireEvent.load(img);
+  const rect = document.getElementById("annotation-rect-0");
+  expect(rect).toBeTruthy();
+  return rect;
+};
 
 const rects = [
   {
@@ -209,10 +232,7 @@ describe("ImageModal", () => {
     const store = makeImageStore();
     renderModal({ imageStore: store });
 
-    const rect = document.getElementById("annotation-rect-0");
-    expect(rect).toBeTruthy();
-
-    fireEvent.click(rect);
+    fireEvent.click(loadImage());
     expect(store.setSelectedAnnotationId).toHaveBeenCalledWith("ann-1");
   });
 
@@ -290,30 +310,6 @@ describe("ImageModal", () => {
 });
 
 describe("ImageModal annotation icon placement (#1534)", () => {
-  // jsdom has no layout: stub the measurements the component reads on image load.
-  const setDims = (el, width, height) => {
-    Object.defineProperty(el, "clientWidth", {
-      value: width,
-      configurable: true,
-    });
-    Object.defineProperty(el, "clientHeight", {
-      value: height,
-      configurable: true,
-    });
-  };
-
-  // 800x600 source shown in a 400x300 box -> every source px is half a display px.
-  const loadImage = ({ measureBox = true } = {}) => {
-    const img = screen.getByAltText("asset-ma-1");
-    const box = document.getElementById("image-modal-image-box");
-    setDims(img, 400, 300);
-    if (measureBox) setDims(box, 400, 300);
-    fireEvent.load(img);
-    const rect = document.getElementById("annotation-rect-0");
-    expect(rect).toBeTruthy();
-    return rect;
-  };
-
   const clusterOf = (rect) => rect.querySelector(".d-flex.flex-column");
   const rectAt = (overrides) => [{ ...rects[0], ...overrides }];
 

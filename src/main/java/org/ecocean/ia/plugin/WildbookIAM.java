@@ -145,19 +145,7 @@ public class WildbookIAM extends IAPlugin {
                     IA.log("INFO: WildbookIAM.sendMediaAssets() is sending " + acmList.size() +
                         " with batchSize=" + batchSize + " (" + batchCt + " of " + numBatches +
                         " batches)");
-                    JSONObject rtn = RestClient.post(url, IBEISIA.hashMapToJSONObject(map));
-                    System.out.println(batchCt + "]  sendMediaAssets() -> " + rtn);
-                    List<String> acmIds = acmIdsFromResponse(rtn);
-                    if (acmIds == null) {
-                        IA.log(
-                            "WARNING: WildbookIAM.sendMediaAssets() could not get list of acmIds from response: "
-                            + rtn);
-                    } else {
-                        int numChanged = AcmUtil.rectifyMediaAssetIds(acmList, acmIds);
-                        IA.log("INFO: WildbookIAM.sendMediaAssets() updated " + numChanged +
-                            " MediaAsset(s) acmId(s) via rectifyMediaAssetIds()");
-                    }
-                    bres.put(rtn);
+                    bres.put(postMediaAssetBatch(url, map, acmList, batchCt));
                     // initialize for next batch (if any)
                     map.put("image_uri_list", new ArrayList<JSONObject>());
                     map.put("image_uuid_list", new ArrayList<JSONObject>());
@@ -171,8 +159,32 @@ public class WildbookIAM extends IAPlugin {
                 batchCt++;
             }
         }
+        // when the last asset is skipped, the loop ends without sending what was queued before it
+        if (acmList.size() > 0) {
+            IA.log("INFO: WildbookIAM.sendMediaAssets() is sending remaining " + acmList.size());
+            bres.put(postMediaAssetBatch(url, map, acmList, batchCt));
+        }
         allRtn.put("batchResults", bres);
         return allRtn;
+    }
+
+    private JSONObject postMediaAssetBatch(URL url, HashMap<String, ArrayList> map,
+        List<MediaAsset> acmList, int batchCt)
+    throws RuntimeException, MalformedURLException, IOException, NoSuchAlgorithmException,
+        InvalidKeyException {
+        JSONObject rtn = RestClient.post(url, IBEISIA.hashMapToJSONObject(map));
+        System.out.println(batchCt + "]  sendMediaAssets() -> " + rtn);
+        List<String> acmIds = acmIdsFromResponse(rtn);
+        if (acmIds == null) {
+            IA.log(
+                "WARNING: WildbookIAM.sendMediaAssets() could not get list of acmIds from response: "
+                + rtn);
+        } else {
+            int numChanged = AcmUtil.rectifyMediaAssetIds(acmList, acmIds);
+            IA.log("INFO: WildbookIAM.sendMediaAssets() updated " + numChanged +
+                " MediaAsset(s) acmId(s) via rectifyMediaAssetIds()");
+        }
+        return rtn;
     }
 
     public JSONObject sendMediaAssetsForceId(ArrayList<MediaAsset> mas, boolean checkFirst)

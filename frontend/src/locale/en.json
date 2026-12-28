@@ -552,6 +552,8 @@
     "BULK_IMPORT_INSTRUCTIONS_BOXES": "If your spreadsheet fills in at least one box (Encounter.mediaAsset#.bbox), Wildbook uses your boxes and does not run detection on that import. Photos without a box are imported untouched; import them again in a spreadsheet without box columns to have them detected. Ticking “Skip Detection and Identification” on a boxed spreadsheet still stores the boxes' embeddings for species matched with an ml-service model, so they can be matched later. Photo and box cells can't be edited here: fix them in your spreadsheet and upload it again.",
     "BULK_IMPORT_CONTINUE_MODAL_REUPLOAD_SPREADSHEET": "Your saved spreadsheet has box columns and must be uploaded again. Your uploaded images are kept.",
     "BULK_IMPORT_CONTINUE_MODAL_REUPLOAD_GROUPKEY": "Your saved spreadsheet has group keys and must be uploaded again so they are read exactly as typed. Your uploaded images are kept.",
+    "BULK_IMPORT_DRAFT_SHEET_DROPPED": "Your saved spreadsheet could not be restored. Please upload it again. Your uploaded images are kept.",
+    "BULK_IMPORT_NO_DATA_ROWS": "The spreadsheet has column headers but no data rows. Add at least one row and upload it again.",
     "BULKIMPORT_ERROR_INVALID_UNKNOWNCOLUMN": "Unknown column — may not be processed",
     "BULKIMPORT_ERROR_GROUP_CONFLICT": "Rows of group {key} disagree on this field ({values}). Use one value or leave the others blank.",
     "BULKIMPORT_ERROR_GROUP_REMARKS_CONFLICT": "Rows of group {key} have different remarks. Put encounter remarks on one row of the group, or make them identical.",
