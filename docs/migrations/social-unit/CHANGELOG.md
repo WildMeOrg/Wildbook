@@ -38,27 +38,22 @@ Deploy the Java classes, JSPs, language bundles, React build and updated
 `WEB-INF/web.xml` together. Reload the application so Shiro reads the
 new rules.
 
-For a customized descriptor, merge these entries into the existing
-Shiro sections. Place the URL rules before broader matches, especially
-`/api/v3/**`.
-Set the login URL to the site's usual sign-in page.
+For a customized descriptor, put these entries in Shiro's `[urls]`
+section ahead of broader matches.
 
 ```ini
-[main]
-authcPage = org.ecocean.security.PageAuthenticationFilter
-authcPage.loginUrl = /react/login
-
-[urls]
-/api/v3/individuals/info/social-unit/** = authcPage
-/react/social-unit/** = authcPage
-/socialUnit.jsp = authcPage
+/react/social-unit/** = authc
+/socialUnit.jsp = authc
 ```
 
-`authcPage` requires the same authenticated session as Shiro's
-`authc`. For these routes it keeps the session ID out of login
-redirects and uses the session cookie to restore the bookmark. When a
-session expires, background API requests return HTTP 401 and leave
-the saved page URL intact.
+The roster and photo requests use the existing `/api/v3/**` rule.
+`SocialUnitRoster` checks the authenticated session before opening
+the database and returns HTTP 401 if sign-in is required. A background
+request does not replace the page saved for return after login.
+
+On Tomcat installations that add a session ID to the login URL,
+a first visit without cookies can return HTTP 400. Reopen the original
+bookmark once the browser has a session cookie, or sign in first.
 
 No new servlet mapping, database migration or OpenSearch reindex is required.
 

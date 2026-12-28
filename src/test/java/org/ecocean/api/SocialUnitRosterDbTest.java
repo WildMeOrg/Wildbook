@@ -238,7 +238,7 @@ class SocialUnitRosterDbTest {
         assertNull(SocialUnitRoster.visible(db, null, "deleted", "anna", "Bay"));
     }
 
-    @Test void servletRequiresAuthenticationEvenWithAnOlderDescriptor() throws Exception {
+    @Test void servletRejectsRememberedAndMismatchedIdentities() throws Exception {
         HttpServletRequest request = mock(HttpServletRequest.class);
         HttpServletResponse response = mock(HttpServletResponse.class);
         StringWriter body = new StringWriter();
@@ -259,6 +259,7 @@ class SocialUnitRosterDbTest {
             when(subject.getPrincipal()).thenReturn("someone-else");
             new MarkedIndividualInfo().service(request, response);
             verify(response, times(2)).setStatus(401);
+            verify(response, never()).sendRedirect(anyString());
         } finally {
             ThreadContext.unbindSubject();
         }
