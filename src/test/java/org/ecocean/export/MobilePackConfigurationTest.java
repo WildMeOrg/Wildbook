@@ -1,6 +1,7 @@
 package org.ecocean.export;
 
 import static org.junit.jupiter.api.Assertions.*;
+import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
@@ -10,6 +11,31 @@ class MobilePackConfigurationTest {
         MobilePackConfiguration profile = new MobilePackConfiguration(MobilePackArchiveTest.profile());
         assertEquals("horse+face", profile.featureClass());
         assertEquals(100, profile.model().getLong("sizeBytes"));
+    }
+
+    @Test void reportsAllInvalidFieldsWithoutIncludingTheirValues() {
+        JSONObject profile = MobilePackArchiveTest.profile();
+        JSONObject detector = profile.getJSONObject("mobileDetector");
+        detector.put("downloadUrl", "https://private.example/a b?token=private");
+        detector.remove("configUrl");
+        detector.put("configSha256", "private");
+        profile.getJSONObject("embeddingModel").put("inputSize", new JSONArray("[440,480]"));
+        List<String> fields = MobilePackConfiguration.invalidFields(profile, "other");
+        assertEquals(List.of("featureClass", "mobileDetector.downloadUrl", "mobileDetector.configUrl",
+            "mobileDetector.configSha256", "embeddingModel.inputSize"), fields);
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+            () -> new MobilePackConfiguration(profile, "other"));
+        assertFalse(ex.getMessage().contains("private"));
+        assertTrue(ex.getMessage().contains("mobileDetector.configUrl"));
+    }
+
+    @Test void missingSectionsAreReportedOnceAndWrongTypesDoNotThrow() {
+        JSONObject profile = MobilePackArchiveTest.profile();
+        profile.put("mobileDetector", false);
+        profile.remove("embeddingModel");
+        assertEquals(List.of("mobileDetector", "embeddingModel"),
+            MobilePackConfiguration.invalidFields(profile, "horse+face"));
+        assertEquals(List.of("_mobile_packs"), MobilePackConfiguration.invalidFields(null, "horse+face"));
     }
 
     @Test void rejectsStringNumbersThatTheRegistryWouldReject() {

@@ -9,7 +9,27 @@ import org.json.JSONObject;
 /** Content-addressed cache for administrator-configured, immutable artifacts. */
 public final class MobilePackArtifacts {
     private MobilePackArtifacts() {}
-    public static String sha256(Path path) throws Exception {
+
+    // Only fixed messages, HTTP status codes and exception types may reach the job status or log.
+    static final class ArtifactFailure extends IllegalArgumentException {
+        final String artifact;
+        final String reason;
+        ArtifactFailure(String artifact, String message, Exception ex) {
+            super(message);
+            this.artifact = artifact;
+            reason = ex instanceof DownloadFailure ? ex.getMessage() : ex.getClass().getSimpleName();
+        }
+    }
+
+    private static final class DownloadFailure extends IOException {
+        DownloadFailure(String reason) { super(reason); }
+    }
+
+    private static ArtifactFailure cacheFailure(IOException ex) {
+        return new ArtifactFailure("artifactCache", "Check available space and permissions on mobilePackWorkDir", ex);
+    }
+
+    public static String sha256(Path path) throws IOException {
         try (InputStream in = Files.newInputStream(path)) {
             return DigestUtils.sha256Hex(in);
         }
@@ -17,57 +37,101 @@ public final class MobilePackArtifacts {
 
     /** HEAD an administrator-released artifact and require the configured length before any expensive work. */
     public static void preflight(String url, long sizeBytes) {
-        MobilePackConfiguration.https(url);
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection)java.net.URI.create(url).toURL().openConnection();
+            connection = (HttpURLConnection)MobilePackConfiguration.https(url).toURL().openConnection();
             connection.setRequestMethod("HEAD");
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(15000);
             connection.setReadTimeout(15000);
-            if (connection.getResponseCode() != 200 || connection.getContentLengthLong() != sizeBytes)
-                throw new IllegalArgumentException(
-                    "Embedding model is not available at its download URL with the configured size");
-        } catch (IOException ex) {
-            throw new IllegalArgumentException(
-                "Embedding model is not available at its download URL with the configured size (" +
-                ex.getClass().getSimpleName() + ")");
+            int status = connection.getResponseCode();
+            if (status != 200) throw new DownloadFailure("HTTP " + status);
+            if (connection.getContentLengthLong() != sizeBytes) throw new DownloadFailure("Unexpected model size");
+        } catch (IOException | IllegalArgumentException ex) {
+            throw new ArtifactFailure("embeddingModel",
+                "Check embeddingModel.downloadUrl and embeddingModel.sizeBytes in IA.json", ex);
         } finally {
             if (connection != null) connection.disconnect();
         }
     }
 
-    public static Path fetch(Path cache, String url, String hash, long maxBytes) throws Exception {
+    static Path detectorModel(Path cache, JSONObject detector) {
+        try {
+            long size = detector.getLong("sizeBytes");
+            Path file = fetch(cache, detector.getString("downloadUrl"), detector.getString("sha256"), size);
+            if (Files.size(file) != size) throw new DownloadFailure("Unexpected detector size");
+            return file;
+        } catch (DownloadFailure ex) {
+            throw new ArtifactFailure("detectorModel",
+                "Check mobileDetector.downloadUrl, mobileDetector.sha256 and mobileDetector.sizeBytes in IA.json", ex);
+        } catch (IOException ex) { throw cacheFailure(ex); }
+    }
+
+    static Path detectorConfig(Path cache, JSONObject detector) {
+        try {
+            Path file = fetch(cache, detector.getString("configUrl"), detector.getString("configSha256"), 65536);
+            try {
+                validateDetector(new JSONObject(Files.readString(file)));
+            } catch (org.json.JSONException | IllegalArgumentException | java.nio.charset.CharacterCodingException ex) {
+                throw new ArtifactFailure("detectorJson",
+                    "The file at mobileDetector.configUrl must be a supported mobile YOLO configuration", ex);
+            }
+            return file;
+        } catch (DownloadFailure ex) {
+            throw new ArtifactFailure("detectorConfig",
+                "Check mobileDetector.configUrl and mobileDetector.configSha256 in IA.json", ex);
+        } catch (IOException ex) { throw cacheFailure(ex); }
+    }
+
+    public static Path fetch(Path cache, String url, String hash, long maxBytes) throws IOException {
         MobilePackConfiguration.hash(hash);
-        MobilePackConfiguration.https(url);
+        java.net.URI source = MobilePackConfiguration.https(url);
         Files.createDirectories(cache);
         Path target = cache.resolve(hash);
         if (Files.isRegularFile(target) && Files.size(target) <= maxBytes && sha256(target).equals(hash)) return target;
         Path temporary = Files.createTempFile(cache, "download-", ".part");
-        HttpURLConnection connection = (HttpURLConnection)java.net.URI.create(url).toURL().openConnection();
-        connection.setInstanceFollowRedirects(false);
-        connection.setConnectTimeout(15000);
-        connection.setReadTimeout(60000);
-        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(15);
         try {
-            if (connection.getResponseCode() != 200) throw new IOException("Artifact download failed");
-            try (InputStream in = connection.getInputStream(); OutputStream out = Files.newOutputStream(temporary)) {
+            try (OutputStream out = Files.newOutputStream(temporary)) {
+                download(source, out, maxBytes);
+            }
+            if (!sha256(temporary).equals(hash)) throw new DownloadFailure("Artifact checksum mismatch");
+            Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+            return target;
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    // Keep file I/O failures distinct from HTTP and verification failures.
+    private static void download(java.net.URI source, OutputStream out, long maxBytes) throws DownloadFailure {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection)source.toURL().openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(60000);
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(15);
+            int status = connection.getResponseCode();
+            if (status != 200) throw new DownloadFailure("HTTP " + status);
+            try (InputStream in = connection.getInputStream()) {
                 byte[] bytes = new byte[65536];
                 long total = 0;
                 int n;
                 while ((n = in.read(bytes)) != -1) {
                     total += n;
-                    if (total > maxBytes || System.nanoTime() > deadline || Thread.currentThread().isInterrupted())
-                        throw new IOException("Artifact download exceeded limits");
-                    out.write(bytes, 0, n);
+                    if (total > maxBytes) throw new DownloadFailure("Artifact exceeds size limit");
+                    if (System.nanoTime() > deadline || Thread.currentThread().isInterrupted())
+                        throw new DownloadFailure("Artifact download timed out or was interrupted");
+                    try { out.write(bytes, 0, n); }
+                    catch (IOException ex) { throw cacheFailure(ex); }
                 }
             }
-            if (!sha256(temporary).equals(hash)) throw new IOException("Artifact checksum mismatch");
-            Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
-            return target;
+        } catch (DownloadFailure ex) {
+            throw ex;
+        } catch (IOException ex) {
+            throw new DownloadFailure(ex.getClass().getSimpleName());
         } finally {
-            connection.disconnect();
-            Files.deleteIfExists(temporary);
+            if (connection != null) connection.disconnect();
         }
     }
 

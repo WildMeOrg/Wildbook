@@ -22,9 +22,14 @@ public final class MobilePackPublisher {
 
     /** Package-private: takes the base as given so tests can point at an in-process server. */
     MobilePackPublisher(String base, String token) {
-        if (token == null || token.isBlank()) throw new IllegalArgumentException("Publisher token is not configured");
+        if (!validToken(token)) throw new IllegalArgumentException("Check mobilePackPublisherToken");
         this.base = base;
         this.token = token;
+    }
+
+    static boolean validToken(String token) {
+        // A bearer token must be safe to send in an HTTP header.
+        return token != null && token.matches("[!-~]+");
     }
 
     private static String validated(String base) {

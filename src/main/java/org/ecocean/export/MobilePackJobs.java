@@ -23,12 +23,32 @@ public final class MobilePackJobs {
     private static final int MAX_EMBEDDINGS = 5000;
 
     public static boolean enabled(String context) {
+        return publisherIssues(context).isEmpty();
+    }
+
+    /** Static checks only. Return setting names, never URLs, tokens or filesystem paths. */
+    public static List<String> publisherIssues(String context) {
+        List<String> issues = new ArrayList<>();
+        for (String key : List.of("mobilePackInstanceUrl", "mobilePackServiceUrl")) {
+            if (!MobilePackConfiguration.validUrl(publisherSetting(key, context)))
+                issues.add(key);
+        }
+        String path = publisherSetting("mobilePackWorkDir", context);
         try {
-            MobilePackConfiguration.https(CommonConfiguration.getProperty("mobilePackInstanceUrl", context));
-            new MobilePackPublisher(context);
-            String path = CommonConfiguration.getProperty("mobilePackWorkDir", context);
-            return path != null && Path.of(path).isAbsolute();
-        } catch (Exception ex) { return false; }
+            if (path == null || !Path.of(path).isAbsolute()) issues.add("mobilePackWorkDir");
+        } catch (InvalidPathException ex) { issues.add("mobilePackWorkDir"); }
+        if (!MobilePackPublisher.validToken(publisherSetting("mobilePackPublisherToken", context)))
+            issues.add("mobilePackPublisherToken");
+        return issues;
+    }
+
+    private static String publisherSetting(String key, String context) {
+        try {
+            return "mobilePackPublisherToken".equals(key) ? CommonConfiguration.getApiAccessProperty(key, context)
+                : CommonConfiguration.getProperty(key, context);
+        } catch (RuntimeException ex) {
+            return null; // Unreadable settings should disable only mobile publishing.
+        }
     }
 
     private static final class PhotoTask {
@@ -141,7 +161,13 @@ public final class MobilePackJobs {
             // No artifact URLs, tokens, or sensitive search filters in public status/errors.
             job.put("status", "failed").put("message", ex instanceof IllegalArgumentException ?
                 ex.getMessage() : "Pack export failed; check server configuration and retry the export");
-            System.err.println("Mobile pack job " + id + " failed: " + ex);
+            if (ex instanceof MobilePackArtifacts.ArtifactFailure) {
+                MobilePackArtifacts.ArtifactFailure failure = (MobilePackArtifacts.ArtifactFailure)ex;
+                job.put("failedArtifact", failure.artifact);
+                System.err.println("Mobile pack job " + id + " failed: " + failure.artifact + " (" + failure.reason + ")");
+            } else {
+                System.err.println("Mobile pack job " + id + " failed: " + ex);
+            }
         } finally {
             try {
                 save(context, id, job);
@@ -243,13 +269,12 @@ public final class MobilePackJobs {
         // Fail before decoding or uploading anything if the released model is not where the profile says.
         JSONObject released = profile.model();
         MobilePackArtifacts.preflight(released.getString("downloadUrl"), released.getLong("sizeBytes"));
-        // Image decoding never holds a database connection or persistent objects.
-        for (PhotoTask photo : photos) referencePhoto(photo);
         JSONObject detector = profile.detector();
         Path cache = root(context).resolve("artifact-cache");
-        Path onnx = MobilePackArtifacts.fetch(cache, detector.getString("downloadUrl"), detector.getString("sha256"), detector.getLong("sizeBytes"));
-        if (Files.size(onnx) != detector.getLong("sizeBytes")) throw new IOException("Detector size differs");
-        Path config = MobilePackArtifacts.fetch(cache, detector.getString("configUrl"), detector.getString("configSha256"), 65536);
+        Path config = MobilePackArtifacts.detectorConfig(cache, detector);
+        Path onnx = MobilePackArtifacts.detectorModel(cache, detector);
+        // Image decoding never holds a database connection or persistent objects.
+        for (PhotoTask photo : photos) referencePhoto(photo);
         Path archive = work.resolve("pack.zip");
         JSONObject manifest = MobilePackArchive.write(archive, profile, job.getString("displayName"), job.getString("instanceUrl"), individuals, onnx, config);
         JSONObject descriptor = new JSONObject().put("schemaVersion", 1).put("packId", job.getString("packId"))

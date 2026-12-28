@@ -1,0 +1,162 @@
+package org.ecocean.api;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import javax.servlet.ServletInputStream;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import org.ecocean.CommonConfiguration;
+import org.ecocean.IAJsonProperties;
+import org.ecocean.Taxonomy;
+import org.ecocean.User;
+import org.ecocean.export.MobilePackArchiveTest;
+import org.ecocean.export.MobilePackJobs;
+import org.ecocean.servlet.ServletUtilities;
+import org.ecocean.shepherd.core.Shepherd;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.jupiter.api.Test;
+import org.mockito.MockedConstruction;
+import org.mockito.MockedStatic;
+
+class MobilePackExportTest {
+    private IAJsonProperties configuration() {
+        IAJsonProperties ia = mock(IAJsonProperties.class, CALLS_REAL_METHODS);
+        JSONObject giraffe = MobilePackArchiveTest.profile()
+            .put("featureClass", "giraffe_whole").put("species", "giraffe");
+        JSONObject zebra = MobilePackArchiveTest.profile()
+            .put("featureClass", "zebra").put("species", "zebra");
+        zebra.getJSONObject("mobileDetector").remove("configUrl");
+        ia.setJson(new JSONObject()
+            .put("Giraffa", new JSONObject().put("giraffa", new JSONObject()
+                .put("giraffa", new JSONObject().put("_mobile_packs", new JSONObject().put("giraffe_whole", giraffe)))))
+            .put("Equus", new JSONObject().put("grevyi", new JSONObject()
+                .put("_mobile_packs", new JSONObject().put("zebra", zebra)))));
+        return ia;
+    }
+
+    @Test void separatesValidMissingAndIncompleteProfilesUsingFullSiteNames() {
+        IAJsonProperties ia = configuration();
+        JSONObject choices = MobilePackExport.profiles(ia,
+            List.of("Giraffa giraffa giraffa", "Equus grevyi", "Salamandra salamandra"));
+        JSONArray profiles = choices.getJSONArray("profiles");
+        assertEquals(1, profiles.length());
+        JSONObject profile = profiles.getJSONObject(0);
+        assertEquals("Giraffa giraffa giraffa — giraffe_whole", profile.getString("label"));
+        assertEquals("giraffe", ia.getMobilePackConfiguration(new Taxonomy(profile.getString("taxonomy")),
+            profile.getString("featureClass")).species());
+        JSONArray unavailable = choices.getJSONArray("unavailableProfiles");
+        assertEquals(1, unavailable.length());
+        assertEquals("Equus grevyi — zebra", unavailable.getJSONObject(0).getString("label"));
+        assertEquals(List.of("mobileDetector.configUrl"), unavailable.getJSONObject(0).getJSONArray("fields").toList());
+        assertEquals(List.of("Salamandra salamandra"), choices.getJSONArray("missingTaxonomies").toList());
+        assertFalse(choices.toString().contains("https://"));
+    }
+
+    @Test void followsLinksAndIsolatesMalformedEntriesWithoutSiteSettings() {
+        IAJsonProperties ia = configuration();
+        ia.getJson().getJSONObject("Giraffa").put("alias", "@Giraffa.giraffa.giraffa");
+        ia.getJson().getJSONObject("Equus").put("quagga", new JSONObject().put("_mobile_packs", true));
+        JSONObject choices = MobilePackExport.profiles(ia, List.of());
+        assertEquals("Giraffa alias", choices.getJSONArray("profiles").getJSONObject(0).getString("taxonomy"));
+        assertEquals("giraffe", ia.getMobilePackConfiguration(new Taxonomy("Giraffa alias"), "giraffe_whole").species());
+        assertEquals(2, choices.getJSONArray("unavailableProfiles").length());
+        assertEquals(List.of("_mobile_packs"),
+            choices.getJSONArray("unavailableProfiles").getJSONObject(1).getJSONArray("fields").toList());
+    }
+
+    @Test void onlyAdminsReceiveDiagnosticsOrJobStatus() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        StringWriter out = new StringWriter();
+        when(response.getWriter()).thenReturn(new PrintWriter(out));
+        User user = mock(User.class);
+        try (MockedStatic<ServletUtilities> util = mockStatic(ServletUtilities.class);
+            MockedStatic<MobilePackJobs> jobs = mockStatic(MobilePackJobs.class);
+            MockedConstruction<Shepherd> sh = mockConstruction(Shepherd.class,
+                (m, c) -> when(m.getUser(request)).thenReturn(user))) {
+            util.when(() -> ServletUtilities.getContext(request)).thenReturn("context0");
+            MobilePackExport api = new MobilePackExport();
+            api.doGet(request, response);
+            verify(response).setCharacterEncoding("UTF-8");
+            assertEquals("{\"enabled\":false}", out.toString());
+            when(request.getParameter("jobId")).thenReturn("0".repeat(36));
+            api.doGet(request, response);
+            verify(response).sendError(403);
+            jobs.verifyNoInteractions();
+
+            out.getBuffer().setLength(0);
+            when(request.getParameter("jobId")).thenReturn(null);
+            when(user.isAdmin(any(Shepherd.class))).thenReturn(true);
+            jobs.when(() -> MobilePackJobs.publisherIssues("context0")).thenReturn(List.of("mobilePackPublisherToken"));
+            api.doGet(request, response);
+            assertEquals(List.of("mobilePackPublisherToken"), new JSONObject(out.toString()).getJSONArray("setupIssues").toList());
+
+            out.getBuffer().setLength(0);
+            String id = "0".repeat(36);
+            when(request.getParameter("jobId")).thenReturn(id);
+            JSONObject job = new JSONObject().put("status", "failed").put("packId", "pk-one")
+                .put("owner", "owner").put("failedArtifact", "detectorModel").put("searchQueryId", "private");
+            jobs.when(() -> MobilePackJobs.read("context0", id)).thenReturn(job);
+            when(user.getUsername()).thenReturn("another-admin");
+            api.doGet(request, response);
+            verify(response, times(2)).sendError(403);
+            assertEquals("", out.toString());
+            when(user.getUsername()).thenReturn("owner");
+            api.doGet(request, response);
+            assertEquals("detectorModel", new JSONObject(out.toString()).getString("failedArtifact"));
+            assertFalse(out.toString().contains("private"));
+        }
+    }
+
+    @Test void clearsAStaleChoiceButStillAcceptsAValidOne() throws Exception {
+        IAJsonProperties ia = configuration();
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        StringWriter out = new StringWriter();
+        when(response.getWriter()).thenReturn(new PrintWriter(out));
+        when(request.getHeader("X-Requested-With")).thenReturn("XMLHttpRequest");
+        ServletInputStream in = mock(ServletInputStream.class);
+        when(request.getInputStream()).thenReturn(in);
+        JSONObject body = new JSONObject().put("confirmPublic", true).put("searchQueryId", "saved")
+            .put("taxonomy", "Equus grevyi").put("featureClass", "zebra").put("displayName", "Zebras");
+        when(in.readNBytes(4097)).thenReturn(body.toString().getBytes(StandardCharsets.UTF_8));
+        User user = mock(User.class);
+        when(user.isAdmin(any(Shepherd.class))).thenReturn(true);
+        try (MockedStatic<ServletUtilities> util = mockStatic(ServletUtilities.class);
+            MockedStatic<MobilePackJobs> jobs = mockStatic(MobilePackJobs.class);
+            MockedStatic<CommonConfiguration> props = mockStatic(CommonConfiguration.class);
+            MockedStatic<IAJsonProperties> config = mockStatic(IAJsonProperties.class);
+            MockedConstruction<Shepherd> sh = mockConstruction(Shepherd.class,
+                (m, c) -> when(m.getUser(request)).thenReturn(user))) {
+            util.when(() -> ServletUtilities.getContext(request)).thenReturn("context0");
+            config.when(IAJsonProperties::iaConfig).thenReturn(null);
+            new MobilePackExport().doPost(request, response);
+            verify(response).setStatus(503);
+            assertEquals(List.of("IA.json"), new JSONObject(out.toString()).getJSONArray("setupIssues").toList());
+            out.getBuffer().setLength(0);
+            config.when(IAJsonProperties::iaConfig).thenReturn(ia);
+            props.when(() -> CommonConfiguration.getProperty("mobilePackInstanceUrl", "context0"))
+                .thenReturn("https://wildbook.example");
+            props.when(() -> CommonConfiguration.getIndexedPropertyValues("genusSpecies", "context0"))
+                .thenReturn(List.of("Giraffa giraffa giraffa", "Equus grevyi"));
+            new MobilePackExport().doPost(request, response);
+            verify(response).setStatus(422);
+            jobs.verify(() -> MobilePackJobs.submit(anyString(), any()), never());
+            assertTrue(out.toString().contains("mobileDetector.configUrl"));
+            assertFalse(new JSONObject(out.toString()).has("jobId"));
+
+            out.getBuffer().setLength(0);
+            body.put("taxonomy", "Giraffa giraffa giraffa").put("featureClass", "giraffe_whole");
+            when(in.readNBytes(4097)).thenReturn(body.toString().getBytes(StandardCharsets.UTF_8));
+            jobs.when(() -> MobilePackJobs.submit(eq("context0"), any())).thenReturn("job-id");
+            new MobilePackExport().doPost(request, response);
+            verify(response).setStatus(202);
+            assertEquals("job-id", new JSONObject(out.toString()).getString("jobId"));
+        }
+    }
+}

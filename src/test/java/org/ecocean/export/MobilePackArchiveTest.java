@@ -9,9 +9,9 @@ import org.json.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-class MobilePackArchiveTest {
+public class MobilePackArchiveTest {
     @TempDir Path directory;
-    static JSONObject profile() {
+    public static JSONObject profile() {
         JSONObject artifact = new JSONObject().put("downloadUrl", "https://assets.example.org/model.onnx")
             .put("sha256", "a".repeat(64)).put("sizeBytes", 100);
         JSONObject model = new JSONObject(artifact.toString()).put("name", "miewid")

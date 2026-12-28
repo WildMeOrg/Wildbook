@@ -2,14 +2,98 @@ package org.ecocean.export;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import org.ecocean.CommonConfiguration;
 import org.ecocean.media.MediaAsset;
+import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.MockedStatic;
 
 class MobilePackJobsTest {
     @TempDir Path directory;
+
+    @Test void siteChecksNameOnlyBadSettingsAndDoNotCreateDirectories() {
+        String ctx = "test";
+        Path work = directory.resolve("missing");
+        try (MockedStatic<CommonConfiguration> config = mockStatic(CommonConfiguration.class)) {
+            config.when(() -> CommonConfiguration.getProperty("mobilePackServiceUrl", ctx)).thenReturn("https://packs.example");
+            config.when(() -> CommonConfiguration.getProperty("mobilePackInstanceUrl", ctx)).thenReturn("https://private/path?key=private");
+            config.when(() -> CommonConfiguration.getProperty("mobilePackWorkDir", ctx)).thenReturn("private");
+            config.when(() -> CommonConfiguration.getApiAccessProperty("mobilePackPublisherToken", ctx)).thenReturn("private\n");
+            assertFalse(MobilePackJobs.enabled(ctx));
+            assertEquals(List.of("mobilePackInstanceUrl", "mobilePackWorkDir", "mobilePackPublisherToken"),
+                MobilePackJobs.publisherIssues(ctx));
+            config.when(() -> CommonConfiguration.getProperty("mobilePackInstanceUrl", ctx)).thenReturn("https://wildbook.example");
+            config.when(() -> CommonConfiguration.getProperty("mobilePackWorkDir", ctx)).thenReturn(work.toString());
+            config.when(() -> CommonConfiguration.getApiAccessProperty("mobilePackPublisherToken", ctx)).thenReturn("private");
+            assertTrue(MobilePackJobs.enabled(ctx));
+            assertFalse(Files.exists(work));
+        }
+    }
+
+    @Test void distinguishesCacheFailuresFromMalformedDetectorJson() throws Exception {
+        JSONObject detector = MobilePackArchiveTest.profile().getJSONObject("mobileDetector");
+        Path notADirectory = Files.writeString(directory.resolve("private"), "invalid json");
+        MobilePackArtifacts.ArtifactFailure model = assertThrows(MobilePackArtifacts.ArtifactFailure.class,
+            () -> MobilePackArtifacts.detectorModel(notADirectory, detector));
+        assertEquals("artifactCache", model.artifact);
+        assertFalse(model.getMessage().contains("private"));
+        assertFalse(model.reason.contains("private"));
+        MobilePackArtifacts.ArtifactFailure config = assertThrows(MobilePackArtifacts.ArtifactFailure.class,
+            () -> MobilePackArtifacts.detectorConfig(notADirectory, detector));
+        assertEquals("artifactCache", config.artifact);
+        assertFalse(config.getMessage().contains("https://"));
+
+        String hash = MobilePackArtifacts.sha256(notADirectory);
+        Files.move(notADirectory, directory.resolve(hash));
+        detector.put("configSha256", hash);
+        assertEquals("detectorJson", assertThrows(MobilePackArtifacts.ArtifactFailure.class,
+            () -> MobilePackArtifacts.detectorConfig(directory, detector)).artifact);
+    }
+
+    @Test void reportsDownloadAndVerificationFailuresWithoutLeakingUrls() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/wrong-model", exchange -> {
+            exchange.sendResponseHeaders(200, 1);
+            exchange.getResponseBody().write(1);
+            exchange.close();
+        });
+        server.start();
+        // Map only the test URLs to this loopback server. Production always requires HTTPS.
+        try (MockedStatic<MobilePackConfiguration> settings = mockStatic(MobilePackConfiguration.class, CALLS_REAL_METHODS)) {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            JSONObject detector = MobilePackArchiveTest.profile().getJSONObject("mobileDetector");
+            String configUrl = detector.getString("configUrl");
+            String downloadUrl = detector.getString("downloadUrl");
+            settings.when(() -> MobilePackConfiguration.https(configUrl)).thenReturn(URI.create(base + "/missing"));
+            settings.when(() -> MobilePackConfiguration.https(downloadUrl)).thenReturn(URI.create(base + "/wrong-model"));
+            MobilePackArtifacts.ArtifactFailure embedding = assertThrows(MobilePackArtifacts.ArtifactFailure.class,
+                () -> MobilePackArtifacts.preflight(configUrl, 100));
+            assertEquals("embeddingModel", embedding.artifact);
+            assertEquals("HTTP 404", embedding.reason);
+            MobilePackArtifacts.ArtifactFailure config = assertThrows(MobilePackArtifacts.ArtifactFailure.class,
+                () -> MobilePackArtifacts.detectorConfig(directory, detector));
+            assertEquals("detectorConfig", config.artifact);
+            assertEquals("HTTP 404", config.reason);
+            assertFalse(config.getMessage().contains(configUrl));
+            MobilePackArtifacts.ArtifactFailure model = assertThrows(MobilePackArtifacts.ArtifactFailure.class,
+                () -> MobilePackArtifacts.detectorModel(directory, detector));
+            assertEquals("detectorModel", model.artifact);
+            assertEquals("Artifact checksum mismatch", model.reason);
+            try (java.util.stream.Stream<Path> files = Files.list(directory)) {
+                assertEquals(0, files.count());
+            }
+            detector.put("sha256", org.apache.commons.codec.digest.DigestUtils.sha256Hex(new byte[] {1}));
+            assertEquals("Unexpected detector size", assertThrows(MobilePackArtifacts.ArtifactFailure.class,
+                () -> MobilePackArtifacts.detectorModel(directory, detector)).reason);
+        } finally { server.stop(0); }
+    }
 
     @Test void cachesRemoteAssetsWhoseLocalPathDoesNotExistYet() throws Exception {
         // URLAssetStore.localPath() names a /tmp file whether or not it has been fetched.

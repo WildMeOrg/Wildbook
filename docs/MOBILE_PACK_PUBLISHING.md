@@ -2,6 +2,16 @@
 
 The Encounter Search export dialog offers mobile publication only to administrators when all publisher settings and a mobile IA profile are configured. Publication is public and requires explicit acknowledgement in the form. It is separate from ordinary downloadable exports.
 
+## When a species or detector is unavailable
+
+Admins can check setup in **Encounter Search → Export**. Other users see no mobile publishing controls or diagnostics. Ordinary exports remain available.
+
+- If publication is unavailable, expand the notice for the site settings to correct. Wildbook shows setting names without their values. Once the site settings are in place, it checks `IA.json`.
+- If a species or body region is missing, use **Missing a species or body region?** to see site species with no profile. On first setup this list appears directly. For a subspecies, include the full scientific name in the site's indexed `genusSpecies` settings in `commonConfiguration.properties`. For example, `Giraffa giraffa giraffa` resolves to `Giraffa.giraffa.giraffa._mobile_packs` in `IA.json`. Each profile key must match the saved annotation class. A web detector or a default identification pipeline does not supply a mobile profile.
+- **Unavailable profiles** lists incomplete profiles and the missing or invalid fields, such as `mobileDetector.configUrl`. Only profiles that pass the configuration checks can be selected. After correcting the settings, reload the site configuration as needed and reopen Export.
+
+Opening Export checks settings locally. It does not download models, check the publisher token against the registry, or test inference. Wildbook rechecks the selection before queueing. If the selection is no longer available, the dialog refreshes the choices and requires a new public-release acknowledgement. During export, Wildbook checks the embedding model URL and size and verifies the detector files before decoding reference photos or uploading the pack. A failure at this stage identifies the affected file or local cache and produces no new QR code. The server log records the job ID and a reason such as an HTTP status or checksum mismatch.
+
 ## Configure Wildbook
 
 In the instance's commonConfiguration.properties override:
@@ -24,9 +34,11 @@ mobilePackPublisherToken=<instance-specific-secret>
 
 The Azure registry must register the corresponding token hash and exactly matching `mobilePackInstanceUrl`. No Azure SDK or storage account keys are required in Wildbook.
 
-## Deploy the descriptor changes
+## Check the deployed endpoint
 
-The Maven WAR excludes `WEB-INF/web.xml` (`packagingExcludes` in `pom.xml`), so the Shiro rule `/api/v3/mobile-packs = authc, roles[admin]` and the `MobilePackExport` servlet mapping do not ship with the build. Roll both out through the installation descriptor process before enabling publication; a WAR-only deployment leaves the endpoint unregistered.
+Check the deployed `WEB-INF/web.xml` for both the `MobilePackExport` servlet mapping and the Shiro rule `/api/v3/mobile-packs = authc, roles[admin]`. The WAR can contain the descriptor even though `pom.xml` lists it under `packagingExcludes`. A site's installation process can also replace it. Preserve site overrides and merge both entries where needed.
+
+If the mobile section is entirely absent, verify that the current frontend is installed and that an admin session receives JSON from `GET /api/v3/mobile-packs`. The dialog cannot show setup guidance if the endpoint is unavailable or access is denied. Check that a non-admin session cannot retrieve diagnostics or submit an export before enabling public release.
 
 ## Configure IA.json
 
@@ -93,7 +105,7 @@ The model release owner must validate ONNX runtime compatibility, stretch-resize
 
 1. Search for one species and open Export.
 2. Choose a configured species/body region and a display name. The dialog sends the profile's taxonomy with the feature class, and the worker refuses a search whose species differs from that selection. Leave pack ID blank for a new code; retain the returned ID when publishing updates to the same site.
-3. Confirm public release and publish. The API queues a supervised background export and the dialog polls owner-only status.
+3. Confirm public release and publish. The API queues a supervised background export and the dialog polls owner-only status. Each request requires a new confirmation. Switching profiles clears the previous pack ID and QR code. Re-enter the ID only if you intend to update that pack.
 4. The worker reloads the user and sanitized saved search, scans an isolated OpenSearch snapshot, reuses existing join-table-aware individual mapping, and selects cached embeddings by explicit method/version.
 5. Unidentified records, annotations without compatible embeddings, and index hits whose encounter no longer exists are skipped and counted. Other feature classes are intentionally excluded. No ML inference is triggered. Maximum scope: 1,000 encounters and 5,000 embedding vectors; narrow larger searches.
 6. The ZIP contains raw float32 little-endian embeddings, a contiguous individual index, up to two resized reference JPEGs per individual, the detector, and configuration. Reference assets are read through the asset store (remote stores are cached locally first) and must decode to no more than 40 megapixels; crops are taken in the EXIF-upright frame and honour rotated boxes (theta). Public individual IDs are stable SHA-256-derived source-scoped identifiers. Private query/user details and EXIF are not included.
@@ -105,14 +117,14 @@ The file queue is at-most-once. Startup republishes queued jobs and marks previo
 
 ## API
 
-- `GET /api/v3/mobile-packs`: administrator capability and configured profiles (`taxonomy`, `featureClass`, `label`).
-- `POST /api/v3/mobile-packs`: `{searchQueryId, taxonomy, featureClass, displayName, confirmPublic:true, packId?}`; requires session auth, administrator role, and `X-Requested-With: XMLHttpRequest`. Returns 202 with job and pack IDs.
-- `GET /api/v3/mobile-packs?jobId=...`: job-owner-only status; no ZIP or filesystem paths are returned.
+- `GET /api/v3/mobile-packs` returns `enabled` and, for admins, either `setupIssues` or selectable `profiles` (`taxonomy`, `featureClass`, `label`), `unavailableProfiles` (`label`, `fields`) and `missingTaxonomies`. An enabled publisher may have no selectable profiles.
+- `POST /api/v3/mobile-packs` accepts `{searchQueryId, taxonomy, featureClass, displayName, confirmPublic:true, packId?}` and requires session auth, administrator role, and `X-Requested-With: XMLHttpRequest`. It returns 202 with job and pack IDs. If the selection is unavailable (422) or site setup is incomplete (503), it returns the current configuration without queuing a job.
+- `GET /api/v3/mobile-packs?jobId=...` returns status only to the job owner while they are still an administrator. Model and detector failures include a `failedArtifact` identifier for translation. No ZIP or filesystem paths are returned.
 
 Reuses `QueueUtil`, `OpenSearch.DocValuesSnapshot`, `EncounterExport.buildEncounterIndividualMap`, and `Annotation.getEmbeddingByMethod`. ml-service is unchanged.
 
 ## Validation
 
-Run targeted Maven tests for MobilePackArchiveTest, MobilePackConfigurationTest, MobilePackPublisherTest, ReferenceCropTest, IAJsonPropertiesTest, OpenSearchDocValuesSnapshotTest and OpenSearchPaginationTest, plus the frontend MobilePackExport tests. Database, live storage, deployed permissions, and physical-device inference need integration acceptance before enabling publication in production.
+Run targeted Maven tests for MobilePackExportTest, MobilePackJobsTest, MobilePackArchiveTest, MobilePackConfigurationTest, MobilePackPublisherTest, ReferenceCropTest, IAJsonPropertiesTest, OpenSearchDocValuesSnapshotTest and OpenSearchPaginationTest, plus the frontend MobilePackExport tests. Database, live storage, deployed permissions, and physical-device inference need integration acceptance before enabling publication in production.
 
 The administrator’s confirmation authorizes public publication of the selected data, including records that were private or unapproved in Wildbook. Review the search before publishing. V1 caps each export at 1,000 encounters and 5,000 embeddings, and decodes reference images after closing the database transaction. Missing reference media fails the export rather than silently changing the selected gallery.
