@@ -1,6 +1,6 @@
 import BulkImportStore from "../../../pages/BulkImport/BulkImportStore";
 import { dateDisplayMapFor } from "../../../pages/BulkImport/bulkImportHeaders";
-import { PRODUCTION_SYNONYMS } from "../../../__fixtures__/productionSynonyms";
+import PRODUCTION_SYNONYMS from "../../../__fixtures__/productionSynonyms.json";
 import React from "react";
 import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
 import { startImport, uploadCsv } from "../../../__fixtures__/bulkImportUpload";
@@ -1043,14 +1043,14 @@ describe("BulkImportStore dates keep their source columns", () => {
     expect(errors[0]).not.toHaveProperty("Encounter.decimalLongitude");
     expect(errors[0]).not.toHaveProperty("Encounter.longitude");
     expect(store.conflictingHeaders).toEqual([
-      ["Encounter.longitude", "Encounter.decimalLongitude"],
+      ["Encounter.decimalLongitude", "Encounter.longitude"],
     ]);
   });
 
   test("a longitude conflict leaves the latitudes' own conflict on their cells", () => {
     store.setSynonymFields(PRODUCTION_SYNONYMS);
-    const lats = ["Encounter.latitude", "Encounter.decimalLatitude"];
-    const lons = ["Encounter.longitude", "Encounter.decimalLongitude"];
+    const lats = ["Encounter.decimalLatitude", "Encounter.latitude"];
+    const lons = ["Encounter.decimalLongitude", "Encounter.longitude"];
     store._rawColumns = [...lats, ...lons];
     store._columnsDef = lats;
     setSheet(store, [{ [lats[0]]: "1, 2", [lats[1]]: "1, 2" }]);
@@ -1063,7 +1063,7 @@ describe("BulkImportStore dates keep their source columns", () => {
 
   test("a conflict no cell shows still blocks and is listed", () => {
     store.setSynonymFields(PRODUCTION_SYNONYMS);
-    const lons = ["Encounter.longitude", "Encounter.decimalLongitude"];
+    const lons = ["Encounter.decimalLongitude", "Encounter.longitude"];
     store._rawColumns = ["Encounter.genus", ...lons];
     store._columnsDef = ["Encounter.genus"];
     setSheet(store, [{ "Encounter.genus": "Tursiops truncatus" }]);
