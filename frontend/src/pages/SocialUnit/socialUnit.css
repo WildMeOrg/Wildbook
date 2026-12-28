@@ -1,0 +1,123 @@
+.unit-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  color: var(--roster-ink);
+  background: var(--roster-wash);
+  border-radius: 10px;
+  gap: 1rem;
+  padding: 1.2rem 1.5rem;
+  margin-bottom: 1.5rem;
+}
+.unit-summary dt {
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+.unit-summary .bi {
+  color: var(--roster-link);
+  margin-right: 0.3rem;
+}
+.unit-summary dd {
+  font-size: 1.35rem;
+  font-weight: 600;
+  margin: 0.25rem 0 0;
+}
+.unit-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.unit-filters select {
+  width: auto;
+}
+.unit-member {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 11rem;
+}
+.unit-thumbnail {
+  flex: 0 0 4.5rem;
+  height: 3.5rem;
+  border-radius: 0.4rem;
+  display: grid;
+  place-items: center;
+  background: var(--roster-wash);
+  overflow: hidden;
+}
+.unit-thumbnail img {
+  height: 3.5rem;
+  width: 4.5rem;
+  object-fit: contain;
+}
+.unit-thumbnail .bi {
+  font-size: 1.3rem;
+}
+.unit-years {
+  display: flex;
+  align-items: start;
+  flex-direction: column;
+}
+.unit-guide summary {
+  color: var(--roster-link);
+}
+.unit-years summary {
+  color: var(--roster-link);
+  font-size: 0.875em;
+}
+.unit-years details {
+  max-width: 11rem;
+}
+.unit-years svg {
+  width: 7rem;
+  max-width: 100%;
+  fill: var(--roster-link);
+}
+.unit-years line {
+  stroke: var(--roster-line);
+  stroke-width: 2;
+}
+.unit-fixed,
+.unit-member time,
+.unit-years summary {
+  white-space: nowrap;
+}
+
+.unit-page .roster-wide {
+  min-width: 6rem;
+}
+@media (min-width: 992px) and (max-width: 1399.98px) {
+  .container.unit-page {
+    max-width: 1320px;
+  }
+  .unit-page .roster-table {
+    font-size: 0.875rem;
+  }
+  .unit-page .roster-table > :not(caption) > * > * {
+    padding-inline: 0.3rem;
+  }
+  .unit-page .roster-table .unit-fixed + td:not(.unit-fixed) {
+    padding-left: 0.6rem;
+  }
+}
+@media (max-width: 991.98px) {
+  .roster-table tbody:has(.unit-member) tr + tr {
+    border-top: none;
+    padding-top: 0;
+  }
+}
+@media (max-width: 575.98px) {
+  .unit-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 1rem;
+  }
+  .unit-summary > :last-child {
+    grid-column: 1 / -1;
+  }
+  .unit-filters,
+  .unit-filters select {
+    width: 100%;
+  }
+  .unit-fixed {
+    white-space: normal;
+  }
+}

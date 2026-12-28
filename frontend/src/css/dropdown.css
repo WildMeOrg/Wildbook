@@ -17,7 +17,7 @@
 }
 
 
-@media (max-width: 992px) {
+@media (max-width: 991.98px) {
   #nav {
     flex-direction: column;
     align-items: flex-start;
