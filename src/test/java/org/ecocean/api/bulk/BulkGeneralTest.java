@@ -18,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -861,6 +863,15 @@ class BulkGeneralTest {
 
     @Test void synonymPrecedenceUnchanged() {
         assertEquals(lastSetOf(SYNONYMS_BEFORE), lastSetOf(BulkValidator.FIELD_NAME_SYNONYMS));
+    }
+
+    // the frontend tests read the synonym groups from this file
+    @Test void frontendSynonymFixtureMatches() throws Exception {
+        String path = "frontend/src/__fixtures__/productionSynonyms.json";
+        JSONArray fixture = new JSONArray(Files.readString(Paths.get(path)));
+
+        assertEquals("update " + path + " to match FIELD_NAME_SYNONYMS",
+            BulkValidator.fieldNameSynonymsJson().toString(2), fixture.toString(2));
     }
 
     @Test void canonicalNames() {
