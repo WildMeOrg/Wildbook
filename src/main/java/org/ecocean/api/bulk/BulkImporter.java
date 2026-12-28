@@ -143,7 +143,7 @@ public class BulkImporter {
     throws ServletException {
         JSONObject rtn = new JSONObject();
         List<Base> needIndexing = new ArrayList<Base>();
-        // a non-deferred import saves through storeNew* calls that commit the caller's transaction;
+        // a non-deferred import saves each object with a commit of the caller's transaction (persist);
         // a caller that came in with an open transaction gets one back (a new one), so it can
         // commit its own final update, such as the ImportTask status
         boolean reopenTransaction = !deferSideEffects && myShepherd.isDBTransactionActive();
@@ -239,9 +239,8 @@ public class BulkImporter {
         }
         arr = new JSONArray();
         for (Encounter enc : encounterCache.values()) {
-            // it is a certain kind of painful that if you do not pass id here it assigns a new random one
-            if (deferSideEffects) { enc.setEncounterNumber(enc.getId()); myShepherd.getPM().makePersistent(enc); }
-            else myShepherd.storeNewEncounter(enc, enc.getId());
+            enc.setEncounterNumber(enc.getId());
+            persist(enc, "encounter " + enc.getId());
             trace("EEEE " + enc);
             arr.put(enc.getId());
             needIndexing.add(enc);
@@ -259,8 +258,7 @@ public class BulkImporter {
         rtn.put("encounters", arr);
         arr = new JSONArray();
         for (Occurrence occ : occurrenceCache.values()) {
-            if (deferSideEffects) myShepherd.getPM().makePersistent(occ);
-            else myShepherd.storeNewOccurrence(occ);
+            persist(occ, "sighting " + occ.getId());
             trace("OOOO " + occ);
             arr.put(occ.getId());
             needIndexing.add(occ);
@@ -271,8 +269,7 @@ public class BulkImporter {
         rtn.put("sightings", arr);
         arr = new JSONArray();
         for (MarkedIndividual indiv : individualCache.values()) {
-            if (deferSideEffects) myShepherd.getPM().makePersistent(indiv);
-            else myShepherd.storeNewMarkedIndividual(indiv);
+            persist(indiv, "individual " + indiv.getId());
             indiv.refreshNamesCache();
             trace("IIII " + indiv);
             arr.put(indiv.getId());
@@ -283,8 +280,7 @@ public class BulkImporter {
         logProgress("end persist MarkedIndividual");
         rtn.put("individuals", arr);
         for (Project proj : projectCache.values()) {
-            if (deferSideEffects) myShepherd.getPM().makePersistent(proj);
-            else myShepherd.storeNewProject(proj);
+            persist(proj, "project " + proj.getId());
             trace("PPPP " + proj);
             persistenceTicks++;
             markProgress(persistenceTicks, persistenceTicksTotal, 0.7d, 0.3d);
@@ -303,6 +299,21 @@ public class BulkImporter {
             myShepherd.beginDBTransaction();
         logProgress("end createImport()");
         return rtn;
+    }
+
+    // a deferred import leaves the commit to its caller; otherwise the object is committed now, and
+    // one that cannot be saved fails the import
+    private void persist(Object obj, String name)
+    throws ServletException {
+        if (deferSideEffects) {
+            myShepherd.getPM().makePersistent(obj);
+            return;
+        }
+        try {
+            myShepherd.persistAndCommit(obj);
+        } catch (RuntimeException ex) {
+            throw new ServletException("could not save " + name + ": " + ex, ex);
+        }
     }
 
     // this assumes all values have been validated, so just go for it! set data with values. good luck!
