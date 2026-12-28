@@ -12,6 +12,7 @@ import HeaderQuickSearch from "./header/HeaderQuickSearch";
 
 export default function AuthenticatedAppHeader({
   username,
+  canManageOrganizations = false,
   avatar,
   showclassicsubmit,
   showClassicEncounterSearch,
@@ -76,6 +77,7 @@ export default function AuthenticatedAppHeader({
               >
                 <Menu
                   username={username}
+                  canManageOrganizations={canManageOrganizations}
                   showclassicsubmit={showclassicsubmit}
                   showClassicEncounterSearch={showClassicEncounterSearch}
                   showHowToPhotograph={showHowToPhotograph}

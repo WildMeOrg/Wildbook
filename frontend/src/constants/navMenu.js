@@ -6,6 +6,7 @@ const authenticatedMenu = (
   showclassicsubmit,
   showClassicEncounterSearch,
   showHowToPhotograph,
+  canManageOrganizations = false,
 ) => [
   {
     Submit: [
@@ -251,6 +252,14 @@ const authenticatedMenu = (
         ),
         href: "/appadmin/users.jsp?context=context0",
       },
+      ...(canManageOrganizations === true
+        ? [
+            {
+              name: <FormattedMessage id="ORG_EDITOR_TITLE" />,
+              href: "/react/admin/organizations",
+            },
+          ]
+        : []),
       {
         name: (
           <FormattedMessage

@@ -70,6 +70,7 @@ export default function useFetch({
   return {
     ...result,
     statusCode: result?.data?.status || result?.error?.response?.status,
+    errorStatusCode: statusCodeFromError,
     data: dataAccessor(result),
     isLoading: displayedLoading,
     loading: displayedLoading,

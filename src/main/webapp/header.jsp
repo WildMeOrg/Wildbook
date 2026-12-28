@@ -85,6 +85,7 @@ String profilePhotoURL=urlLoc+"/images/empty_profile.jpg";
 boolean loggingOut = Util.requestHasVal(request, "loggedOut");
 
 String notifications="";
+boolean showOrganizationEditor = false;
 //check if user is logged in and has pending notifications
 if(request.getUserPrincipal()!=null){
   Shepherd myShepherd = new Shepherd(context);
@@ -96,6 +97,7 @@ if(request.getUserPrincipal()!=null){
   
     if(request.getUserPrincipal()!=null && !loggingOut){
       user = myShepherd.getUser(request);
+      showOrganizationEditor = org.ecocean.api.OrganizationMemberships.canManage(request, myShepherd, user);
       username = (user!=null) ? user.getUsername() : null;
       if(user.getUserImage()!=null){
         profilePhotoURL="/"+CommonConfiguration.getDataDirectoryName(context)+"/users/"+user.getUsername()+"/"+user.getUserImage().getFilename();
@@ -663,6 +665,9 @@ if(request.getUserPrincipal()!=null){
                         <ul class="dropdown-menu" role="menu">
 
                           <li><a href="<%=urlLoc %>/appadmin/users.jsp?context=context0"><%=props.getProperty("userManagement")%></a></li>
+                          <% if (showOrganizationEditor) { %>
+                          <li><a href="<%=urlLoc %>/react/admin/organizations"><%=props.getProperty("organizationManagement", "Organization Management")%></a></li>
+                          <% } %>
                           <li><a href="<%=urlLoc %>/appadmin/admin.jsp"><%=props.getProperty("libraryAdministration")%></a></li>
                           <li><a href="<%=urlLoc %>/react/admin/logs"><%=props.getProperty("logs")%></a></li>
                           <li><a href="<%=urlLoc %>/appadmin/kwAdmin.jsp"><%=props.getProperty("photoKeywords")%></a></li>

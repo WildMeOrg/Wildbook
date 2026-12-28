@@ -45,15 +45,22 @@ public class UserInfo extends ApiBase {
         Shepherd myShepherd = new Shepherd(context);
 
         myShepherd.setAction("api.UserInfo.GET");
-        myShepherd.beginDBTransaction();
+        try {
+            myShepherd.beginDBTransaction();
+            writeUser(request, response, myShepherd);
+        } finally {
+            myShepherd.rollbackAndClose();
+        }
+    }
+
+    private void writeUser(HttpServletRequest request, HttpServletResponse response, Shepherd myShepherd)
+        throws IOException {
 
         User currentUser = myShepherd.getUser(request);
         if (currentUser == null) {
             response.setStatus(401);
             response.setHeader("Content-Type", "application/json");
             response.getWriter().write("{\"success\": false}");
-            myShepherd.rollbackDBTransaction();
-            myShepherd.closeDBTransaction();
             return;
         }
         boolean hideEmail = !currentUser.isAdmin(myShepherd);
@@ -61,14 +68,16 @@ public class UserInfo extends ApiBase {
         String arg = request.getPathInfo();
         if ((arg == null) || arg.equals("/")) { // current user (no guid)
             results = currentUser.infoJSONObject(myShepherd, true, false);
+            // The roles array can contain grants from more than one Wildbook context.
+            results.put("canManageOrganizations",
+                OrganizationMemberships.canManage(request, myShepherd, currentUser));
+            response.setHeader("Cache-Control", "no-store");
         } else {
             User otherUser = myShepherd.getUserByUUID(arg.substring(1));
             if (otherUser == null) {
                 response.setStatus(404);
                 response.setHeader("Content-Type", "application/json");
                 response.getWriter().write("{\"success\": false}");
-                myShepherd.rollbackDBTransaction();
-                myShepherd.closeDBTransaction();
                 return;
             } else if (otherUser.getId().equals(currentUser.getId())) {
                 results = currentUser.infoJSONObject(myShepherd, true, false);
@@ -76,8 +85,6 @@ public class UserInfo extends ApiBase {
                 results = otherUser.infoJSONObject(myShepherd, false, hideEmail);
             }
         }
-        myShepherd.rollbackDBTransaction();
-        myShepherd.closeDBTransaction();
         response.setStatus(200);
         response.setCharacterEncoding("UTF-8");
         response.setHeader("Content-Type", "application/json");
