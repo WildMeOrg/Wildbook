@@ -30,12 +30,31 @@ link, even with `commit` in it, never changes a membership. Confirm the
 organization, account and database before saving.
 
 Deploy the Java classes, JSPs, language bundles, React build and updated
-`WEB-INF/web.xml` together. For sites with a customized descriptor,
-include this Shiro rule in `[urls]` before any broader React rule.
+`WEB-INF/web.xml` together. Reload the application so Shiro reads the
+new rules.
+
+For a customized descriptor, merge these entries into the existing
+Shiro sections. Place the URL rules before broader matches, including
+`/appadmin/**` and `/api/v3/organizations/*/**`. Replace the old `/editOrg.jsp` rule.
+Set the login URL to the site's usual sign-in page.
 
 ```ini
-/react/admin/organizations/** = authc, roles[admin]
+[main]
+authcPage = org.ecocean.security.PageAuthenticationFilter
+authcPage.loginUrl = /react/login
+
+[urls]
+/api/v3/organizations/memberships = authcPage
+/react/admin/organizations/** = authcPage, roles[admin]
+/appadmin/editOrg.jsp = authcPage, roles[admin]
+/editOrg.jsp = authcPage, roles[admin]
 ```
+
+`authcPage` requires the same authenticated session as Shiro's
+`authc`. For these routes it keeps the session ID out of login
+redirects and uses the session cookie to restore the bookmark. When a
+session expires, background API requests return HTTP 401 and leave
+the saved page URL intact.
 
 Shiro checks direct visits, including bookmarks and page reloads. React
 also checks access during in-app navigation. The membership API verifies
