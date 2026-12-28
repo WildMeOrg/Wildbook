@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 
+import org.ecocean.Encounter;
 import org.ecocean.MarkedIndividual;
 import org.ecocean.shepherd.core.Shepherd;
 
@@ -17,6 +18,10 @@ public class ScheduledIndividualMerge extends WildbookScheduledTask {
     private HashMap<String, ArrayList<Boolean> > participantsDeniedIgnored = new HashMap<>();
 
     private List<String> participants = new ArrayList<>();
+
+    // encounters without an individual, to give to the primary individual when the merge runs. ids,
+    // so that an encounter can still be deleted while the merge waits. null on older rows
+    private List<String> encounterIdsToAssign = new ArrayList<>();
 
     public ScheduledIndividualMerge() {}
 
@@ -63,6 +68,14 @@ public class ScheduledIndividualMerge extends WildbookScheduledTask {
         }
         System.out.println(
             "MergeIndividual task is within execution time. Trying to merge individuals.");
+        if (encounterIdsToAssign != null) {
+            for (String encId : encounterIdsToAssign) {
+                Encounter enc = myShepherd.getEncounter(encId);
+                // it may have been deleted, or named, while the merge waited
+                if ((enc != null) && !enc.hasMarkedIndividual())
+                    enc.setIndividual(primaryIndividual);
+            }
+        }
         primaryIndividual.mergeIndividual(secondaryIndividual, initiatorName, myShepherd);
         // throwAwayMarkedIndividual deletes the scheduled merges that still point at the
         // individual, so this task lets go of it first. execute() commits the null, the delete
@@ -85,23 +98,29 @@ public class ScheduledIndividualMerge extends WildbookScheduledTask {
             if (secondaryIndividualUsernames != null) {
                 usernameMasterList.addAll(secondaryIndividualUsernames);
             }
-            participants.addAll(usernameMasterList);
-            for (String username : usernameMasterList) {
-                ArrayList<Boolean> denyIgnore = new ArrayList<>(1);
-
-                // on instantiation, no one has denied the action
-                denyIgnore.add(0, Boolean.FALSE);
-                // or ignored it
-                denyIgnore.add(1, Boolean.FALSE);
-
-                participantsDeniedIgnored.put(username, denyIgnore);
-            }
+            for (String username : usernameMasterList) addParticipant(username);
             System.out.println("List of Scheduled merge participants: " +
                 Arrays.toString(participants.toArray()));
         } else {
             System.out.println(
                 "You cannot set participants on an IndividualMerge task that doesn't have two MarkedIndividuals.");
         }
+    }
+
+    /** Call before storing the merge. The owners of these encounters can object to it as well. */
+    public void setEncountersToAssign(List<Encounter> encounters) {
+        for (Encounter enc : encounters) {
+            encounterIdsToAssign.add(enc.getId());
+            String owner = enc.getAssignedUsername();
+            if (owner != null) addParticipant(owner);
+        }
+    }
+
+    private void addParticipant(String username) {
+        participants.add(username);
+        // on instantiation, no one has denied the action (first) or ignored it (second)
+        participantsDeniedIgnored.put(username,
+            new ArrayList<>(Arrays.asList(Boolean.FALSE, Boolean.FALSE)));
     }
 
     public List<String> getParticipantUsernames() {

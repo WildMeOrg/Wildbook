@@ -71,6 +71,34 @@ public class MergeIndividual extends HttpServlet {
                 myShepherd.closeDBTransaction();
                 return;
             }
+            // encounters without an individual, which join the kept one as part of the merge
+            List<Encounter> encounters = new ArrayList<Encounter>();
+            List<String> encounterIds = new ArrayList<String>();
+            if (request.getParameterValues("encounterId") != null)
+                encounterIds.addAll(Arrays.asList(request.getParameterValues("encounterId")));
+            if (!encounterIds.isEmpty() && ServletUtilities.denyUnless(mark1.canUserView(
+                myShepherd.getUser(request), myShepherd), response, myShepherd))
+                return;
+            for (String encId : encounterIds) {
+                Encounter enc = myShepherd.getEncounter(encId);
+                if (enc == null) {
+                    myShepherd.rollbackAndClose();
+                    errorAndClose("<strong>Error:</strong> Could not find every encounter.",
+                        response, out);
+                    return;
+                }
+                if (ServletUtilities.denyUnlessEditable(enc, request, response, myShepherd))
+                    return;
+                if (enc.hasMarkedIndividual() && !enc.hasMarkedIndividual(mark1) &&
+                    !enc.hasMarkedIndividual(mark2)) {
+                    myShepherd.rollbackAndClose();
+                    refuse("Can't merge: encounter " + encId +
+                        " was given to another individual. Go back to the match results and try again.",
+                        response, out);
+                    return;
+                }
+                if (!enc.hasMarkedIndividual()) encounters.add(enc);
+            }
             oldName1 = mark1.getDisplayName(request,
                 myShepherd) + "(" + Util.prettyUUID(mark1.getIndividualID()) + ")";
             oldName2 = mark2.getDisplayName(request,
@@ -115,18 +143,23 @@ public class MergeIndividual extends HttpServlet {
                 // 1. if user is in role admin, they can force the automatic merge. we trust our admins. this also prevents unnecessary database calls.
                 // 2. if User has full edit access to every Encounter of both MarkedIndividuals, they are trusted to make this decision automatically
                 // if (allUniqueUsers.size()==1&&allUniqueUsers.get(0).equals(currentUsername)) {
+                // 3. the encounters joining the merge count the same way, so that their owners get a say too
                 if (request.isUserInRole("admin") ||
                     (Collaboration.canUserFullyEditMarkedIndividual(mark1,
-                    request) && Collaboration.canUserFullyEditMarkedIndividual(mark2, request))) {
+                    request) && Collaboration.canUserFullyEditMarkedIndividual(mark2, request) &&
+                    encounters.stream().allMatch(enc -> Collaboration.canEditEncounter(enc,
+                    request)))) {
                     canMergeAutomatically = true;
                 } else {
                     ScheduledIndividualMerge merge = new ScheduledIndividualMerge(mark1, mark2,
                         twoWeeksFromNowLong(), currentUsername);
+                    merge.setEncountersToAssign(encounters);
                     myShepherd.storeNewScheduledIndividualMerge(merge);
                     myShepherd.updateDBTransaction();
                 }
             }
             if (canMergeAutomatically) {
+                for (Encounter enc : encounters) enc.setIndividual(mark1);
                 mark1.mergeAndThrowawayIndividual(mark2, currentUsername, myShepherd);
                 if (sex != null) mark1.setSex(sex);
                 if (taxonomyStr != null) mark1.setTaxonomyString(taxonomyStr);
@@ -167,11 +200,7 @@ public class MergeIndividual extends HttpServlet {
             }
         } catch (SocialDataConflictException conflict) {
             myShepherd.rollbackAndClose();
-            // plain text, because the message has names people typed in
-            response.setContentType("text/plain");
-            response.setStatus(HttpServletResponse.SC_CONFLICT);
-            out.println(conflict.getMessage());
-            out.close();
+            refuse(conflict.getMessage(), response, out);
             return;
         } catch (Exception le) {
             le.printStackTrace();
@@ -206,6 +235,15 @@ public class MergeIndividual extends HttpServlet {
                 "<strong>Failure!</strong> This encounter is currently being modified by another user, or an exception occurred. Please wait a few seconds before trying to modify this encounter again.",
                 response,out);
         }
+    }
+
+    // the merge page shows this message to the user
+    private void refuse(String msg, HttpServletResponse response, PrintWriter out) {
+        // plain text, because the message has names people typed in
+        response.setContentType("text/plain");
+        response.setStatus(HttpServletResponse.SC_CONFLICT);
+        out.println(msg);
+        out.close();
     }
 
     private void errorAndClose(String msg, HttpServletResponse response, PrintWriter out) {

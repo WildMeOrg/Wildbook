@@ -22,11 +22,6 @@ String langCode=ServletUtilities.getLanguageCode(request);
 String indIdA = request.getParameter("individualA");
 String indIdB = request.getParameter("individualB");
 String[] encIds = request.getParameterValues("encounterId");
-// GH-1514: tracks whether the merge succeeded; only then queue deep reindex.
-boolean mergeSuccess = false;
-// GH-1514: individuals whose encounter lists change here (the retained individual
-// plus the previous individual of every reassigned encounter).
-java.util.Set<String> mergeTouchedIndividualIds = new java.util.LinkedHashSet<String>();
 props = ShepherdProperties.getProperties("merge.properties", langCode,context);
 myShepherd.setAction("merge.jsp");
 myShepherd.beginDBTransaction();
@@ -588,7 +583,12 @@ table.compareZone tr th {
         	$("#mergeForm").attr("action", "MergeIndividual"); // Is this necessary given <form's already-existing attributes? -MF
           
         
-           $.post("/MergeIndividual", {
+           // encounters without an individual, which join the merged one
+           let encounterIds = [];
+           <% if (encIds != null) for (String encId : encIds) { %>
+           encounterIds.push("<%=Util.escapeJsString(encId)%>");
+           <% } %>
+           $.post("/MergeIndividual", $.param({
           	"id1": id1,
           	"id2": id2,
           	"sex": sex,
@@ -596,8 +596,9 @@ table.compareZone tr th {
             "projIds": projIdConsolidated,
             "projNames": projNamesBelongingToIndividuals.join(";"),
             "desiredIncrementalIds": desiredIncrementalIdConsolidated,
-            "deprecatedIncrementIds": deprecatedIncrementIdConsolidated
-          },
+            "deprecatedIncrementIds": deprecatedIncrementIdConsolidated,
+            "encounterId": encounterIds
+          }, true), // true: repeats encounterId instead of sending encounterId[]
           function() {
     		    updateNotificationsWidget();
           	var confirmUrl = '/mergeComplete.jsp?oldNameA='+fullNameA+'&oldNameB='+fullNameB+'&newId='+id1;
@@ -612,39 +613,12 @@ table.compareZone tr th {
     	</script>
     	<%
 
-        // check them all before assigning any
-        java.util.List<Encounter> encs = new java.util.ArrayList<Encounter>();
-        for (String encId : encIds) {
-            Encounter enc = myShepherd.getEncounter(encId);
-            if (enc == null) throw new RuntimeException("Bad Encounter id=" + encId);
-            if (!ServletUtilities.isUserAuthorizedForEncounter(enc, request, myShepherd) || !markA.canUserView(currentUser, myShepherd))
-                throw new RuntimeException("not authorized to assign Encounter id=" + encId);
-            encs.add(enc);
-        }
-        for (Encounter enc : encs) {
-            System.out.println("attempting to assign Enc " + enc.getCatalogNumber() + " to " + markA);
-            // GH-1514: the encounter's previous individual loses a sibling here
-            if (enc.getIndividualID() != null) mergeTouchedIndividualIds.add(enc.getIndividualID());
-            enc.setIndividual(markA);
-        }
-        // GH-1514: flag success so we queue deep reindex only on the happy path.
-        mergeSuccess = true;
-
     }
 	catch (Exception e) {
     	System.out.println("Exception on merge.jsp! indIdA="+indIdA+" indIdB="+indIdB);
-    	myShepherd.rollbackDBTransaction();
     } finally {
-        myShepherd.commitDBTransaction();
-    	myShepherd.closeDBTransaction();
-        // GH-1514: post-commit (success path only) queue a deep reindex of the
-        // retained individual and every individual that lost an encounter, so
-        // sibling encounters pick up refreshed individualNumberEncounters.
-        if (mergeSuccess) {
-            if (indIdA != null) mergeTouchedIndividualIds.add(indIdA);
-            org.ecocean.IndexingManager.queueIndividualsByIdForDeepReindex(myShepherd,
-                mergeTouchedIndividualIds);
-        }
+        // this page only reads: MergeIndividual saves everything once the user confirms
+        myShepherd.rollbackAndClose();
     }
     %>
   </div>
