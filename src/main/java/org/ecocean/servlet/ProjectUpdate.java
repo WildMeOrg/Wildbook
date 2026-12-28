@@ -81,12 +81,18 @@ public class ProjectUpdate extends HttpServlet {
                                 addOrRemoveEncountersFromProject(project, myShepherd,
                                     encountersToAddJSONArr, "add", res, request);
                             }
-                            // Encounter removal uses same authorization as adding (project users can remove)
+                            boolean canUpdate = isUserAuthorizedToUpdateProject(project, myShepherd,
+                                request);
+                            System.out.println("is authorized to update project is " + canUpdate);
+                            // the owner (or an admin) can remove any encounter of the project;
+                            // its other users only encounters they have access to
                             if (canAddEncounters) {
                                 JSONArray encountersToRemoveJSONArr = projectJSON.optJSONArray(
                                     "encountersToRemove");
-                                encountersToRemoveJSONArr = removeUnauthorizedEncounters(
-                                    encountersToRemoveJSONArr, myShepherd, request);
+                                encountersToRemoveJSONArr = canUpdate ? onlyProjectEncounters(
+                                    encountersToRemoveJSONArr, project, myShepherd) :
+                                    removeUnauthorizedEncounters(encountersToRemoveJSONArr,
+                                    myShepherd, request);
                                 if (encountersToRemoveJSONArr != null &&
                                     encountersToRemoveJSONArr.length() > 0) {
                                     System.out.println(
@@ -95,9 +101,6 @@ public class ProjectUpdate extends HttpServlet {
                                         encountersToRemoveJSONArr, "remove", res, request);
                                 }
                             }
-                            boolean canUpdate = isUserAuthorizedToUpdateProject(project, myShepherd,
-                                request);
-                            System.out.println("is authorized to update project is " + canUpdate);
                             if (canUpdate) {
                                 String projectIdPrefix = projectJSON.optString("projectIdPrefix",
                                     null);
@@ -260,6 +263,19 @@ public class ProjectUpdate extends HttpServlet {
                     e.printStackTrace();
                 }
             }
+        }
+        return filteredResults;
+    }
+
+    private JSONArray onlyProjectEncounters(JSONArray encounterIds, Project project,
+        Shepherd myShepherd) {
+        JSONArray filteredResults = new JSONArray();
+
+        if ((encounterIds == null) || (project.getEncounters() == null)) return filteredResults;
+        for (int i = 0; i < encounterIds.length(); i++) {
+            Encounter enc = myShepherd.getEncounter(encounterIds.getString(i));
+            if ((enc != null) && project.getEncounters().contains(enc))
+                filteredResults.put(encounterIds.getString(i));
         }
         return filteredResults;
     }
