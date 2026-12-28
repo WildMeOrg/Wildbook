@@ -107,8 +107,14 @@ final class SocialUnitRoster {
                 String id = (String)row[1], owner = (String)row[2], location = (String)row[3];
                 // canView (including isPubliclyReadable) depends on the owner and location.
                 // Verify these fields once per distinct pair against the live join.
-                if (!admin && !Boolean.TRUE.equals(checks.computeIfAbsent(Arrays.asList(owner, location),
-                    key -> visible(db, grants, id, owner, location)))) return;
+                if (!admin) {
+                    Boolean allowed = checks.computeIfAbsent(Arrays.asList(owner, location), key -> {
+                        // isPubliclyReadable checks context0. Also respect the database being visited.
+                        if (viewer == null && !grants.canViewOwner(owner)) return Boolean.FALSE;
+                        return visible(db, grants, id, owner, location);
+                    });
+                    if (!Boolean.TRUE.equals(allowed)) return;
+                }
                 History h = members.get(row[0]);
                 h.add(id, location, integer(row[4]), integer(row[5]), integer(row[6]), ids != null);
             });

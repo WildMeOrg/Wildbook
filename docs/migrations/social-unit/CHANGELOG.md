@@ -24,6 +24,8 @@ contribute to the count and may contribute a location.
 
 Members and all their statistics are based on encounters the viewer can
 see. Signed-out visitors see members with publicly readable encounters.
+On sites with multiple databases, the public access rules of both the
+default database and the current database apply to signed-out visitors.
 Site administrators can also see empty units and members with no encounters.
 The photo selection honors a saved Individual profile photo or a profile
 keyword when the viewer can see the source encounter.

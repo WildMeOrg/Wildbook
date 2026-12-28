@@ -195,6 +195,35 @@ class SocialUnitRosterDbTest {
         assertTrue(read("empty", "anna", "admin").getJSONArray("members").isEmpty());
     }
 
+    @Test void visitorsMustAlsoHaveAccessInTheCurrentDatabase() {
+        String secondary = "social-unit-secondary";
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getParameter("name")).thenReturn(NAME);
+        Shepherd db = new Shepherd(secondary, props);
+        try (var security = mockStatic(Collaboration.class, CALLS_REAL_METHODS)) {
+            security.when(() -> Collaboration.securityEnabled(CTX)).thenReturn(false);
+            security.when(() -> Collaboration.securityEnabled(secondary)).thenReturn(true);
+            db.beginDBTransaction();
+            assertEquals(404, SocialUnitRoster.read(request, db, null).optInt("statusCode", 200));
+            when(request.getParameterValues("member")).thenReturn(new String[]{"visible"});
+            assertEquals(404, SocialUnitRoster.read(request, db, null).optInt("statusCode", 200));
+            when(request.getParameterValues("member")).thenReturn(null);
+            when(request.getParameter("name")).thenReturn("public group");
+            var members = SocialUnitRoster.read(request, db, null).getJSONArray("members");
+            assertEquals(1, members.length());
+            assertEquals("P01", members.getJSONObject(0).getString("displayName"));
+
+            when(request.getParameter("name")).thenReturn(NAME);
+            security.when(() -> Collaboration.securityEnabled(secondary)).thenReturn(false);
+            assertEquals(2, SocialUnitRoster.read(request, db, null).getJSONArray("members").length());
+            security.when(() -> Collaboration.securityEnabled(CTX)).thenReturn(true);
+            assertEquals(404, SocialUnitRoster.read(request, db, null).optInt("statusCode", 200));
+        } finally {
+            db.rollbackAndClose();
+            TestPMFUtil.closePMF(secondary);
+        }
+    }
+
     @Test void doesNotDistinguishPrivateUnitsFromMissingOnes() {
         JSONObject missing = read("missing", null, null);
         assertEquals(404, missing.getInt("statusCode"));
