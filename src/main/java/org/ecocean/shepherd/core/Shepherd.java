@@ -4511,6 +4511,45 @@ public class Shepherd {
         return listy;
     }
 
+    /**
+     * Every relationship that points at the individual, by object or by stored id. The two can
+     * differ on older rows, and getAllRelationshipsForMarkedIndividual only goes by stored id.
+     */
+    public List<Relationship> getAllRelationshipsReferencing(MarkedIndividual indiv) {
+        Query q = pm.newQuery(Relationship.class,
+            "individual1 == indiv || individual2 == indiv || " +
+            "markedIndividualName1 == indivId || markedIndividualName2 == indivId");
+
+        q.declareParameters("org.ecocean.MarkedIndividual indiv, String indivId");
+        try {
+            Collection<?> found = (Collection<?>)q.execute(indiv, indiv.getIndividualID());
+            List<Relationship> rels = new ArrayList<Relationship>();
+            for (Object obj : found) {
+                if (!JDOHelper.isDeleted(obj)) rels.add((Relationship)obj);
+            }
+            return rels;
+        } finally {
+            q.closeAll();
+        }
+    }
+
+    /** Every membership that points at the individual, including any that no social unit lists. */
+    public List<Membership> getAllMembershipsReferencing(MarkedIndividual indiv) {
+        Query q = pm.newQuery(Membership.class, "mi == indiv");
+
+        q.declareParameters("org.ecocean.MarkedIndividual indiv");
+        try {
+            Collection<?> found = (Collection<?>)q.execute(indiv);
+            List<Membership> memberships = new ArrayList<Membership>();
+            for (Object obj : found) {
+                if (!JDOHelper.isDeleted(obj)) memberships.add((Membership)obj);
+            }
+            return memberships;
+        } finally {
+            q.closeAll();
+        }
+    }
+
     public ArrayList<String> getAllSocialUnitsForMarkedIndividual(String indieName) {
         String filter2use =
             "SELECT FROM org.ecocean.social.SocialUnit WHERE members.contains(member) && member.mi.individualID == '"

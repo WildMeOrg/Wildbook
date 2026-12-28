@@ -4,6 +4,7 @@ import org.datanucleus.api.rest.orgjson.JSONException;
 import org.datanucleus.api.rest.orgjson.JSONObject;
 import org.ecocean.*;
 
+import java.util.Objects;
 import javax.servlet.http.HttpServletRequest;
 
 /**
@@ -105,12 +106,57 @@ public class Relationship implements java.io.Serializable {
         return null;
     }
 
+    // these keep the stored id in step with the object, since lookups go by the stored id
     public void setIndividual1(MarkedIndividual indy) {
         this.individual1 = indy;
+        if (indy != null) this.markedIndividualName1 = indy.getIndividualID();
     }
 
     public void setIndividual2(MarkedIndividual indy) {
         this.individual2 = indy;
+        if (indy != null) this.markedIndividualName2 = indy.getIndividualID();
+    }
+
+    /**
+     * Whether the other relationship says the same thing about the same two individuals. When it
+     * goes both ways, it doesn't matter which individual comes first.
+     */
+    public boolean isEquivalentTo(Relationship other) {
+        if (other == null) return false;
+        if (!sameText(type, other.getType()) ||
+            !sameText(relatedSocialUnitName, other.getRelatedSocialUnitName()) ||
+            !sameText(relatedComments, other.getRelatedComments()) ||
+            !Objects.equals(bidirectional, other.getBidirectional()) ||
+            startTime != other.getStartTime() || endTime != other.getEndTime()) return false;
+        String[] first = {
+            markedIndividualName1, markedIndividualRole1, markedIndividual1DirectionalDescriptor
+        };
+        String[] second = {
+            markedIndividualName2, markedIndividualRole2, markedIndividual2DirectionalDescriptor
+        };
+        String[] otherFirst = {
+            other.getMarkedIndividualName1(), other.getMarkedIndividualRole1(),
+                other.getMarkedIndividual1DirectionalDescriptor()
+        };
+        String[] otherSecond = {
+            other.getMarkedIndividualName2(), other.getMarkedIndividualRole2(),
+                other.getMarkedIndividual2DirectionalDescriptor()
+        };
+        if (sameText(first, otherFirst) && sameText(second, otherSecond)) return true;
+        return Boolean.TRUE.equals(bidirectional) && sameText(first, otherSecond) &&
+                   sameText(second, otherFirst);
+    }
+
+    private static boolean sameText(String[] a, String[] b) {
+        for (int i = 0; i < a.length; i++) {
+            if (!sameText(a[i], b[i])) return false;
+        }
+        return true;
+    }
+
+    // the edit form saves an empty field as "", which means the same as never set
+    private static boolean sameText(String a, String b) {
+        return (a == null ? "" : a).equals(b == null ? "" : b);
     }
 
     public String getMarkedIndividualRole1() {

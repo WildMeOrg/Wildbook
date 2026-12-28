@@ -77,6 +77,7 @@ const MILLIS_COLUMNS = [
 const PHOTO0 = "Encounter.mediaAsset0";
 const REQUIRED_ERROR = "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD";
 const NO_ISSUES = Object.freeze(mapServerIssues([]));
+const SYNONYM_ERROR = "BULKIMPORT_ERROR_INVALID_SYNONYMFIELDS";
 // a cell error that says a required value is missing: the local string or { id } form, or
 // a server cell carrying a REQUIRED_VALUE issue
 const isRequiredError = (error) =>
@@ -202,6 +203,8 @@ export class BulkImportStore {
   _skipIdentification = false;
   // photo slots stay separate cells (a grouped sheet); never reset by an edit
   _photoSlotsKept = false;
+  // a resumed draft's spreadsheet could not be restored: the upload step says why
+  _draftSheetDropped = false;
   // a CSV's text cells as typed, only where the text differs from the parsed value held in
   // the raw row ({ row: { column: text } }); a grouped row is read with this text
   // (effectiveRow), an ungrouped row with the parsed value. An edit drops the entries of
@@ -774,6 +777,34 @@ export class BulkImportStore {
     return this._synonymFields;
   }
 
+  // the synonym groups the sheet has two or more columns of. Checked against the uploaded
+  // headers (rawColumns), so a display-only Encounter.year built from Sighting.* is not a
+  // second date column
+  get synonymConflicts() {
+    const sourceColumns = new Set(this._rawColumns);
+    return this._synonymFields
+      .map((group) => ({
+        group,
+        present: group.filter((col) => sourceColumns.has(col)),
+      }))
+      .filter(({ present }) => present.length > 1);
+  }
+
+  // the uploaded headers that conflict, one list per conflict; a list another one
+  // contains (both years, next to a millis column) is left out
+  get conflictingHeaders() {
+    const lists = this.synonymConflicts.map(({ present }) => present);
+    return lists.filter(
+      (list, i) =>
+        !lists.some(
+          (other, j) =>
+            j !== i &&
+            list.every((col) => other.includes(col)) &&
+            (other.length > list.length || j < i),
+        ),
+    );
+  }
+
   get errorPages() {
     const pageSet = new Set();
 
@@ -1114,10 +1145,22 @@ export class BulkImportStore {
     this._rawColumns = rawColumns;
     this._columnsDef = columnsDef;
     this._photoSlotsKept = photoSlotsKept;
+    this._draftSheetDropped = false;
     this._displayOverrides = {};
     this._spreadsheetUploadProgress = 100;
     this.invalidateValidation();
     this.applyDynamicValidationRules();
+  }
+
+  get draftSheetDropped() {
+    return this._draftSheetDropped;
+  }
+
+  // a parsed sheet that has headers but no row with a value
+  get hasNoDataRows() {
+    return (
+      this._spreadsheetUploadProgress === 100 && this._rawData.length === 0
+    );
   }
 
   setActiveStep(step) {
@@ -1354,6 +1397,7 @@ export class BulkImportStore {
           this.legacyDraftHidesCoordinate(grid)
         ) {
           this.resetSpreadsheet();
+          this._draftSheetDropped = true;
           return true;
         }
         this.migrateLegacyDisplayEdits(grid);
@@ -1474,6 +1518,7 @@ export class BulkImportStore {
       this._displayOverrides = {};
       this._columnsDef = [];
       this._rawColumns = [];
+      this._draftSheetDropped = false;
       this._photoSlotsKept = false;
       this._rawLiteral = {};
       this._worksheetInfo = {
@@ -2743,21 +2788,23 @@ export class BulkImportStore {
       });
     }
 
-    // synonym columns: checked once against the uploaded headers (rawColumns), so a
-    // display-only Encounter.year built from Sighting.* is not a second date column;
-    // each conflicting column is marked on its display cell in every row
-    const sourceColumns = new Set(this._rawColumns);
-    this._synonymFields.forEach((group) => {
-      const present = group.filter((col) => sourceColumns.has(col));
-      if (present.length < 2) return;
-      const cells = [
-        ...new Set(present.map((col) => this.dateDisplayColumnFor(col) ?? col)),
-      ];
+    // synonym columns: each conflicting column is marked, in every row, on the cell that
+    // shows it (a longitude on its latitude cell). A longitude does not replace the
+    // latitudes' own conflict there; the review step lists every conflict
+    const ctx = this.serverIssueContext;
+    this.synonymConflicts.forEach(({ group, present }) => {
+      const cells = new Map(); // cell -> whether it stands in for a hidden column
+      present.forEach((col) => {
+        const cell = displayColumnFor(col, ctx) ?? col;
+        const standsIn = cell !== col && datePrefixOf(col) === null;
+        cells.set(cell, standsIn && cells.get(cell) !== false);
+      });
       this._rawData.forEach((_, rowIndex) => {
         if (!errors[rowIndex]) errors[rowIndex] = {};
-        cells.forEach((cell) => {
+        cells.forEach((standsIn, cell) => {
+          if (standsIn && errors[rowIndex][cell]?.id === SYNONYM_ERROR) return;
           errors[rowIndex][cell] = {
-            id: "BULKIMPORT_ERROR_INVALID_SYNONYMFIELDS",
+            id: SYNONYM_ERROR,
             values: { list: group.join(", ") },
           };
         });

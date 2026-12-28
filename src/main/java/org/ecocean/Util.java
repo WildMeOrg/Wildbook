@@ -1261,8 +1261,8 @@ public class Util {
 
     /**
      * Bulk-import boxes (spec 4.2): {width, height} of an image read from its header alone, on the
-     * raw pixel grid (no EXIF rotation), the same grid AssetStore.extractMetadataAttributes stores
-     * from a full decode; null when the file is null, missing, has no ImageIO reader, or the
+     * raw pixel grid (no EXIF rotation), as AssetStore.extractMetadataAttributes
+     * stores; null when the file is null, missing, has no ImageIO reader, or the
      * reader cannot read the header. Does not decode pixels, so it is safe to run on every boxed
      * file of a validate-only request.
      */
@@ -1426,7 +1426,10 @@ public class Util {
         java.awt.Dimension dim = new java.awt.Dimension();
         JSONObject attr = AssetStore.extractMetadataAttributes(file);
         // optInt will truncate values that are floats
-        dim.setSize(attr.optInt("width"), attr.optInt("height"));
+        int width = attr.optInt("width");
+        int height = attr.optInt("height");
+        // the callers size a canvas from this; 0x0 when there is no usable image
+        if ((long)width * height <= AssetStore.MAX_IMAGE_PIXELS) dim.setSize(width, height);
         return dim;
     }
 

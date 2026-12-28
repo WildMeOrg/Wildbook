@@ -13,6 +13,7 @@ import org.ecocean.*;
 import org.ecocean.scheduled.ScheduledIndividualMerge;
 import org.ecocean.security.Collaboration;
 import org.ecocean.shepherd.core.Shepherd;
+import org.ecocean.social.SocialDataConflictException;
 
 public class MergeIndividual extends HttpServlet {
 
@@ -164,6 +165,14 @@ public class MergeIndividual extends HttpServlet {
                 myShepherd.rollbackDBTransaction();
                 myShepherd.closeDBTransaction();
             }
+        } catch (SocialDataConflictException conflict) {
+            myShepherd.rollbackAndClose();
+            // plain text, because the message has names people typed in
+            response.setContentType("text/plain");
+            response.setStatus(HttpServletResponse.SC_CONFLICT);
+            out.println(conflict.getMessage());
+            out.close();
+            return;
         } catch (Exception le) {
             le.printStackTrace();
             errorAndClose("An exception occurred. Please contact the admins.", response, out);
@@ -200,13 +209,14 @@ public class MergeIndividual extends HttpServlet {
     }
 
     private void errorAndClose(String msg, HttpServletResponse response, PrintWriter out) {
+        // has to come before close(), which sends the response
+        response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
         // out.println(ServletUtilities.getHeader(request));
         out.println(msg);
         // out.println("<p><a href=\"http://"+CommonConfiguration.getURLLocation(request)+"/encounters/encounter.jsp?number="+encNum+"\">Return to
         // encounter "+encNum+"</a></p>\n");
         // out.println(ServletUtilities.getFooter(context));
         out.close();
-        response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
     }
 
     private long twoWeeksFromNowLong() {

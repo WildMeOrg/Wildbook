@@ -733,11 +733,13 @@ public class ImportTask implements java.io.Serializable {
         java.util.Set<String> touchedSurvivingIndividualIds =
             new java.util.LinkedHashSet<String>();
         if ((id == null) || (user == null)) throw new IOException("must provide id and user");
+        boolean running = RunningImports.isRunning(myShepherd.getContext(), id);
         ImportTask itask = myShepherd.getImportTask(id);
         if (itask == null) throw new IOException("invalid ImportTask id=" + id);
         if (!user.isAdmin(myShepherd) && !Collaboration.canUserAccessImportTask(itask,
             myShepherd.getContext(), user.getUsername()))
             throw new IOException("user does not have privileges to delete task");
+        if (running) throw new RunningImports.StillRunningException(id);
         Util.mark("ImportTask.deleteWithRelated(" + id + ") started");
         try {
             List<Encounter> allEncs = new ArrayList<Encounter>(itask.getEncounters());
