@@ -5726,7 +5726,7 @@ public class Encounter extends Base implements java.io.Serializable {
                 CommonConfiguration.getNewSubmissionEmail(context));
             String mailSubj = submitProps.getProperty("newEncounter") + this.getCatalogNumber();
             for (String emailTo : mailTo) {
-                NotificationMailer mailer = new NotificationMailer(context, emailTo, langCode,
+                NotificationMailer mailer = new NotificationMailer(context, langCode, emailTo,
                     "newSubmission-summary", tagMap);
                 mailer.setUrlScheme(uri.getScheme());
                 es.execute(mailer);

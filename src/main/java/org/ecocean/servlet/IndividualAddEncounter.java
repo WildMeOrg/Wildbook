@@ -206,11 +206,26 @@ public class IndividualAddEncounter extends HttpServlet {
     public static void executeEmails(Shepherd myShepherd, HttpServletRequest request,
         MarkedIndividual addToMe, boolean newIndy, Encounter enc2add, String context,
         String langCode) {
-        // Retrieve background service for processing emails
+        sendEmails(request, addToMe, newIndy, enc2add, context, langCode);
+        addFeedEntries(request, enc2add, context);
+    }
 
+    // only the emails, without the rss/atom entries (which need the parameters of this servlet)
+    public static void sendEmails(HttpServletRequest request, MarkedIndividual addToMe,
+        boolean newIndy, Encounter enc2add, String context, String langCode) {
+        // Retrieve background service for processing emails
         ThreadPoolExecutor es = MailThreadExecutorService.getExecutorService();
 
-        // myShepherd.beginDBTransaction();
+        try {
+            queueEmails(es, request, addToMe, newIndy, enc2add, context, langCode);
+        } finally {
+            es.shutdown(); // already queued emails still get sent
+        }
+    }
+
+    private static void queueEmails(ThreadPoolExecutor es, HttpServletRequest request,
+        MarkedIndividual addToMe, boolean newIndy, Encounter enc2add, String context,
+        String langCode) {
         List<String> allAssociatedEmails = addToMe.getAllEmailsToUpdate();
 
         // Specify email template type.
@@ -261,6 +276,10 @@ public class IndividualAddEncounter extends HttpServlet {
             // System.out.println("Emailing cOthers member:" +emailTo);
             es.execute(new NotificationMailer(context, langCode, emailTo, emailTemplate2, tagMap));
         }
+    }
+
+    private static void addFeedEntries(HttpServletRequest request, Encounter enc2add,
+        String context) {
         String rssTitle = request.getParameter("individual") + " Resight";
         String rssLink = request.getScheme() + "://" + CommonConfiguration.getURLLocation(request) +
             "/encounters/encounter.jsp?number=" + request.getParameter("number");
@@ -281,8 +300,6 @@ public class IndividualAddEncounter extends HttpServlet {
         File atomFile = new File(shepherdDataDir, "atom.xml");
 
         ServletUtilities.addATOMEntry(rssTitle, rssLink, rssDescription, atomFile, context);
-        // myShepherd.rollbackDBTransaction();
-        es.shutdown();
     }
 
     private void setDateLastModified(Encounter enc) {
