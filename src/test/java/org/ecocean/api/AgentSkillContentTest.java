@@ -204,10 +204,10 @@ class AgentSkillContentTest {
         assertTrue(md.contains("Never ask for, accept, or store the user's Wildbook password."),
             "passwords stay off limits");
         assertTrue(md.contains(
-            "Ask for a username only when a skill needs it to find that person's sightings"),
-            "a username may be used to find sightings");
+            "Ask for a username only when a skill needs it to find that person's encounters"),
+            "a username may be used to find encounters");
         for (String field : new String[] {
-                "`assignedUsername`", "`dateSubmitted`", "`individualDisplayName`",
+                "`assignedUsername`", "`dateSubmitted`", "`individualDisplayName`", "`occurrenceId`",
                 "`mediaAssets[].uuid`", "`mediaAssets[].mimeTypeMajor`" })
             assertTrue(md.contains(field), "documents " + field);
         assertTrue(md.contains("`dateMillis` but no `date`"), "explains partial dates");
@@ -258,20 +258,37 @@ class AgentSkillContentTest {
         for (String rule : new String[] {
                 "new to the records you can access",
                 "exact match",
-                "distinct sighting days",
+                "distinct encounter days",
                 "can't tell",
                 "Read data with my access",
                 "direct members",
                 "based on the records this token can see",
                 "same page",
                 "X-Wildbook-Max-Result-Window",
-                "zero sightings",
-                "no sightings in that year",
+                "zero encounters",
+                "no encounters in that year",
                 "confirm they may share",
                 "never ask the person to paste a service key",
                 "Never include coordinates" })
             assertTrue(md.contains(rule), "guide must state: " + rule);
         assertFalse(md.contains("new to the catalog"));
+    }
+
+    @Test void year_in_review_distinguishes_encounters_from_linked_sightings() {
+        String md = flat(load("/agent-skills/year-in-review.md"));
+        for (String rule : new String[] {
+                "Count each encounter `id` once",
+                "Count distinct nonblank `occurrenceId` values across all report accounts",
+                "missing, null or blank `occurrenceId`",
+                "Linked sightings unavailable",
+                "If the search is incomplete, omit both figures",
+                "3 encounters, 1 linked sighting, 1 encounter without a sighting ID",
+                "| Encounters and photos |",
+                "Month with the most encounters",
+                "share both counts together or omit both",
+                "Never include coordinates, locality descriptions, record IDs" })
+            assertTrue(md.contains(rule), "missing reporting rule: " + rule);
+        assertFalse(md.contains("| Sightings and photos |"));
     }
 
     @Test void year_in_review_search_example_is_valid() {
@@ -295,7 +312,7 @@ class AgentSkillContentTest {
             dates.getLong("lt"));
         // an exclusion must not remove a field the statistics or the server's access check need
         java.util.List<String> needed = new java.util.ArrayList<>(java.util.Arrays.asList(
-            "id", "individualId", "individualDisplayName", "assignedUsername", "date", "dateMillis",
+            "id", "occurrenceId", "individualId", "individualDisplayName", "assignedUsername", "date", "dateMillis",
             "dateSubmitted", "taxonomy", "locationId", "sex", "lifeStage", "mediaAssets.uuid",
             "mediaAssets.mimeTypeMajor", "mediaAssets.url"));
         needed.addAll(java.util.Arrays.asList(ACL_FIELDS));
@@ -319,7 +336,7 @@ class AgentSkillContentTest {
                 "It still counts in the year's totals",
                 "every animal from the earliest year ties",
                 "no recorded type",
-                "Use photos only from the year's sightings assigned to the report's accounts",
+                "Use photos only from the year's encounters assigned to the report's accounts",
                 "which account each photo came from",
                 "Keep the notes that explain the numbers",
                 "hidden details such as GPS removed",
@@ -335,8 +352,10 @@ class AgentSkillContentTest {
                 "even if they say partial numbers are fine",
                 "An orgAdmin's own pasted token is fine for an organization report",
                 "cannot be turned on for an existing key",
-                "this token cannot see that account's sightings",
+                "this token cannot see that account's encounters",
                 "before 1900 or after today",
+                "the start of 1900 in UTC (`lt`)",
+                "tomorrow in UTC (`gte`)",
                 "Work out days, months and years in UTC",
                 "365 days or more",
                 "If more than three tie",

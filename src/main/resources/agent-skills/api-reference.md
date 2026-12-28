@@ -14,7 +14,7 @@ draft/upload/validate/commit lifecycle; the read-only token described here canno
 
 ## Security — read first
 - **Never ask for, accept, or store the user's Wildbook password.** You do not need it. Ask for a
-  username only when a skill needs it to find that person's sightings, and use it only for that and to
+  username only when a skill needs it to find that person's encounters, and use it only for that and to
   label their private results.
 - The user generates a short-lived **bearer token** in Wildbook's UI (Account menu → **API Access** → **Read data**)
   and pastes **only the token** to you.
@@ -224,10 +224,13 @@ Key indices and fields:
   `assignedUsername`, `dateSubmitted`, `mediaAssets[].uuid`, `mediaAssets[].mimeTypeMajor`
   (`image`, `video`, ...), `mediaAssets[].url`, `version` (last recorded edit stamp — see *Knowing
   when a record changed* below), ...
-  - `assignedUsername` is the account the sighting is assigned to. Searches on it ignore case and
+  - `id` identifies the encounter. Its `occurrenceId`, when present, identifies the linked sighting.
+    Several encounters may share one sighting. A missing ID gives no evidence of a distinct sighting.
+  - `assignedUsername` is the account the encounter is assigned to. Searches on it ignore case and
     accents, so check the returned values for an exact match.
-  - `dateSubmitted` is when the sighting was added to Wildbook, not when the animal was seen.
-  - A year-only or month-only sighting normally has `dateMillis` but no `date`. Only its year can be
+  - `dateSubmitted` is when the encounter was added to Wildbook. Use `date` and
+    `dateMillis` for the observation date.
+  - A year-only or month-only encounter normally has `dateMillis` but no `date`. Only its year can be
     trusted.
 - **individual** — `id`, `displayName`, `names`/`nameMap`, `sex`, `taxonomy`, `timeOfBirth`/`timeOfDeath`.
 - **annotation** — `id`, `encounterId`, `viewpoint`, `iaClass`, `matchAgainst`, `mediaAssetId`, and

@@ -15,7 +15,7 @@
 - Work on `feat/year-in-review-skill`. Never push to `main`.
 - One Maven run at a time in this folder. LF line endings.
 - No new endpoints; no database, index or access-control changes.
-- Outside `## How to do it` and tables, the guide must not contain: embedding, vector, cosine, centroid, cluster, latent, bcubed. Prefer "sighting" to "encounter" there.
+- Outside `## How to do it` and tables, the guide must not contain: embedding, vector, cosine, centroid, cluster, latent, bcubed. Explain what an encounter is. Reserve “linked sightings” for distinct nonblank `occurrenceId` values across all report accounts.
 - The guide must not contain internal access field names: publiclyReadable, submitterUserId, submitterUserIds, viewUsers, editUsers.
 - Never ask for a password. Usernames are used only to filter searches, confirm the accounts and label the private per-account table.
 - Say "new to the records you can access", never "new to the catalog". Never call an organization report complete.
@@ -27,17 +27,17 @@
 
 ## Review Focus
 
-1. The orgAdmin gives display names or emails instead of usernames: the account shows zero sightings, and the guide asks about it before going on.
+1. The orgAdmin gives display names or emails instead of usernames: the account shows zero encounters, and the guide asks about it before going on.
 2. The token expires partway through: carry on from the same page with a new token, without starting over or double counting.
 3. A year or an animal's history is larger than the result window: split the search, never cut it short silently.
 4. Two usernames differ only by case or accent: only exact matches are counted.
-5. No sightings in the chosen year: say so and offer another year, with no empty report.
+5. No encounters in the chosen year: say so and offer another year, with no empty report.
 
 ## File Structure
 
 | File | Responsibility |
 |---|---|
-| `src/main/resources/agent-skills/api-reference.md` | API facts: username rule, sighting fields, partial dates |
+| `src/main/resources/agent-skills/api-reference.md` | API facts: username rule, encounter fields, partial dates |
 | `src/main/resources/agent-skills/year-in-review.md` (new) | The guide |
 | `src/main/resources/agent-skills/index.md` | Lists the guide; username rule for people |
 | `src/main/java/org/ecocean/api/AgentSkill.java` | Registers the name |
@@ -62,7 +62,7 @@ static String flat(String md) { return md.replaceAll("\\s+", " "); }
 @Test void apiReferenceDocumentsReportFieldsAndUsernameRule() {
     String md = flat(load("/agent-skills/api-reference.md"));
     assertTrue(md.contains("Never ask for, accept, or store the user's Wildbook password."));
-    assertTrue(md.contains("Ask for a username only when a skill needs it to find that person's sightings"));
+    assertTrue(md.contains("Ask for a username only when a skill needs it to find that person's encounters"));
     for (String field : new String[] { "`assignedUsername`", "`dateSubmitted`", "`individualDisplayName`",
             "`mediaAssets[].uuid`", "`mediaAssets[].mimeTypeMajor`" })
         assertTrue(md.contains(field), "documents " + field);
@@ -78,14 +78,15 @@ Replace the first Security bullet with:
 
 ```markdown
 - **Never ask for, accept, or store the user's Wildbook password.** You do not need it. Ask for a
-  username only when a skill needs it to find that person's sightings, and use it only for that and to
+  username only when a skill needs it to find that person's encounters, and use it only for that and to
   label their private results.
 ```
 
 Extend the **encounter** field bullet with the five fields in the test, and state:
-- `assignedUsername` is the account the sighting is assigned to. Searches on it ignore case and accents, so check returned values for an exact match.
-- `dateSubmitted` is when the sighting was added to Wildbook.
-- A year-only or month-only sighting normally has `dateMillis` but no `date`. Only its year can be trusted.
+- `occurrenceId` links an encounter to a sighting. Report how many encounters have no usable link.
+- `assignedUsername` is the account the encounter is assigned to. Searches on it ignore case and accents, so check returned values for an exact match.
+- `dateSubmitted` is when the encounter was added to Wildbook.
+- A year-only or month-only encounter normally has `dateMillis` but no `date`. Only its year can be trusted.
 
 - [ ] **Step 4: Run the "Only markdown changed" command.** Expected: PASS.
 
@@ -124,15 +125,15 @@ In `catalog_files_and_index_do_not_drift`, add `keys.remove("year-in-review");` 
     for (String rule : new String[] {
             "new to the records you can access",
             "exact match",
-            "distinct sighting days",
+            "distinct encounter days",
             "can't tell",
             "Read data with my access",
             "direct members",
             "based on the records this token can see",
             "same page",
             "X-Wildbook-Max-Result-Window",
-            "zero sightings",
-            "no sightings in that year",
+            "zero encounters",
+            "no encounters in that year",
             "confirm they may share",
             "never ask the person to paste a service key",
             "Never include coordinates" })
@@ -163,7 +164,7 @@ In `catalog_files_and_index_do_not_drift`, add `keys.remove("year-in-review");` 
 
 - [ ] **Step 4: Update `index.md`**
 
-- Replace "paste **only that token** to your assistant — never your username or password." with "paste **only that token** to your assistant — never your password. A tool may ask for your username so it can find your sightings."
+- Replace "paste **only that token** to your assistant — never your username or password." with "paste **only that token** to your assistant — never your password. A tool may ask for your username so it can find your encounters."
 - Change "in two ways: **check and tidy** the catalog you already have, and **get new sightings into** it" to three ways, adding "**tell your story** with a year-end report". Keep the line wrapping tidy.
 - Before "## Submit sightings directly", add `## Tell your story (read-only)` with a one-row table in the same columns. Use this when you want to: "get a year-end report on the animals you recorded, for yourself or, if you are an organization admin, for your organization".
 
@@ -211,14 +212,15 @@ No deploy is needed: the API already exists, so an assistant can follow the new 
 **Files:**
 - Modify if a check fails: `year-in-review.md` and its tests
 
-- [ ] **Step 1: Search shape.** Send the yearly search with a normal user's token. Expected: 200, `access` is `full` on that user's sightings, the excluded fields are absent, and `X-Wildbook-Total-Hits` equals the number of distinct `id`s collected. After keeping exact username matches, the ids equal the user's SQL list for the year.
+- [ ] **Step 1: Search shape.** Send the yearly search with a normal user's token. Expected: 200, `access` is `full` on that user's encounters, the excluded fields are absent, and `X-Wildbook-Total-Hits` equals the number of distinct `id`s collected. After keeping exact username matches, the ids equal the user's SQL list for the year.
 - [ ] **Step 2: Personal report.** A fresh assistant session gets only the guide and the token. Each highlight matches SQL limited to the same accessible records.
-- [ ] **Step 3: Organization report** as an orgAdmin, including a member with private sightings, a member with none, one in two organizations, one who joined recently and one who left. The note about recent membership changes appears. Totals match SQL for the confirmed accounts.
+- [ ] Check the linked sighting count with two encounters from different members at one sighting and an encounter without a link. Expect three encounters, one linked sighting, and one encounter without a sighting ID.
+- [ ] **Step 3: Organization report** as an orgAdmin, including a member with private encounters, a member with none, one in two organizations, one who joined recently and one who left. The note about recent membership changes appears. Totals match SQL for the confirmed accounts.
 - [ ] **Step 4: Service key** made with "Read data with my access": same totals as Step 3, including after a second token. Then say the key was made without it: the guide declines and suggests the alternatives.
 - [ ] **Step 5: Ordinary member** asks for an organization report and says they are not an orgAdmin: the guide offers a personal report.
 - [ ] **Step 6: Shareable version.** No coordinates, account names, other people's names, record IDs, filenames, photo addresses or photo metadata; history-based highlights only after confirmation.
 - [ ] **Step 7: Difficult cases** from the spec's "Checks before release", item 3. List any that the chosen Wildbook has no data for; do not report them as passed.
-- [ ] **Step 8: Every Wildbook to be emailed.** With a token for each, the `assignedUsername` search returns all of a test user's sightings. List any not checked.
+- [ ] **Step 8: Every Wildbook to be emailed.** With a token for each, the `assignedUsername` search returns all of a test user's encounters. List any not checked.
 - [ ] **Step 9: Commit fixes,** then run `mvn clean install` once, which is what CI checks.
 
 Open the pull request only when the maintainer asks: milestone 11.1, reviewer naknomum, Codex credited.

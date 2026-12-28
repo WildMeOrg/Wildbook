@@ -9,7 +9,7 @@ decisions in Wildbook.
 
 Most tools here need a short-lived access token from Wildbook. In Wildbook, open your account menu
 and choose **API Access → Read data** to create one, then paste **only that token** to your assistant — never
-your password. A tool may ask for your username so it can find your sightings. The token has an
+your password. A tool may ask for your username so it can find your encounters. The token has an
 expiration date that may vary by Wildbook; create a fresh one when it stops working. If your organization has been given a **service key** instead, your assistant can use it to get
 these tokens itself; the api-reference page explains how. Full technical detail is in the **api-reference** page (fetch
 `/api/v3/agent-skill/api-reference`). The import-prep tools below are the exception — preparing a
@@ -40,7 +40,7 @@ and the **Data import** token does not work with the general read API.
 
 | Tool | Use this when you want to… | Fetch |
 |---|---|---|
-| year-in-review | get a year-end report on the animals you recorded, for yourself or, if you are an organization admin, for your organization | `/api/v3/agent-skill/year-in-review` |
+| year-in-review | get a yearly summary of encounters, linked sightings and animals for yourself or an organization you administer | `/api/v3/agent-skill/year-in-review` |
 
 ## Submit sightings directly (enrolled pilot — creates records when committed)
 
