@@ -11,7 +11,7 @@ import org.w3c.dom.NodeList;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AuthorizationRoutesTest {
-    private Ini.Section routes() throws Exception {
+    private Ini configuration() throws Exception {
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
         factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
         NodeList filters = factory.newDocumentBuilder()
@@ -21,10 +21,27 @@ class AuthorizationRoutesTest {
             if ("ShiroFilter".equals(filter.getElementsByTagName("filter-name").item(0).getTextContent())) {
                 Ini ini = new Ini();
                 ini.load(filter.getElementsByTagName("param-value").item(0).getTextContent());
-                return ini.getSection("urls");
+                return ini;
             }
         }
         throw new AssertionError("Shiro configuration missing");
+    }
+
+    private Ini.Section routes() throws Exception {
+        return configuration().getSection("urls");
+    }
+
+    @Test void bookmarkedPagesKeepTheirRoleRequirements() throws Exception {
+        Ini ini = configuration();
+        Ini.Section main = ini.getSection("main");
+        assertEquals(PageAuthenticationFilter.class.getName(), main.get("authcPage"));
+        assertEquals(main.get("authc.loginUrl"), main.get("authcPage.loginUrl"));
+
+        Ini.Section urls = ini.getSection("urls");
+        assertEquals("authcPage", firstRule(urls, "/myAccount.jsp"));
+        assertEquals("authcPage, roles[researcher]", firstRule(urls, "/projects/projectList.jsp"));
+        assertEquals("authcPage, roles[researcher]", firstRule(urls, "/individualSearch.jsp"));
+        assertEquals(3L, urls.values().stream().filter(chain -> chain.contains("authcPage")).count());
     }
 
     private String firstRule(Ini.Section routes, String path) {
