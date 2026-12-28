@@ -128,6 +128,7 @@ export default function AuthenticatedSwitch({
             <Route path="/bulk-import" element={<BulkImport />} />
             <Route
               path="/admin/organizations"
+              caseSensitive
               element={
                 isLoading ? (
                   <LoadingScreen />

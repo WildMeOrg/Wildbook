@@ -53,6 +53,15 @@ class AuthorizationRoutesTest {
         }
     }
 
+    @Test void organizationEditorRoutesRequireASignedInSiteAdmin() throws Exception {
+        Ini.Section routes = routes();
+        for (String path : new String[] {"/react/admin/organizations", "/react/admin/organizations/",
+                "/appadmin/editOrg.jsp", "/editOrg.jsp"}) {
+            assertEquals("authc, roles[admin]", firstRule(routes, path), path);
+        }
+        assertNotEquals("authc, roles[admin]", firstRule(routes, "/react/login"));
+    }
+
     @Test void legacyRestRoutesRequireARole() throws Exception {
         Ini.Section routes = routes();
         for (String path : new String[] {"/api", "/api/jdoql", "/api/org.ecocean.Encounter/1"}) {

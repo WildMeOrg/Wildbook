@@ -29,14 +29,25 @@ editor. Old links can prefill choices in the current database. Opening a
 link, even with `commit` in it, never changes a membership. Confirm the
 organization, account and database before saving.
 
-Deploy the Java classes, JSPs, language bundles and React build together.
-The editor uses the existing organization servlet mapping. No new database
-tables, search indexes or servlet mappings are required.
+Deploy the Java classes, JSPs, language bundles, React build and updated
+`WEB-INF/web.xml` together. For sites with a customized descriptor,
+include this Shiro rule in `[urls]` before any broader React rule.
+
+```ini
+/react/admin/organizations/** = authc, roles[admin]
+```
+
+Shiro checks direct visits, including bookmarks and page reloads. React
+also checks access during in-app navigation. The membership API verifies
+the signed-in administrator on every request. No new database tables,
+search indexes or servlet mappings are required.
 
 ## Checks after deployment
 
-- Check the React and classic menus and the direct link as a site
-  administrator, an organization administrator and a regular user.
+- Open `/react/admin/organizations` while signed out and verify the
+  redirect to login. An organization administrator or regular user
+  should be redirected to the access-denied page. A site administrator
+  should see the editor and its link in both menus.
 - Open a bookmark for a test organization. Confirm it makes no changes.
 - Create a test organization with a first member. Add a second member,
   reload and confirm the result. Remove that member and verify the

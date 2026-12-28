@@ -141,6 +141,7 @@
 
 
 				# ===== Appadmin =====
+				/react/admin/organizations/** = authc, roles[admin]
 				/appadmin/dataIntegrity.jsp = authc
 				/appadmin/iaBreakdownBySpecies.jsp = authc, roles[researcher]
 				/appadmin/sharedAnnotations.jsp = authc

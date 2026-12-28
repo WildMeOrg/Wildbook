@@ -28,6 +28,9 @@ jest.mock(
 jest.mock("../../../pages/errorPages/Forbidden", () => () => (
   <span>Forbidden</span>
 ));
+jest.mock("../../../pages/errorPages/NotFound", () => () => (
+  <span>Not found</span>
+));
 
 test.each([
   [true, ["admin"], false, true],
@@ -64,6 +67,18 @@ test.each([
     ).toBe(allowed);
   },
 );
+
+test("the editor path uses the same letter case as the server rule", async () => {
+  useGetMe.mockReturnValue({
+    data: { id: "actor", canManageOrganizations: true },
+  });
+  render(
+    <MemoryRouter initialEntries={["/Admin/Organizations"]}>
+      <AuthenticatedSwitch />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText("Not found")).toBeInTheDocument();
+});
 
 test("a transient failure pauses the existing editor; a denial unmounts it", async () => {
   const data = { id: "actor", canManageOrganizations: true };
