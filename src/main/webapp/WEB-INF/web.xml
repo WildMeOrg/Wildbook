@@ -98,8 +98,6 @@
 				tokenAuthSearch = org.ecocean.security.WildbookTokenAuthenticationFilter
 				submissionAuth = org.ecocean.security.SubmissionAuthenticationFilter
 				authc.loginUrl = /react/login
-				authcPage = org.ecocean.security.PageAuthenticationFilter
-				authcPage.loginUrl = /react/login
 
 				[filters]
 
@@ -117,7 +115,8 @@
 				# service key management: the servlet checks a fresh Basic credential itself
 				/api/v3/organizations/*/service-keys = anon
 				/api/v3/organizations/*/service-keys/* = anon
-				/api/v3/organizations/memberships = authcPage
+				# OrganizationMemberships checks the signed-in site admin and returns JSON 401/403.
+				/api/v3/organizations/memberships = anon
 				/api/v3/organizations = authc
 				/api/v3/organizations/*/** = authc
 				/api/v3/service-keys/** = anon
@@ -144,8 +143,7 @@
 
 
 				# ===== Appadmin =====
-				/react/admin/organizations/** = authcPage, roles[admin]
-				/appadmin/editOrg.jsp = authcPage, roles[admin]
+				/react/admin/organizations/** = authc, roles[admin]
 				/appadmin/dataIntegrity.jsp = authc
 				/appadmin/iaBreakdownBySpecies.jsp = authc, roles[researcher]
 				/appadmin/sharedAnnotations.jsp = authc
@@ -375,7 +373,7 @@
 				/UserPreferences = authc
 
 				# ===== Org Management =====
-				/editOrg.jsp = authcPage, roles[admin]
+				/editOrg.jsp = authc, roles[admin]
 				/OrganizationEdit = authc, roles[admin]
 
 				# ===== Media Asset Management =====

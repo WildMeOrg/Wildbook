@@ -54,6 +54,22 @@ class OrganizationMembershipsTest {
         verify(request, never()).getInputStream();
     }
 
+    @Test void rememberedAdminMustSignInAgainBeforeReadingOrWriting() throws Exception {
+        when(subject.isAuthenticated()).thenReturn(false);
+        when(subject.isRemembered()).thenReturn(true);
+        StringWriter body = new StringWriter();
+        when(response.getWriter()).thenReturn(new PrintWriter(body));
+        ServiceKeys servlet = new ServiceKeys();
+        servlet.doGet(request, response);
+        assertEquals(401, new org.json.JSONObject(body.toString()).getInt("statusCode"));
+        body.getBuffer().setLength(0);
+        servlet.doPost(request, response);
+        assertEquals(401, new org.json.JSONObject(body.toString()).getInt("statusCode"));
+        verify(response, times(2)).setStatus(401);
+        verify(response, never()).sendRedirect(anyString());
+        verify(request, never()).getInputStream();
+    }
+
     @Test void rejectsForeignOrFormWritesBeforeReading() throws Exception {
         when(request.getHeader("Host")).thenReturn("wildbook.example");
         when(request.getHeader("Origin")).thenReturn("https://other.example");

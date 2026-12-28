@@ -36,10 +36,15 @@ public final class OrganizationMemberships {
     // Presentation guard for both menus and the classic redirects. Each API call also
     // checks the current account and its role in the same database that it will use.
     public static boolean adminSession(HttpServletRequest request) {
+        return sessionStatus(request) == 200;
+    }
+
+    private static int sessionStatus(HttpServletRequest request) {
         Subject subject = ThreadContext.getSubject();
-        return subject != null && subject.isAuthenticated() && request.getUserPrincipal() != null &&
-            request.getUserPrincipal().getName().equals(subject.getPrincipal()) &&
-            request.getHeader("Authorization") == null && request.isUserInRole("admin");
+        String username = request.getUserPrincipal() == null ? null : request.getUserPrincipal().getName();
+        if (subject == null || !subject.isAuthenticated() || User.isUsernameAnonymous(username) ||
+            !username.equals(subject.getPrincipal())) return 401;
+        return request.getHeader("Authorization") == null && request.isUserInRole("admin") ? 200 : 403;
     }
 
     public static boolean canManage(HttpServletRequest request, Shepherd db, User actor) {
@@ -65,8 +70,9 @@ public final class OrganizationMemberships {
         response.setContentType("application/json");
         response.setCharacterEncoding("UTF-8");
         JSONObject body = null;
-        if (!adminSession(request)) {
-            write(response, failure(request.getUserPrincipal() == null ? 401 : 403, "denied"));
+        int status = sessionStatus(request);
+        if (status != 200) {
+            write(response, failure(status, "denied"));
             return;
         }
         if ("POST".equals(method)) {

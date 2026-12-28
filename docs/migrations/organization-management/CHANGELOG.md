@@ -33,28 +33,25 @@ Deploy the Java classes, JSPs, language bundles, React build and updated
 `WEB-INF/web.xml` together. Reload the application so Shiro reads the
 new rules.
 
-For a customized descriptor, merge these entries into the existing
-Shiro sections. Place the URL rules before broader matches, including
-`/appadmin/**` and `/api/v3/organizations/*/**`. Replace the old `/editOrg.jsp` rule.
-Set the login URL to the site's usual sign-in page.
+For a customized descriptor, add the following entries in Shiro's
+`[urls]` section. The exact membership rule must precede
+`/api/v3/organizations/*/**`. Keep the existing `/editOrg.jsp` and
+`/appadmin/**` rules requiring a signed-in site administrator.
 
 ```ini
-[main]
-authcPage = org.ecocean.security.PageAuthenticationFilter
-authcPage.loginUrl = /react/login
-
-[urls]
-/api/v3/organizations/memberships = authcPage
-/react/admin/organizations/** = authcPage, roles[admin]
-/appadmin/editOrg.jsp = authcPage, roles[admin]
-/editOrg.jsp = authcPage, roles[admin]
+/react/admin/organizations/** = authc, roles[admin]
+/api/v3/organizations/memberships = anon
 ```
 
-`authcPage` requires the same authenticated session as Shiro's
-`authc`. For these routes it keeps the session ID out of login
-redirects and uses the session cookie to restore the bookmark. When a
-session expires, background API requests return HTTP 401 and leave
-the saved page URL intact.
+The exact `anon` rule lets `OrganizationMemberships` handle an
+expired session with HTTP 401 in JSON. The handler requires an authenticated
+admin session before it reads data or the request body. It returns HTTP 403
+for other signed-in users. Background requests do not save the API URL
+as the page to visit after login.
+
+On Tomcat installations that add a session ID to the login URL,
+a first visit without cookies can return HTTP 400. Reopen the original
+bookmark once the browser has a session cookie, or sign in first.
 
 Shiro checks direct visits, including bookmarks and page reloads. React
 also checks access during in-app navigation. The membership API verifies
