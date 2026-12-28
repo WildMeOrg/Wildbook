@@ -52,6 +52,7 @@
   "ORG_CREATE": "Créer une organisation",
   "ORG_MEMBERS": "Membres directs",
   "ORG_USER": "Utilisateur",
+  "ORG_INITIAL_USER": "Premier utilisateur",
   "ORG_USER_SEARCH": "Rechercher par identifiant ou nom",
   "ORG_ACCESS": "Appartenance",
   "ORG_MANAGER": "Administrateur de l’organisation",

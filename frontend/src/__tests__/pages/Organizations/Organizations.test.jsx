@@ -146,6 +146,7 @@ test("add chooses an account from search, excludes existing members and saves on
   ).not.toBeInTheDocument();
   expect(screen.getByText(messages.ORG_MANAGED)).toBeInTheDocument();
   fireEvent.click(screen.getByText(messages.ORG_ADD));
+  expect(dialog().getByRole("group", { name: "User" })).toBeVisible();
   fill(dialog().getByLabelText(messages.ORG_USER_SEARCH), "ann");
   const match = await dialog().findByRole("radio", { name: /anne/i });
   expect(dialog().getByRole("radio", { name: /anna/i })).toBeDisabled();
@@ -179,6 +180,7 @@ test("create starts with a user and selects the newly created organization", asy
   open("?review=1&create=1&organization=Reef+%26+Sea&username=anna");
   fireEvent.click(await screen.findByText(messages.ORG_CREATE));
   expect(dialog().getByLabelText(messages.ORG_NAME)).toHaveValue(reef.name);
+  expect(dialog().getByRole("group", { name: "Initial User" })).toBeVisible();
   expect(button(messages.ORG_REVIEW)).toBeDisabled();
   fireEvent.click(await dialog().findByRole("radio", { name: /anna/i }));
   fireEvent.click(button(messages.ORG_REVIEW));

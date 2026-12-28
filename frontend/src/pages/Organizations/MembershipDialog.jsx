@@ -6,6 +6,7 @@ import { changeMembership, denied, useMemberships } from "./organizationApi";
 const actions = { add: "ORG_ADD", remove: "ORG_REMOVE", create: "ORG_CREATE" };
 
 function UserPicker({
+  legend,
   scope,
   initialSearch,
   focusSearch,
@@ -37,7 +38,7 @@ function UserPicker({
             : t("ORG_RESULTS", { n: options.length });
   return (
     <fieldset hidden={stale} disabled={stale}>
-      <legend className="h6">{t("ORG_USER")}</legend>
+      <legend className="h6">{legend}</legend>
       <Filter
         label={t("ORG_USER_SEARCH")}
         autoFocus={focusSearch}
@@ -185,6 +186,7 @@ export default function MembershipDialog({
         )}
         {!review && (
           <UserPicker
+            legend={t(create ? "ORG_INITIAL_USER" : "ORG_USER")}
             stale={stale}
             scope={scope}
             members={new Set(members.map((member) => member.id))}
