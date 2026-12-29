@@ -44,6 +44,25 @@ public class MobilePackArchiveTest {
         assertThrows(IllegalArgumentException.class, () -> MobilePackArtifacts.validateDetector(detector));
     }
 
+    @Test void lightnetRequiresAnExplicitlyDecodedOutput() throws Exception {
+        JSONObject detector = new JSONObject(Files.readString(config()));
+        MobilePackArtifacts.validateDetector(detector.put("architecture", "yolov8"));
+        detector.put("architecture", "lightnet-yolov2-decoded");
+        JSONObject spec = detector.getJSONObject("outputSpec").put("coordinateType", "normalized");
+        MobilePackArtifacts.validateDetector(detector);
+        spec.put("boxFormat", "xyxy");
+        assertThrows(IllegalArgumentException.class, () -> MobilePackArtifacts.validateDetector(detector));
+        spec.put("boxFormat", "cxcywh").put("coordinateType", "absolute");
+        assertThrows(IllegalArgumentException.class, () -> MobilePackArtifacts.validateDetector(detector));
+        spec.put("coordinateType", "normalized").put("layout", "grid");
+        assertThrows(IllegalArgumentException.class, () -> MobilePackArtifacts.validateDetector(detector));
+        spec.put("layout", "batch_attributes_detections");
+        for (String unsupported : List.of("lightnet", "yolov2", "densenet")) {
+            detector.put("architecture", unsupported);
+            assertThrows(IllegalArgumentException.class, () -> MobilePackArtifacts.validateDetector(detector));
+        }
+    }
+
     @Test void archiveUsesLittleEndianVectorsAndExactOffsetsAndPinnedDependencies() throws Exception {
         Path detector = Files.write(directory.resolve("detector.onnx"), new byte[] {1, 2, 3});
         List<MobilePackArchive.Individual> individuals = new ArrayList<>();

@@ -141,9 +141,17 @@ public final class MobilePackArtifacts {
             !"batch_attributes_detections".equals(config.getJSONObject("outputSpec").getString("layout")) ||
             config.getInt("inputChannels") != 3 || config.getJSONArray("classLabels").length() == 0)
             throw new IllegalArgumentException("Detector does not match the mobile YOLO contract");
-        if (!java.util.Arrays.asList("yolo11", "yolov8").contains(config.getString("architecture")))
-            throw new IllegalArgumentException("Unsupported mobile detector architecture");
+        String architecture = config.getString("architecture");
         JSONObject spec = config.getJSONObject("outputSpec");
+        if ("lightnet-yolov2-decoded".equals(architecture)) {
+            // The ONNX graph must decode its anchors and combine objectness with
+            // class confidence. Mobile has no decoder for raw YOLOv2 grid cells.
+            if (!"cxcywh".equals(spec.getString("boxFormat")) ||
+                !"normalized".equals(spec.getString("coordinateType")))
+                throw new IllegalArgumentException("Decoded Lightnet requires normalized center-format boxes");
+        } else if (!java.util.Arrays.asList("yolo11", "yolov8").contains(architecture)) {
+            throw new IllegalArgumentException("Unsupported mobile detector architecture");
+        }
         if (!java.util.Arrays.asList("xyxy", "xywh", "cxcywh").contains(spec.getString("boxFormat")) ||
             !java.util.Arrays.asList("normalized", "absolute").contains(spec.getString("coordinateType")) ||
             !java.util.Arrays.asList("RGB", "BGR").contains(config.getString("channelOrder")))

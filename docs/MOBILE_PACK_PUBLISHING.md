@@ -99,6 +99,17 @@ Merge `_mobile_packs` into the existing species object; do not replace its detec
 
 The detector configuration URL must contain the mobile detector JSON contract with `modelFile: "detector.onnx"`, supported YOLO layout, preprocessing, class labels, and postprocessing. Files are retrieved over permanent HTTPS URLs without redirects or query tokens, verified by SHA-256, cached by content, and bundled as `models/detector.onnx` and `config/detector.json`. This first implementation uses URLs; a server-local detector-file source is not implemented. Host the separately downloaded embedding model at the pack service's immutable `models/` asset origin.
 
+For Lightnet YOLOv2, first export an ONNX graph that decodes the anchors and
+multiplies each class probability by objectness. Set `architecture` to
+`lightnet-yolov2-decoded`, `outputFormat` to `yolo`, `outputSpec.layout` to
+`batch_attributes_detections`, `boxFormat` to `cxcywh` and `coordinateType`
+to `normalized`. The output shape must be `[1, 4 + number of labels, number of boxes]`.
+The exporter checks the JSON declaration and file hashes. Verify the actual
+graph output and compare phone crops against the server on non-square photos.
+The phone stretches the input, applies suppression across classes and does
+not run a separate server labeler. Use a gallery with a verified saved
+feature class. Raw Lightnet weights and raw YOLOv2 grids are unsupported.
+
 The model release owner must validate ONNX runtime compatibility, stretch-resize preprocessing, crop conventions, detector class mapping and real identification quality. Packs do not add support for arbitrary detector architectures or embedding dimensions. The first supported embedding contract is ONNX, 2152 dimensions, 440×440 input; GPU/TFLite registry variants are not yet included.
 
 ## Workflow
