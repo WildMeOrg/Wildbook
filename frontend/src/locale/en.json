@@ -933,7 +933,7 @@
   "MOBILE_PACK_CHANGED": "Mobile pack settings changed. Nothing was published. Review the updated choices before confirming again.",
   "MOBILE_PACK_DETECTOR_ERROR": "Wildbook could not retrieve or verify the detector model. Check mobileDetector.downloadUrl, mobileDetector.sha256 and mobileDetector.sizeBytes in IA.json.",
   "MOBILE_PACK_CONFIG_ERROR": "Wildbook could not retrieve or verify detector.json. Check mobileDetector.configUrl and mobileDetector.configSha256 in IA.json.",
-  "MOBILE_PACK_YOLO_ERROR": "The file at mobileDetector.configUrl must contain a supported YOLO11 or YOLOv8 configuration for the mobile app.",
+  "MOBILE_PACK_YOLO_ERROR": "Check the detector JSON at mobileDetector.configUrl. The supported architectures are yolo11, yolov8 and lightnet-yolov2-decoded. Lightnet requires decoded, normalized center coordinates, width and height.",
   "MOBILE_PACK_MODEL_ERROR": "The embedding model is unavailable or has the wrong size. Check embeddingModel.downloadUrl and embeddingModel.sizeBytes in IA.json.",
   "MOBILE_PACK_NAME": "Pack name",
   "MOBILE_PACK_PIPELINE": "Species and body region",

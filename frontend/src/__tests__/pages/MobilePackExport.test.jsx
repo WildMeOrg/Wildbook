@@ -153,14 +153,17 @@ it("requires a fresh acknowledgement and removes a previous QR when the next att
   expect(screen.queryByRole("img")).toBeNull();
 });
 
-it("displays the failed artifact without showing a QR code or a server detail", async () => {
+it.each([
+  ["detectorConfig", messages.MOBILE_PACK_CONFIG_ERROR],
+  ["detectorJson", messages.MOBILE_PACK_YOLO_ERROR],
+])("displays the %s error without a QR code or private details", async (artifact, message) => {
   global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
     .mockImplementationOnce(() => response({ jobId: "job-one", packId: "pk-one" }))
     .mockImplementationOnce(() => response({ jobId: "job-one", status: "failed",
-      failedArtifact: "detectorConfig", message: "private detail" }));
+      failedArtifact: artifact, message: "private detail" }));
   renderExport();
   await publish();
-  expect(await screen.findByText(messages.MOBILE_PACK_CONFIG_ERROR, {}, { timeout: 3000 })).toBeVisible();
+  expect(await screen.findByText(message, {}, { timeout: 3000 })).toBeVisible();
   expect(screen.queryByText("private detail")).toBeNull();
   expect(screen.queryByRole("img")).toBeNull();
 });

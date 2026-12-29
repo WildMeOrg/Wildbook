@@ -104,6 +104,19 @@ multiplies each class probability by objectness. Set `architecture` to
 `lightnet-yolov2-decoded`, `outputFormat` to `yolo`, `outputSpec.layout` to
 `batch_attributes_detections`, `boxFormat` to `cxcywh` and `coordinateType`
 to `normalized`. The output shape must be `[1, 4 + number of labels, number of boxes]`.
+Provide exactly one entry in `classLabels` per score row in output order.
+When several source classes share one label, reduce their scores in the
+graph to a single row (objectness times the largest class probability).
+
+For example, a site can use `_save_as` to store both `giraffe_masai` and
+`giraffe_reticulated` as `giraffe_whole`. Use the saved class as the pack's
+`featureClass`. A detector with one score row may use `classLabels: ["giraffe"]`.
+The phone searches that pack's gallery for every retained detection. It
+does not read `_save_as` or require the box label to equal `featureClass`.
+Keep unrelated species and incompatible body regions out of the detector
+output. Check the local annotation classes even if another site uses the
+same model.
+
 The exporter checks the JSON declaration and file hashes. Verify the actual
 graph output and compare phone crops against the server on non-square photos.
 The phone stretches the input, applies suppression across classes and does

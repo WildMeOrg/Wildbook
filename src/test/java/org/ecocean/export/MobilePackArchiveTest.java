@@ -50,9 +50,15 @@ public class MobilePackArchiveTest {
         detector.put("architecture", "lightnet-yolov2-decoded");
         JSONObject spec = detector.getJSONObject("outputSpec").put("coordinateType", "normalized");
         MobilePackArtifacts.validateDetector(detector);
-        spec.put("boxFormat", "xyxy");
-        assertThrows(IllegalArgumentException.class, () -> MobilePackArtifacts.validateDetector(detector));
-        spec.put("boxFormat", "cxcywh").put("coordinateType", "absolute");
+        for (String wrongBox : List.of("xyxy", "xywh")) {
+            spec.put("boxFormat", wrongBox);
+            assertThrows(IllegalArgumentException.class, () -> MobilePackArtifacts.validateDetector(detector));
+        }
+        spec.remove("boxFormat");
+        assertThrows(JSONException.class, () -> MobilePackArtifacts.validateDetector(detector));
+        spec.put("boxFormat", "cxcywh").remove("coordinateType");
+        assertThrows(JSONException.class, () -> MobilePackArtifacts.validateDetector(detector));
+        spec.put("coordinateType", "absolute");
         assertThrows(IllegalArgumentException.class, () -> MobilePackArtifacts.validateDetector(detector));
         spec.put("coordinateType", "normalized").put("layout", "grid");
         assertThrows(IllegalArgumentException.class, () -> MobilePackArtifacts.validateDetector(detector));
