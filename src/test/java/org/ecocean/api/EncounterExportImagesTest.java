@@ -399,6 +399,8 @@ import static org.mockito.Mockito.when;
 
         EncounterAnnotationExportFile file = new EncounterAnnotationExportFile(mockRequest,
             myShepherd);
+        assertTrue(file.getName().matches(
+            "AnnotnExp_test_researcher_\\d{4}-\\d{2}-\\d{2}\\.csv"), file.getName());
         Path outputFilePath = tempPath.resolve(file.getName());
         try {
             System.out.println("Wrote: " + outputFilePath);

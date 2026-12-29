@@ -51,7 +51,7 @@ public class EncounterAnnotationExportFile {
         String formattedDate = fmt.print(timeNow);
 
         // set up the files
-        this.name = "AnnotnExp_" + formattedDate + ".csv";
+        this.name = "AnnotnExp_" + request.getRemoteUser() + "_" + formattedDate + ".csv";
     }
 
     public String getName() { return name; }
