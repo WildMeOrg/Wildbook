@@ -449,7 +449,6 @@ public class Shepherd {
      * @see Encounter
      */
     public void throwAwayEncounter(Encounter enc) {
-        enc.opensearchUnindexQuiet();
         pm.deletePersistent(enc);
     }
 
@@ -487,7 +486,6 @@ public class Shepherd {
     }
 
     public void throwAwayOccurrence(Occurrence occ) {
-        occ.opensearchUnindexQuiet();
         pm.deletePersistent(occ);
     }
 
@@ -503,7 +501,6 @@ public class Shepherd {
      */
     public void throwAwayMarkedIndividual(MarkedIndividual bye_bye_sharky) {
         throwAwayScheduledIndividualMergesFor(bye_bye_sharky);
-        bye_bye_sharky.opensearchUnindexQuiet();
         pm.deletePersistent(bye_bye_sharky);
     }
 

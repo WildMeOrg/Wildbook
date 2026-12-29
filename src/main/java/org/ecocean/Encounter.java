@@ -5342,10 +5342,9 @@ public class Encounter extends Base implements java.io.Serializable {
             // adding annots is done through legacy servlet
             if ("remove".equals(op) && (value instanceof Annotation)) {
                 // enc.removeAnnotation and deletePersistent (from db/shepherd) done in EncounterPatchValidator
-                // so we only need to clean up some loose ends here
+                // which also unindexes it once the transaction commits
                 Annotation goneAnnot = (Annotation)value;
                 goneAnnot.setSkipAutoIndexing(true);
-                goneAnnot.opensearchUnindexQuiet();
             }
             break;
         // these we really only want to append to (i think??)
