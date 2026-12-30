@@ -5,7 +5,7 @@ import { BulkImportSetLocation } from "../../../pages/BulkImport/BulkImportSetLo
 import BulkImportStore from "../../../pages/BulkImport/BulkImportStore";
 import { client } from "../../../api/client";
 import { useSiteSettings } from "../../../SiteSettingsContext";
-import { PRODUCTION_SYNONYMS } from "../../../__fixtures__/productionSynonyms";
+import PRODUCTION_SYNONYMS from "../../../__fixtures__/productionSynonyms.json";
 import { renderWithProviders } from "../../../utils/utils";
 import { uploadCsv } from "../../../__fixtures__/bulkImportUpload";
 

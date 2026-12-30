@@ -161,6 +161,7 @@
     "FILTER_VERBATIM_LOCATION_DESC": "Enter an exact or partial search",
     "FILTER_COUNTRY": "Country",
     "FILTER_LOCATION_ID": "Location ID",
+    "FILTER_NO_LOCATION_ID": "Include only encounters with no assigned Location ID",
     "FILTER_DATE": "Date",
     "FILTER_DATE_DESC": "Use the fields below to limit the timeframe of your search",
     "FILTER_SIGHTING_DATE": "Sighting Date",
