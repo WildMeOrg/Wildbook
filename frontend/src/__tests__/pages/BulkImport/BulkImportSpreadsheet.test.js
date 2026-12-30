@@ -717,50 +717,105 @@ describe("group keys and photo display mode (real parser)", () => {
     };
   };
 
-  test("a canceled read never replaces the sheet that followed it", async () => {
+  const selectSheet = (name) => {
+    const csv = `${BASE},${A0}\n,2020,Megaptera,novaeangliae,L1,b.jpg\n`;
+    fireEvent.change(screen.getByTestId("spreadsheet-input"), {
+      target: { files: [new File([csv], name)] },
+    });
+  };
+
+  test("an unreadable file leaves the images in place and allows a retry", async () => {
     const store = groupStore();
-    const readA = holdFirstRead();
+    store._uploadedImages = ["b.jpg"];
+    const read = holdFirstRead();
+    const alert = jest.spyOn(window, "alert").mockImplementation(() => {});
     try {
-      const view = renderWithProviders(<BulkImportSpreadsheet store={store} />);
-      const rowsA = Array.from(
-        { length: 12 },
-        (_, i) => `,2020,Megaptera,novaeangliae,L1,a${i}.jpg\n`,
-      ).join("");
-      fireEvent.change(screen.getByTestId("spreadsheet-input"), {
-        target: {
-          files: [new File([`${BASE},${A0}\n${rowsA}`], "a.csv")],
-        },
-      });
-      expect(readA.held.length).toBe(1);
-      // while sheet A is read, Close is shown; the user closes it and uploads sheet B
-      fireEvent.click(document.getElementById("close-button"));
-      fireEvent.change(screen.getByTestId("spreadsheet-input"), {
-        target: {
-          files: [
-            new File(
-              [`${BASE},${A0}\n,2020,Megaptera,novaeangliae,L1,b.jpg\n`],
-              "b.csv",
-            ),
-          ],
-        },
-      });
-      await waitFor(
-        () => {
-          expect(store.spreadsheetUploadProgress).toBe(100);
-          expect(store.rawData.length).toBe(1);
-        },
-        { timeout: 5000 },
+      renderWithProviders(<BulkImportSpreadsheet store={store} />);
+      selectSheet("sheet.csv");
+      fireEvent(read.held[0].reader, new ProgressEvent("error"));
+      expect(alert).toHaveBeenCalledWith(
+        "Could not read the spreadsheet. Check that the file is accessible and try again.",
       );
-      // sheet A's read now finishes, its callbacks included
-      await readA.release();
-      expect(store.spreadsheetFileName).toBe("b.csv");
-      expect(store.rawData.map((r) => r[A0])).toEqual(["b.jpg"]);
-      expect(store.spreadsheetData.map((r) => r[A0])).toEqual(["b.jpg"]);
-      view.unmount();
+      expect(store.spreadsheetFileName).toBe("");
+      expect(store.spreadsheetUploadProgress).toBe(0);
+      expect(store.uploadedImages).toEqual(["b.jpg"]);
+      expect(screen.getByRole("button", { name: "NEXT" })).toBeDisabled();
+
+      selectSheet("sheet.csv");
+      await waitFor(() => expect(store.spreadsheetUploadProgress).toBe(100));
+      expect(store.rawData.map((row) => row[A0])).toEqual(["b.jpg"]);
     } finally {
-      readA.restore();
+      read.restore();
+      alert.mockRestore();
     }
   });
+
+  test("a parser exception returns to the file picker with no rows", async () => {
+    const store = groupStore();
+    const alert = jest.spyOn(window, "alert").mockImplementation(() => {});
+    try {
+      renderWithProviders(<BulkImportSpreadsheet store={store} />);
+      XLSX.read.mockImplementationOnce(() => {
+        throw new Error("Invalid workbook");
+      });
+      selectSheet("broken.csv");
+      await waitFor(() =>
+        expect(alert).toHaveBeenCalledWith(
+          "Error processing file: Invalid workbook",
+        ),
+      );
+      expect(screen.getByTestId("spreadsheet-input")).toBeInTheDocument();
+      expect(store.spreadsheetFileName).toBe("");
+      expect(store.spreadsheetUploadProgress).toBe(0);
+      expect(store.rawData).toEqual([]);
+      expect(store.rawColumns).toEqual([]);
+      expect(screen.getByRole("button", { name: "NEXT" })).toBeDisabled();
+    } finally {
+      alert.mockRestore();
+    }
+  });
+
+  test.each(["load", "error"])(
+    "a late %s from a canceled read leaves the replacement sheet intact",
+    async (outcome) => {
+      const alert = jest.spyOn(window, "alert").mockImplementation(() => {});
+      alert.mockClear();
+      const store = groupStore();
+      const readA = holdFirstRead();
+      try {
+        const view = renderWithProviders(<BulkImportSpreadsheet store={store} />);
+        const rowsA = Array.from(
+          { length: 12 },
+          (_, i) => `,2020,Megaptera,novaeangliae,L1,a${i}.jpg\n`,
+        ).join("");
+        fireEvent.change(screen.getByTestId("spreadsheet-input"), {
+          target: {
+            files: [new File([`${BASE},${A0}\n${rowsA}`], "a.csv")],
+          },
+        });
+        expect(readA.held.length).toBe(1);
+        // while sheet A is read, Close is shown; the user closes it and uploads sheet B
+        fireEvent.click(document.getElementById("close-button"));
+        selectSheet("b.csv");
+        await waitFor(() => expect(store.spreadsheetUploadProgress).toBe(100), {
+          timeout: 5000,
+        });
+        if (outcome === "error") {
+          fireEvent(readA.held[0].reader, new ProgressEvent("error"));
+        } else {
+          await readA.release();
+        }
+        expect(alert).not.toHaveBeenCalled();
+        expect(store.spreadsheetFileName).toBe("b.csv");
+        expect(store.rawData.map((r) => r[A0])).toEqual(["b.jpg"]);
+        expect(store.spreadsheetData.map((r) => r[A0])).toEqual(["b.jpg"]);
+        view.unmount();
+      } finally {
+        readA.restore();
+        alert.mockRestore();
+      }
+    },
+  );
 
   test("an autosave while the sheet is read saves no rows; the read publishes rows and 100% together", async () => {
     const store = groupStore();
