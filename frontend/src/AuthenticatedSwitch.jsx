@@ -45,10 +45,10 @@ export default function AuthenticatedSwitch({
   showHowToPhotograph,
   siteSettingsLoading,
 }) {
-  const { data: currentUser } = useGetMe();
-  const username = currentUser?.username;
+  const { data } = useGetMe();
+  const username = data?.username;
   const avatar =
-    currentUser?.imageURL || `${process.env.PUBLIC_URL}/images/Avatar.png`;
+    data?.imageURL || `${process.env.PUBLIC_URL}/images/Avatar.png`;
   const [header, setHeader] = React.useState(true);
 
   return (
@@ -105,7 +105,7 @@ export default function AuthenticatedSwitch({
             <Route path="/home" element={<Home />} />
             <Route
               path="/report"
-              element={<ReportEncounter currentUser={currentUser} />}
+              element={<ReportEncounter currentUser={data} />}
             />
             <Route path="/reportConfirm" element={<ReportConfirm />} />
             <Route path="/encounter" element={<Encounter />} />
