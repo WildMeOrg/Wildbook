@@ -6,6 +6,9 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -59,6 +62,53 @@ class MobilePackPublisherTest {
         Exception failure = publishAgainst(500);
         assertTrue(failure instanceof IOException, failure.toString());
         assertEquals("Pack registry returned HTTP 500", failure.getMessage());
+    }
+
+    @Test void lookupAndUpdatesUseDedicatedAuthenticatedRoutes() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String site = "https://wildbook.example";
+        JSONObject match = new JSONObject().put("packId", "pk-one").put("code", "ABCD2345")
+            .put("displayName", "Horses").put("species", "horse").put("featureClass", "horse+face")
+            .put("revision", 2).put("uploadUrl", "private");
+        AtomicReference<String> auth = new AtomicReference<>();
+        AtomicReference<JSONObject> sent = new AtomicReference<>();
+        server.createContext("/api/v1/publications/lookup", exchange -> {
+            auth.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            sent.set(new JSONObject(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
+            byte[] body = new JSONObject().put("instanceUrl", site).put("packs", new JSONArray().put(match))
+                .toString().getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/api/v1/publications/update", exchange -> {
+            sent.set(new JSONObject(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
+            exchange.sendResponseHeaders(409, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            MobilePackPublisher publisher = new MobilePackPublisher(
+                "http://127.0.0.1:" + server.getAddress().getPort(), "secret");
+            for (String prefix : new String[] { "pk-o", "ab", "abcd-2345" }) {
+                JSONObject result = publisher.lookup(site, prefix).getJSONObject(0);
+                assertEquals("Bearer secret", auth.get());
+                assertEquals(prefix, sent.get().getString("prefix"));
+                assertEquals(site, sent.get().getString("instanceUrl"));
+                assertEquals("pk-one", result.getString("packId"));
+                assertFalse(result.has("uploadUrl"));
+            }
+            assertThrows(IOException.class, () -> publisher.lookup("https://other.example", "pk-"));
+            assertThrows(IllegalArgumentException.class, () -> publisher.lookup(site, "../pk-one"));
+            assertFalse(MobilePackPublisher.validTarget("pk-one", "ABCD2345", "2"));
+            assertFalse(MobilePackPublisher.validTarget("pk-one", "ABCD2345", true));
+            JSONObject update = descriptor().put("expectedRevision", 2).put("expectedCode", "ABCD2345");
+            IllegalArgumentException conflict = assertThrows(IllegalArgumentException.class,
+                () -> publisher.publish(update, directory.resolve("unused")));
+            assertTrue(conflict.getMessage().contains("Find it again"));
+            assertEquals(2, sent.get().getInt("expectedRevision"));
+            assertEquals("ABCD2345", sent.get().getString("expectedCode"));
+        } finally { server.stop(0); }
     }
 
     @Test void sha256HelpersUseCommonsCodec() throws Exception {

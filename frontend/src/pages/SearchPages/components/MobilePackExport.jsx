@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Alert, Button, Card, Form, Spinner } from "react-bootstrap";
 import { FormattedMessage, useIntl } from "react-intl";
+import Select from "react-select";
 
 const setupMessages = {
   mobilePackInstanceUrl: "MOBILE_PACK_SETUP_URL",
@@ -21,6 +22,109 @@ const artifactMessages = {
 // Session expiry can result in a redirect to the login page instead of a 401.
 const accessDenied = (response) => response.status === 401 || response.status === 403 ||
   (response.redirected && !response.headers?.get("Content-Type")?.includes("application/json"));
+
+const request = (body, signal) => fetch("/api/v3/mobile-packs", {
+  method: "POST",
+  headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+  body: JSON.stringify(body),
+  signal,
+});
+
+const compatible = (profile, pack) =>
+  profile?.species === pack.species && profile?.featureClass === pack.featureClass;
+
+function PackLookup({ target, onSelect, setConfiguration, disabled }) {
+  const intl = useIntl();
+  const [input, setInput] = useState("");
+  const [result, setResult] = useState(null);
+  const [retry, setRetry] = useState(0);
+  // All published pack IDs start with pk-. Offer the site's first page before typing.
+  const prefix = input.trim() || (target ? "" : "pk-");
+  const canSearch = /^(?:pk-[a-z0-9_-]{0,37}|[A-HJ-NP-Z2-9]{2,8}|[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{0,4})$/i.test(prefix);
+
+  useEffect(() => {
+    if (!canSearch || disabled) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const response = await request({ action: "lookup", prefix }, controller.signal);
+        if (controller.signal.aborted) return;
+        if (accessDenied(response)) {
+          setConfiguration(null);
+          return;
+        }
+        if (!response.ok) throw new Error();
+        const { packs } = await response.json();
+        if (!Array.isArray(packs)) throw new Error();
+        if (!controller.signal.aborted) setResult({ prefix, packs });
+      } catch {
+        if (!controller.signal.aborted) setResult({ prefix, failed: true });
+      }
+    }, 300);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [prefix, canSearch, disabled, retry, setConfiguration]);
+
+  const current = result?.prefix === prefix ? result : null;
+  const noOptions = prefix.length < 2 ? "MOBILE_PACK_LOOKUP_HINT"
+    : current?.failed ? "MOBILE_PACK_LOOKUP_ERROR" : "MOBILE_PACK_NO_MATCH";
+  return (
+    <Form.Group controlId="mobile-pack-lookup" className="mb-3">
+      <Form.Label><FormattedMessage id="MOBILE_PACK_LOOKUP" /></Form.Label>
+      <Select
+        inputId="mobile-pack-lookup"
+        value={target}
+        options={current?.packs ?? []}
+        inputValue={input}
+        onInputChange={(value, { action }) => {
+          if (action !== "input-change") return;
+          if ((value.trim() || "pk-") !== prefix) setResult(null);
+          if (target) onSelect(null);
+          setInput(value);
+        }}
+        onChange={(pack) => {
+          // Backspace/Delete can emit a clear event even when there is no selection.
+          if (!pack && !target) return;
+          setInput("");
+          setResult(null);
+          onSelect(pack);
+        }}
+        getOptionValue={(pack) => pack.packId}
+        getOptionLabel={(pack) => `${pack.displayName} · ${pack.species} · ${pack.featureClass} · ${pack.code}`}
+        formatOptionLabel={(pack, { context }) => context === "value" ? pack.displayName : (
+          <>
+            <div className="fw-semibold">{pack.displayName}</div>
+            <div className="small">{pack.code} · {pack.species} · {pack.featureClass}</div>
+          </>
+        )}
+        filterOption={null}
+        isLoading={canSearch && !current}
+        loadingMessage={() => intl.formatMessage({ id: "LOADING" })}
+        noOptionsMessage={() => intl.formatMessage({ id: noOptions })}
+        placeholder={intl.formatMessage({ id: "MOBILE_PACK_LOOKUP_PLACEHOLDER" })}
+        isDisabled={disabled}
+        isClearable
+        tabSelectsValue={false}
+        className="text-break"
+      />
+      {current?.failed && (
+        <div role="alert" className="text-danger mt-2">
+          <FormattedMessage id="MOBILE_PACK_LOOKUP_ERROR" />{" "}
+          <Button size="sm" variant="link" onClick={() => { setResult(null); setRetry(retry + 1); }}>
+            <FormattedMessage id="RETRY" />
+          </Button>
+        </div>
+      )}
+      {current?.packs?.length === 10 && (
+        <div className="form-text"><FormattedMessage id="MOBILE_PACK_REFINE" /></div>
+      )}
+      {target && (
+        <div className="mt-2 text-break" role="status">
+          <FormattedMessage id="MOBILE_PACK_REPLACE" values={{ name: target.displayName, code: target.code }} />
+        </div>
+      )}
+    </Form.Group>
+  );
+}
 
 function ProfileHelp({ configuration }) {
   const { profiles, unavailableProfiles = [], missingTaxonomies = [] } = configuration;
@@ -63,23 +167,33 @@ function ProfileHelp({ configuration }) {
   );
 }
 
-export default function MobilePackExport({ searchQueryId }) {
-  const intl = useIntl();
+// Share one capability check between the section and its navigation link.
+export function useMobilePackConfiguration() {
   const [configuration, setConfiguration] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/v3/mobile-packs", { signal: controller.signal })
+      .then((response) => response.ok && !accessDenied(response) ? response.json() : null)
+      .then((result) => {
+        if (!controller.signal.aborted) setConfiguration(result);
+      }).catch(() => {});
+    return () => controller.abort();
+  }, []);
+  // Only admins receive either an enabled publisher or specific setup issues.
+  const visible = configuration?.enabled === true || configuration?.setupIssues?.length > 0;
+  return [visible ? configuration : null, setConfiguration];
+}
+
+export default function MobilePackExport({ searchQueryId, configuration, setConfiguration }) {
+  const intl = useIntl();
   const [displayName, setDisplayName] = useState("");
   const [profileIndex, setProfileIndex] = useState("");
-  const [packId, setPackId] = useState("");
+  const [updating, setUpdating] = useState(false);
+  const [target, setTarget] = useState(null);
   const [confirmed, setConfirmed] = useState(false);
   const [job, setJob] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch("/api/v3/mobile-packs", { signal: controller.signal })
-      .then((response) => response.ok ? response.json() : null)
-      .then(setConfiguration).catch(() => {});
-    return () => controller.abort();
-  }, []);
   useEffect(() => {
     if (!job?.jobId || ["ready", "failed"].includes(job.status)) return;
     let stopped = false;
@@ -102,12 +216,10 @@ export default function MobilePackExport({ searchQueryId }) {
     };
     timer = setTimeout(poll, 1000);
     return () => { stopped = true; clearTimeout(timer); controller.abort(); };
-  }, [job?.jobId, job?.status]);
-  // A denied request or a legacy disabled response does not identify the viewer as an admin.
-  if (!configuration?.enabled && !configuration?.setupIssues?.length) return null;
+  }, [job?.jobId, job?.status, setConfiguration]);
   const notice = error && <Alert variant="danger" className="mt-2"><FormattedMessage id={error} /></Alert>;
   if (!configuration.enabled || !configuration.profiles?.length) {
-    return <Card className="mb-3 text-break"><Card.Body>
+    return <Card className="shadow-sm text-break"><Card.Body>
       {notice}
       {configuration.setupIssues?.length ? (
         <details open={configuration.setupIssues.length === 1}>
@@ -129,23 +241,34 @@ export default function MobilePackExport({ searchQueryId }) {
       )}
     </Card.Body></Card>;
   }
-  const publishing = job && !["ready", "failed"].includes(job.status);
+  const publishing = busy || Boolean(job && !["ready", "failed"].includes(job.status));
   // The selected profile is sent as taxonomy + feature class so the worker can refuse a mismatched search.
   const profile = profileIndex === "" ? null : configuration.profiles[Number(profileIndex)];
   const chooseProfile = (index) => {
-    if (profileIndex !== "") setPackId("");
     setProfileIndex(index);
     setConfirmed(false);
     setJob(null);
     setError("");
   };
+  const selectPack = (pack) => {
+    setTarget(pack);
+    setDisplayName(pack?.displayName ?? "");
+    const matches = pack ? configuration.profiles.filter((choice) => compatible(choice, pack)) : [];
+    chooseProfile(matches.length === 1 ? String(configuration.profiles.indexOf(matches[0])) : "");
+  };
+  const changeMode = (update) => {
+    setUpdating(update);
+    selectPack(null);
+  };
+  const readyToPublish = !publishing && confirmed && displayName.trim() && profile &&
+    (!updating || (target && compatible(profile, target)));
   const publish = async () => {
+    if (!readyToPublish) return;
     setBusy(true); setError(""); setJob(null); setConfirmed(false);
     try {
-      const response = await fetch("/api/v3/mobile-packs", {
-        method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
-        body: JSON.stringify({ searchQueryId, displayName, taxonomy: profile.taxonomy, featureClass: profile.featureClass, confirmPublic: confirmed,
-          ...(packId.trim() ? { packId: packId.trim() } : {}) }),
+      const response = await request({
+        searchQueryId, displayName, taxonomy: profile.taxonomy, featureClass: profile.featureClass, confirmPublic: confirmed,
+        ...(updating ? { packId: target.packId, expectedCode: target.code, expectedRevision: target.revision } : {}),
       });
       if (accessDenied(response)) {
         setConfiguration(null);
@@ -154,6 +277,7 @@ export default function MobilePackExport({ searchQueryId }) {
       if (response.status === 422 || response.status === 503) {
         const updated = await response.json();
         if (typeof updated.enabled === "boolean") {
+          setTarget(null);
           chooseProfile("");
           setConfiguration(updated);
           setError("MOBILE_PACK_CHANGED");
@@ -162,45 +286,102 @@ export default function MobilePackExport({ searchQueryId }) {
       }
       if (!response.ok) throw new Error("publication failed");
       const result = await response.json();
-      setPackId(result.packId);
       setJob({ ...result, status: "queued" });
     } catch { setError("MOBILE_PACK_ERROR"); }
     finally { setBusy(false); }
   };
-  return <Card className="shadow-sm mb-3"><Card.Body>
-    <Card.Title><FormattedMessage id="MOBILE_PACK_TITLE" /></Card.Title>
-    <Form.Group controlId="mobile-pack-name" className="mb-2"><Form.Label><FormattedMessage id="MOBILE_PACK_NAME" /></Form.Label>
-      <Form.Control value={displayName} maxLength={200} onChange={(event) => setDisplayName(event.target.value)} disabled={busy || publishing} />
-    </Form.Group>
-    <Form.Group controlId="mobile-pack-profile" className="mb-2"><Form.Label><FormattedMessage id="MOBILE_PACK_PIPELINE" /></Form.Label>
-      <Form.Select className="text-truncate" title={profile?.label} value={profileIndex} disabled={busy || publishing}
-        onChange={(event) => chooseProfile(event.target.value)}>
-        <option value="">{intl.formatMessage({ id: "MOBILE_PACK_SELECT" })}</option>
-        {configuration.profiles.map((choice, index) => <option key={choice.label} value={index}>{choice.label}</option>)}
-      </Form.Select>
-      <ProfileHelp configuration={configuration} />
-    </Form.Group>
-    <Form.Group controlId="mobile-pack-id" className="mb-2"><Form.Label><FormattedMessage id="MOBILE_PACK_ID" /></Form.Label>
-      <Form.Control value={packId} maxLength={40} onChange={(event) => setPackId(event.target.value)} disabled={busy || publishing} />
-    </Form.Group>
-    {profile && <div className="d-md-none fw-semibold text-break mb-1">{profile.label}</div>}
-    <Form.Check id="mobile-pack-confirm" className="mb-3" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)}
-      label={intl.formatMessage({ id: "MOBILE_PACK_PUBLIC_CONFIRM" })} disabled={busy || publishing} />
-    <Button onClick={publish} disabled={busy || publishing || !confirmed || !displayName.trim() || !profile}>
-      {(busy || publishing) && <Spinner size="sm" className="me-2" />}
-      <FormattedMessage id="MOBILE_PACK_PUBLISH" />
-    </Button>
-    {notice}
-    {job?.status === "failed" && <Alert variant="danger" className="mt-2 text-break">
-      {artifactMessages[job.failedArtifact]
-        ? <FormattedMessage id={artifactMessages[job.failedArtifact]} />
-        : job.message || <FormattedMessage id="MOBILE_PACK_ERROR" />}
-    </Alert>}
-    {job?.status === "ready" && <Alert variant="success" className="mt-2">
-      <FormattedMessage id="MOBILE_PACK_READY" /> {job.publication.code}
-      <p><a href={job.publication.url} target="_blank" rel="noreferrer">{job.publication.url}</a></p>
-      <img src={job.publication.qrUrl} width="180" height="180" alt={intl.formatMessage({ id: "MOBILE_PACK_QR" })} />
-      <p><FormattedMessage id="MOBILE_PACK_SKIPPED" values={{ count: job.skippedCount }} /></p>
-    </Alert>}
-  </Card.Body></Card>;
+
+  if (job?.status === "ready") {
+    const { publication } = job;
+    const updateThisPack = () => {
+      setUpdating(true);
+      selectPack({
+        packId: job.packId, code: publication.code, revision: publication.revision,
+        displayName, species: profile.species, featureClass: profile.featureClass,
+      });
+    };
+    return (
+      <Card className="shadow-sm"><Card.Body>
+        <Alert variant="success" className="text-break">
+          <h6><FormattedMessage id="MOBILE_PACK_READY" /> · {displayName}</h6>
+          <div><FormattedMessage id="MOBILE_PACK_CODE" /></div>
+          <div className="fs-5 fw-semibold font-monospace user-select-all">{publication.code}</div>
+          <a href={publication.url} target="_blank" rel="noreferrer">{publication.url}</a>
+          <img className="d-block img-fluid my-2" src={publication.qrUrl} width="180" height="180"
+            alt={intl.formatMessage({ id: "MOBILE_PACK_QR" })} />
+          <details className="mb-2">
+            <summary><FormattedMessage id="MOBILE_PACK_ID" /></summary>
+            <div className="font-monospace user-select-all">{job.packId}</div>
+          </details>
+          <FormattedMessage id="MOBILE_PACK_SKIPPED" values={{ count: job.skippedCount }} />
+        </Alert>
+        <div className="d-flex flex-wrap gap-2">
+          <Button variant="outline-primary" onClick={updateThisPack}>
+            <FormattedMessage id="MOBILE_PACK_UPDATE_THIS" />
+          </Button>
+          <Button variant="outline-primary" onClick={() => changeMode(false)}>
+            <FormattedMessage id="MOBILE_PACK_NEW" />
+          </Button>
+        </div>
+      </Card.Body></Card>
+    );
+  }
+
+  const noProfile = target && !configuration.profiles.some((choice) => compatible(choice, target));
+  return (
+    <Card className="shadow-sm"><Card.Body>
+      <fieldset disabled={publishing} className="mb-3">
+        <legend className="h6 mb-2"><FormattedMessage id="MOBILE_PACK_TITLE" /></legend>
+        <Form.Check inline type="radio" name="mobile-pack-mode" id="mobile-pack-new"
+          checked={!updating} onChange={() => changeMode(false)}
+          label={intl.formatMessage({ id: "MOBILE_PACK_NEW" })} />
+        <Form.Check inline type="radio" name="mobile-pack-mode" id="mobile-pack-update"
+          checked={updating} onChange={() => changeMode(true)}
+          label={intl.formatMessage({ id: "MOBILE_PACK_EXISTING" })} />
+      </fieldset>
+      {updating && (
+        <PackLookup target={target} onSelect={selectPack} setConfiguration={setConfiguration} disabled={publishing} />
+      )}
+      {noProfile && (
+        <Alert variant="warning" className="text-break">
+          <FormattedMessage id="MOBILE_PACK_LOOKUP_PROFILE" values={{ species: target.species, feature: target.featureClass }} />
+        </Alert>
+      )}
+      {(!updating || (target && !noProfile)) && (
+        <>
+          <Form.Group controlId="mobile-pack-name" className="mb-3">
+            <Form.Label><FormattedMessage id="MOBILE_PACK_NAME" /></Form.Label>
+            <Form.Control value={displayName} maxLength={200} disabled={publishing}
+              onChange={(event) => setDisplayName(event.target.value)} />
+          </Form.Group>
+          <Form.Group controlId="mobile-pack-profile" className="mb-3">
+            <Form.Label><FormattedMessage id="MOBILE_PACK_PIPELINE" /></Form.Label>
+            <Form.Select className="text-truncate" title={profile?.label} value={profileIndex} disabled={publishing}
+              onChange={(event) => chooseProfile(event.target.value)}>
+              <option value="">{intl.formatMessage({ id: "MOBILE_PACK_SELECT" })}</option>
+              {configuration.profiles.map((choice, index) =>
+                (!target || compatible(choice, target)) &&
+                  <option key={choice.label} value={index}>{choice.label}</option>
+              )}
+            </Form.Select>
+            {profile && <div className="d-lg-none text-break mt-1">{profile.label}</div>}
+            <ProfileHelp configuration={configuration} />
+          </Form.Group>
+          <Form.Check id="mobile-pack-confirm" className="mb-3" checked={confirmed}
+            onChange={(event) => setConfirmed(event.target.checked)} disabled={publishing}
+            label={intl.formatMessage({ id: "MOBILE_PACK_PUBLIC_CONFIRM" })} />
+          <Button onClick={publish} disabled={!readyToPublish}>
+            {publishing && <Spinner size="sm" className="me-2" />}
+            <FormattedMessage id={updating ? "MOBILE_PACK_UPDATE" : "MOBILE_PACK_PUBLISH"} />
+          </Button>
+        </>
+      )}
+      {notice}
+      {job?.status === "failed" && <Alert variant="danger" className="mt-2 text-break">
+        {artifactMessages[job.failedArtifact]
+          ? <FormattedMessage id={artifactMessages[job.failedArtifact]} />
+          : job.message || <FormattedMessage id="MOBILE_PACK_ERROR" />}
+      </Alert>}
+    </Card.Body></Card>
+  );
 }

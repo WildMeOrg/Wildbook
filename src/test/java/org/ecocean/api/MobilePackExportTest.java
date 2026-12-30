@@ -15,6 +15,7 @@ import org.ecocean.Taxonomy;
 import org.ecocean.User;
 import org.ecocean.export.MobilePackArchiveTest;
 import org.ecocean.export.MobilePackJobs;
+import org.ecocean.export.MobilePackPublisher;
 import org.ecocean.servlet.ServletUtilities;
 import org.ecocean.shepherd.core.Shepherd;
 import org.json.JSONArray;
@@ -46,6 +47,7 @@ class MobilePackExportTest {
         JSONArray profiles = choices.getJSONArray("profiles");
         assertEquals(1, profiles.length());
         JSONObject profile = profiles.getJSONObject(0);
+        assertEquals("giraffe", profile.getString("species"));
         assertEquals("Giraffa giraffa giraffa — giraffe_whole", profile.getString("label"));
         assertEquals("giraffe", ia.getMobilePackConfiguration(new Taxonomy(profile.getString("taxonomy")),
             profile.getString("featureClass")).species());
@@ -113,6 +115,44 @@ class MobilePackExportTest {
         }
     }
 
+    @Test void lookupRequiresAnAdminAndUsesOnlyTheConfiguredInstance() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        when(request.getHeader("X-Requested-With")).thenReturn("XMLHttpRequest");
+        ServletInputStream in = mock(ServletInputStream.class);
+        when(request.getInputStream()).thenReturn(in);
+        JSONObject body = new JSONObject().put("action", "lookup").put("prefix", " abcd-2 ")
+            .put("instanceUrl", "https://other.example");
+        when(in.readNBytes(4097)).thenReturn(body.toString().getBytes(StandardCharsets.UTF_8));
+        StringWriter out = new StringWriter();
+        when(response.getWriter()).thenReturn(new PrintWriter(out));
+        User user = mock(User.class);
+        try (MockedStatic<ServletUtilities> util = mockStatic(ServletUtilities.class);
+            MockedStatic<MobilePackJobs> jobs = mockStatic(MobilePackJobs.class);
+            MockedStatic<CommonConfiguration> props = mockStatic(CommonConfiguration.class);
+            MockedConstruction<MobilePackPublisher> publishers = mockConstruction(MobilePackPublisher.class,
+                (m, c) -> when(m.lookup("https://site.example", "abcd-2")).thenReturn(new JSONArray()));
+            MockedConstruction<Shepherd> sh = mockConstruction(Shepherd.class,
+                (m, c) -> when(m.getUser(request)).thenReturn(user))) {
+            util.when(() -> ServletUtilities.getContext(request)).thenReturn("context0");
+            MobilePackExport api = new MobilePackExport();
+            api.doPost(request, response);
+            verify(response).sendError(403);
+            assertTrue(publishers.constructed().isEmpty());
+            jobs.verifyNoInteractions();
+
+            when(user.isAdmin(any(Shepherd.class))).thenReturn(true);
+            props.when(() -> CommonConfiguration.getProperty("mobilePackInstanceUrl", "context0"))
+                .thenReturn("https://site.example");
+            jobs.when(() -> MobilePackJobs.enabled("context0")).thenReturn(true);
+            api.doPost(request, response);
+            verify(publishers.constructed().get(0)).lookup("https://site.example", "abcd-2");
+            verify(response, times(2)).setHeader("Cache-Control", "no-store");
+            assertEquals(0, new JSONObject(out.toString()).getJSONArray("packs").length());
+            jobs.verify(() -> MobilePackJobs.submit(anyString(), any()), never());
+        }
+    }
+
     @Test void clearsAStaleChoiceButStillAcceptsAValidOne() throws Exception {
         IAJsonProperties ia = configuration();
         HttpServletRequest request = mock(HttpServletRequest.class);
@@ -157,6 +197,19 @@ class MobilePackExportTest {
             new MobilePackExport().doPost(request, response);
             verify(response).setStatus(202);
             assertEquals("job-id", new JSONObject(out.toString()).getString("jobId"));
+
+            // A bare or mistyped ID must not fall through to a fresh registration.
+            body.put("packId", "pk-one");
+            when(in.readNBytes(4097)).thenReturn(body.toString().getBytes(StandardCharsets.UTF_8));
+            new MobilePackExport().doPost(request, response);
+            verify(response).sendError(400);
+            body.put("expectedCode", "ABCD2345").put("expectedRevision", 2);
+            when(in.readNBytes(4097)).thenReturn(body.toString().getBytes(StandardCharsets.UTF_8));
+            new MobilePackExport().doPost(request, response);
+            verify(response, times(2)).setStatus(202);
+            jobs.verify(() -> MobilePackJobs.submit(eq("context0"), argThat(job ->
+                "pk-one".equals(job.optString("packId")) && "ABCD2345".equals(job.optString("expectedCode")) &&
+                job.optLong("expectedRevision") == 2)));
         }
     }
 }

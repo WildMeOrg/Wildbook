@@ -284,6 +284,8 @@ public final class MobilePackJobs {
             .put("individualCount", manifest.getInt("individualCount")).put("embeddingCount", manifest.getInt("embeddingCount"))
             .put("archive", new JSONObject().put("sha256", MobilePackArtifacts.sha256(archive)).put("sizeBytes", Files.size(archive)))
             .put("embeddingModel", profile.model());
+        if (job.has("expectedCode") || job.has("expectedRevision"))
+            descriptor.put("expectedCode", job.getString("expectedCode")).put("expectedRevision", job.getLong("expectedRevision"));
         // Reload the current user before publication; loss of the publishing role aborts the job.
         Shepherd recheck = new Shepherd(context);
         recheck.beginDBTransaction();

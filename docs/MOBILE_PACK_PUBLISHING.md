@@ -4,7 +4,7 @@ The Encounter Search export dialog offers mobile publication only to administrat
 
 ## When a species or detector is unavailable
 
-Admins can check setup in **Encounter Search → Export**. Other users see no mobile publishing controls or diagnostics. Ordinary exports remain available.
+Admins can check setup in **Encounter Search → Export → Mobile Packs**. The dialog opens on **Encounter Records**. Select **Mobile Packs** below **Mark Recapture Data** to jump to the publishing form or setup instructions at the bottom. Other users see only the ordinary export sections.
 
 - If publication is unavailable, expand the notice for the site settings to correct. Wildbook shows setting names without their values. Once the site settings are in place, it checks `IA.json`.
 - If a species or body region is missing, use **Missing a species or body region?** to see site species with no profile. On first setup this list appears directly. For a subspecies, include the full scientific name in the site's indexed `genusSpecies` settings in `commonConfiguration.properties`. For example, `Giraffa giraffa giraffa` resolves to `Giraffa.giraffa.giraffa._mobile_packs` in `IA.json`. Each profile key must match the saved annotation class. A web detector or a default identification pipeline does not supply a mobile profile.
@@ -127,9 +127,9 @@ The model release owner must validate ONNX runtime compatibility, stretch-resize
 
 ## Workflow
 
-1. Search for one species and open Export.
-2. Choose a configured species/body region and a display name. The dialog sends the profile's taxonomy with the feature class, and the worker refuses a search whose species differs from that selection. Leave pack ID blank for a new code; retain the returned ID when publishing updates to the same site.
-3. Confirm public release and publish. The API queues a supervised background export and the dialog polls owner-only status. Each request requires a new confirmation. Switching profiles clears the previous pack ID and QR code. Re-enter the ID only if you intend to update that pack.
+1. Search for one species and open **Export → Mobile Packs**.
+2. Under **Create a new pack**, choose a configured species/body region and a display name. The dialog sends the profile's taxonomy with the feature class, and the worker refuses a search whose species differs from that selection.
+3. Confirm public release and publish. The API queues a supervised background export and the dialog polls owner-only status. Each publication requires a new confirmation. The result shows the mobile code, link and QR. Expand **Pack ID** for the internal identifier.
 4. The worker reloads the user and sanitized saved search, scans an isolated OpenSearch snapshot, reuses existing join-table-aware individual mapping, and selects cached embeddings by explicit method/version.
 5. Unidentified records, annotations without compatible embeddings, and index hits whose encounter no longer exists are skipped and counted. Other feature classes are intentionally excluded. No ML inference is triggered. Maximum scope: 1,000 encounters and 5,000 embedding vectors; narrow larger searches.
 6. The ZIP contains raw float32 little-endian embeddings, a contiguous individual index, up to two resized reference JPEGs per individual, the detector, and configuration. Reference assets are read through the asset store (remote stores are cached locally first) and must decode to no more than 40 megapixels; crops are taken in the EXIF-upright frame and honour rotated boxes (theta). Public individual IDs are stable SHA-256-derived source-scoped identifiers. Private query/user details and EXIF are not included.
@@ -137,12 +137,19 @@ The model release owner must validate ONNX runtime compatibility, stretch-resize
 
 Search membership is captured during the background run, not when the button was clicked. Mixed species fail. Existing missing-embedding workflows can be used before exporting again. The skipped count combines missing known identities, missing compatible annotation embeddings, and index hits whose encounter has since been removed; it is not a count of all excluded search hits.
 
+### Update a pack
+
+Include all encounters you want to keep in the search. Choose **Update a published pack**. Open the picker to see up to ten current packs from this site, or narrow the list by typing the beginning of the mobile code or the permanent `pk-` ID. Phone codes are case-insensitive and accept a hyphen after the fourth character. Choose a result and verify the name, species and body region. If more than one profile is compatible, choose the taxonomy of your search. Confirm public release and select **Publish Update**. This replaces the gallery and keeps the same code, link and QR.
+
+Deploy the pack service with authenticated `POST /api/v1/publications/lookup` and `POST /api/v1/publications/update` before deploying this Wildbook UI and servlet together. Both calls use the existing publisher token on the server. An absent endpoint, expired login or unmatched code never turns an update into a new pack. The registry checks the selected release again before upload. If another administrator has changed it, find it again and review the current version before retrying.
+
 The file queue is at-most-once. Startup republishes queued jobs and marks previously building/publishing jobs failed with a retry instruction. A new export gets a new immutable version; a lost completion acknowledgement may already have published the previous release, so inspect the code before retrying. Competing exports can return a conflict instead of overwriting a newer release.
 
 ## API
 
-- `GET /api/v3/mobile-packs` returns `enabled` and, for admins, either `setupIssues` or selectable `profiles` (`taxonomy`, `featureClass`, `label`), `unavailableProfiles` (`label`, `fields`) and `missingTaxonomies`. An enabled publisher may have no selectable profiles.
-- `POST /api/v3/mobile-packs` accepts `{searchQueryId, taxonomy, featureClass, displayName, confirmPublic:true, packId?}` and requires session auth, administrator role, and `X-Requested-With: XMLHttpRequest`. It returns 202 with job and pack IDs. If the selection is unavailable (422) or site setup is incomplete (503), it returns the current configuration without queuing a job.
+- `GET /api/v3/mobile-packs` returns `enabled` and, for admins, either `setupIssues` or selectable `profiles` (`taxonomy`, `species`, `featureClass`, `label`), `unavailableProfiles` (`label`, `fields`) and `missingTaxonomies`. An enabled publisher may have no selectable profiles.
+- `POST /api/v3/mobile-packs` requires a signed-in administrator and `X-Requested-With: XMLHttpRequest`. With `{action:"lookup", prefix}` it returns `{packs}` containing up to ten matching published pack summaries from the configured publisher and instance. This read-only request never queues an export or returns private job details.
+- To publish, POST `{searchQueryId, taxonomy, featureClass, displayName, confirmPublic:true}` to the same endpoint. Updates also require `packId`, `expectedCode` and `expectedRevision` from the same match. A bare ID is refused. A successful submission returns 202 with job and pack IDs. If the profile is unavailable (422) or site setup is incomplete (503), it returns the current configuration without queuing a job.
 - `GET /api/v3/mobile-packs?jobId=...` returns status only to the job owner while they are still an administrator. Model and detector failures include a `failedArtifact` identifier for translation. No ZIP or filesystem paths are returned.
 
 Reuses `QueueUtil`, `OpenSearch.DocValuesSnapshot`, `EncounterExport.buildEncounterIndividualMap`, and `Annotation.getEmbeddingByMethod`. ml-service is unchanged.

@@ -9,6 +9,7 @@ import javax.servlet.http.*;
 import org.ecocean.*;
 import org.ecocean.export.MobilePackJobs;
 import org.ecocean.export.MobilePackConfiguration;
+import org.ecocean.export.MobilePackPublisher;
 import org.ecocean.servlet.ServletUtilities;
 import org.ecocean.shepherd.core.Shepherd;
 import org.json.JSONArray;
@@ -25,24 +26,37 @@ public class MobilePackExport extends ApiBase {
             response.sendError(403); return;
         }
         String context = ServletUtilities.getContext(request);
+        String owner;
         Shepherd shepherd = new Shepherd(context);
         shepherd.beginDBTransaction();
         try {
             User user = shepherd.getUser(request);
             if (user == null || !user.isAdmin(shepherd)) { response.sendError(403); return; }
+            owner = user.getUsername();
+        } finally { shepherd.rollbackAndClose(); }
+        // Do not hold a database transaction while querying the registry.
+        try {
             byte[] bytes = request.getInputStream().readNBytes(4097);
             if (bytes.length > 4096) { response.sendError(413); return; }
             String raw = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
             JSONObject body = new JSONObject(raw);
+            String action = body.optString("action", "publish");
+            if ("lookup".equals(action)) {
+                lookup(context, body.getString("prefix").trim(), response);
+                return;
+            }
+            if (!"publish".equals(action)) { response.sendError(400); return; }
             if (!body.optBoolean("confirmPublic", false)) { response.sendError(400, "Confirm public publication"); return; }
             String query = body.getString("searchQueryId");
             String taxonomy = body.getString("taxonomy").trim();
             String feature = body.getString("featureClass");
             String display = body.getString("displayName").trim();
-            String packId = body.optString("packId", "pk-" + UUID.randomUUID());
+            boolean update = body.has("packId") || body.has("expectedCode") || body.has("expectedRevision");
+            String packId = update ? body.getString("packId") : "pk-" + UUID.randomUUID();
             if (query.isBlank() || query.length() > 100 || taxonomy.isEmpty() || taxonomy.length() > 200 ||
                 feature.isBlank() || feature.length() > 200 ||
-                display.isEmpty() || display.length() > 200 || !packId.matches("pk-[a-zA-Z0-9_-]{1,37}")) {
+                display.isEmpty() || display.length() > 200 ||
+                (update && !MobilePackPublisher.validTarget(packId, body.optString("expectedCode"), body.opt("expectedRevision")))) {
                 response.sendError(400); return;
             }
             // Recheck the exact choice before queueing. Return the current choices if the dialog is stale.
@@ -55,15 +69,34 @@ public class MobilePackExport extends ApiBase {
             }
             String instance = CommonConfiguration.getProperty("mobilePackInstanceUrl", context);
             MobilePackConfiguration.https(instance);
-            JSONObject job = new JSONObject().put("owner", user.getUsername()).put("searchQueryId", query)
+            JSONObject job = new JSONObject().put("owner", owner).put("searchQueryId", query)
                 .put("taxonomy", taxonomy).put("featureClass", feature).put("displayName", display)
                 .put("packId", packId).put("instanceUrl", instance);
+            if (update) job.put("expectedCode", body.getString("expectedCode"))
+                .put("expectedRevision", body.getLong("expectedRevision"));
             String id = MobilePackJobs.submit(context, job);
             response.setStatus(202);
             response.getWriter().write(new JSONObject().put("jobId", id).put("packId", packId).toString());
         } catch (IllegalArgumentException | org.json.JSONException ex) {
             response.sendError(400, "Invalid mobile pack configuration or request");
-        } finally { shepherd.rollbackAndClose(); }
+        }
+    }
+
+    private static void lookup(String context, String prefix, HttpServletResponse response) throws IOException {
+        if (!MobilePackPublisher.validPrefix(prefix)) { response.sendError(400); return; }
+        if (!MobilePackJobs.enabled(context)) { response.sendError(503); return; }
+        JSONArray packs;
+        try {
+            packs = new MobilePackPublisher(context).lookup(
+                CommonConfiguration.getProperty("mobilePackInstanceUrl", context), prefix);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            response.sendError(503); return;
+        } catch (IOException | IllegalArgumentException | org.json.JSONException ex) {
+            // A rejected publisher token is a site setup problem, not an admin session denial.
+            response.sendError(502, "Pack lookup unavailable"); return;
+        }
+        response.getWriter().write(new JSONObject().put("packs", packs).toString());
     }
 
     private static boolean hasProfile(JSONArray profiles, String taxonomy, String feature) {
@@ -108,6 +141,7 @@ public class MobilePackExport extends ApiBase {
                 List<String> fields = MobilePackConfiguration.invalidFields(choices.optJSONObject(feature), feature);
                 if (fields.isEmpty()) {
                     profiles.put(new JSONObject().put("taxonomy", taxonomy).put("featureClass", feature)
+                        .put("species", choices.getJSONObject(feature).getString("species"))
                         .put("label", label));
                 } else {
                     unavailable.put(new JSONObject().put("label", label).put("fields", fields));
