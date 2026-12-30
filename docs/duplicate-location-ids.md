@@ -29,8 +29,9 @@ is not a problem and is not reported. The locations inside it are still checked.
 - The page checks the default list, `locationID.json`, as returned by
   `/api/v3/site-settings`. It does not check organization-specific
   `locationID_*.json` files.
-- Wildbook keeps the list in memory. After you edit the file, refresh the cached
-  location list using your installation's normal procedure, then reload this page.
+- Wildbook keeps the list in memory. After you edit the file, open
+  `/appadmin/locationIDTester.jsp?refresh=1` under your Wildbook installation
+  as an administrator. Then reload the report to see the updated list.
 - Before you change a repeated ID, consider the encounters that already use it.
   The page does not update them.
 
