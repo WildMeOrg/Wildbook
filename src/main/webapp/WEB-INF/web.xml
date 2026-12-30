@@ -10,6 +10,9 @@
 
 	<session-config>
 		<session-timeout>30</session-timeout>
+		<!-- Cookies only. Otherwise Tomcat adds ;jsessionid to the first redirect to login,
+		     and Shiro refuses that address with a 400. -->
+		<tracking-mode>COOKIE</tracking-mode>
 	</session-config>
 
 	<listener>
@@ -94,12 +97,11 @@
 				[main]
 				realmA = org.ecocean.security.ShepherdRealm
 				roles.unauthorizedUrl = /accessDenied.jsp
+				roles.loginUrl = /react/login
 				authcBasicWildbook = org.ecocean.security.WildbookBasicHttpAuthenticationFilter
 				tokenAuthSearch = org.ecocean.security.WildbookTokenAuthenticationFilter
 				submissionAuth = org.ecocean.security.SubmissionAuthenticationFilter
 				authc.loginUrl = /react/login
-				authcPage = org.ecocean.security.PageAuthenticationFilter
-				authcPage.loginUrl = /react/login
 
 				[filters]
 
@@ -201,7 +203,7 @@
 				/encounters/imageViewer.jsp = authc, roles[researcher]
 				/encounters/searchComparison.jsp = authc, roles[researcher]
 				/encounters/searchComparisonResults.jsp = authc, roles[researcher]
-				/individualSearch.jsp = authcPage, roles[researcher]
+				/individualSearch.jsp = authc, roles[researcher]
 				/individualSearchResults.jsp = authc
 				/individualSearchResultsExport.jsp = authc, roles[researcher]
 				/individualSearchResultsAnalysis.jsp = authc, roles[researcher]
@@ -341,7 +343,7 @@
 				/AddOccToTrack = authc, roles[researcher]
 
 				# ===== Project Management =====
-				/projects/projectList.jsp = authcPage, roles[researcher]
+				/projects/projectList.jsp = authc, roles[researcher]
 				/projects/project.jsp = authc, roles[researcher]
 				/projects/createProject.jsp = authc, roles[researcher]
 				/ProjectCreate = authc
@@ -353,7 +355,7 @@
 
 				# ===== User Management =====
 				/welcome.jsp = authc
-				/myAccount.jsp = authcPage
+				/myAccount.jsp = authc
 				/myUsers.jsp = authc
 				/UserCreate = authc, roles[orgAdmin]
 				/UserCheck = authc

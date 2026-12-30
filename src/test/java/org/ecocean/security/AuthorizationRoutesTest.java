@@ -6,16 +6,20 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import org.apache.shiro.config.Ini;
 import org.apache.shiro.util.AntPathMatcher;
 import org.junit.jupiter.api.Test;
+import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AuthorizationRoutesTest {
-    private Ini configuration() throws Exception {
+    private Document descriptor() throws Exception {
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
         factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-        NodeList filters = factory.newDocumentBuilder()
-            .parse(Path.of("src/main/webapp/WEB-INF/web.xml").toFile()).getElementsByTagName("filter");
+        return factory.newDocumentBuilder().parse(Path.of("src/main/webapp/WEB-INF/web.xml").toFile());
+    }
+
+    private Ini configuration() throws Exception {
+        NodeList filters = descriptor().getElementsByTagName("filter");
         for (int i = 0; i < filters.getLength(); i++) {
             Element filter = (Element)filters.item(i);
             if ("ShiroFilter".equals(filter.getElementsByTagName("filter-name").item(0).getTextContent())) {
@@ -31,17 +35,24 @@ class AuthorizationRoutesTest {
         return configuration().getSection("urls");
     }
 
-    @Test void bookmarkedPagesKeepTheirRoleRequirements() throws Exception {
-        Ini ini = configuration();
-        Ini.Section main = ini.getSection("main");
-        assertEquals(PageAuthenticationFilter.class.getName(), main.get("authcPage"));
-        assertEquals(main.get("authc.loginUrl"), main.get("authcPage.loginUrl"));
+    // URL tracking, on by default, lets Tomcat put ;jsessionid in a first-time visitor's redirect
+    // to login, which Shiro refuses with a 400.
+    @Test void sessionsAreTrackedByCookieOnly() throws Exception {
+        NodeList modes = descriptor().getElementsByTagName("tracking-mode");
+        assertEquals(1, modes.getLength());
+        assertEquals("COOKIE", modes.item(0).getTextContent().trim());
+        assertEquals("session-config", modes.item(0).getParentNode().getNodeName());
+    }
 
-        Ini.Section urls = ini.getSection("urls");
-        assertEquals("authcPage", firstRule(urls, "/myAccount.jsp"));
-        assertEquals("authcPage, roles[researcher]", firstRule(urls, "/projects/projectList.jsp"));
-        assertEquals("authcPage, roles[researcher]", firstRule(urls, "/individualSearch.jsp"));
-        assertEquals(3L, urls.values().stream().filter(chain -> chain.contains("authcPage")).count());
+    // A rule with roles[] but no authc redirects a signed-out visitor by itself. Shiro's default
+    // is /login.jsp, which does not exist.
+    @Test void everyLoginRedirectOpensTheLoginPage() throws Exception {
+        Ini.Section main = configuration().getSection("main");
+        assertEquals("/react/login", main.get("authc.loginUrl"));
+        assertEquals("/react/login", main.get("roles.loginUrl"));
+        // the login page itself must stay open, or signing in would redirect forever
+        String rule = firstRule(routes(), "/react/login");
+        assertTrue(rule == null || "anon".equals(rule), rule);
     }
 
     private String firstRule(Ini.Section routes, String path) {
