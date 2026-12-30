@@ -27,6 +27,7 @@ const ReportEncounter = observer(({ currentUser }) => {
   const { data } = useSiteSettings();
   const procaptchaSiteKey = data?.procaptchaSiteKey;
   const store = useLocalObservable(() => new ReportEncounterStore());
+  const contactsPrefilled = useRef(false);
   const [missingField, setMissingField] = useState(false);
   const [loading, setLoading] = useState(false);
   const isHuman = data?.isHuman;
@@ -103,11 +104,13 @@ const ReportEncounter = observer(({ currentUser }) => {
     localStorage.removeItem("submissionId");
   }, []);
 
+  // Apply defaults after restoring the draft and only once per report.
   useEffect(() => {
-    if (currentUser) {
-      store.prefillFollowUpContacts(currentUser);
-    }
-  }, [currentUser, store]);
+    if (!isLoggedIn || contactsPrefilled.current) return;
+    if (!currentUser?.displayName && !currentUser?.email) return;
+    store.prefillFollowUpContacts(currentUser);
+    contactsPrefilled.current = true;
+  }, [currentUser, isLoggedIn, store]);
 
   const handleSubmit = async () => {
     if (loading) return;

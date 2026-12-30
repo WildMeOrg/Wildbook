@@ -266,19 +266,15 @@ export class ReportEncounterStore {
   prefillFollowUpContacts(user) {
     if (!user) return;
 
-    const { displayName, email } = user;
-
-    if (displayName && !this._followUpSection.submitter.name) {
-      this.setSubmitterName(displayName);
+    // A partially entered contact may belong to someone else.
+    const { submitter, photographer } = this._followUpSection;
+    if (!submitter.name && !submitter.email) {
+      if (user.displayName) this.setSubmitterName(user.displayName);
+      if (user.email) this.setSubmitterEmail(user.email);
     }
-    if (email && !this._followUpSection.submitter.email) {
-      this.setSubmitterEmail(email);
-    }
-    if (displayName && !this._followUpSection.photographer.name) {
-      this.setPhotographerName(displayName);
-    }
-    if (email && !this._followUpSection.photographer.email) {
-      this.setPhotographerEmail(email);
+    if (!photographer.name && !photographer.email) {
+      if (user.displayName) this.setPhotographerName(user.displayName);
+      if (user.email) this.setPhotographerEmail(user.email);
     }
   }
 

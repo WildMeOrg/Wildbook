@@ -44,15 +44,30 @@ const contactFields = () => {
   return { submitterName, submitterEmail, photographerName, photographerEmail };
 };
 
-const expectRestoredValuesAndPrefill = () => {
+const expectSavedContacts = () => {
   const fields = contactFields();
   expect(fields.submitterName).toHaveValue("Saved Submitter");
-  expect(fields.submitterEmail).toHaveValue(currentUser.email);
-  expect(fields.photographerName).toHaveValue(currentUser.displayName);
+  expect(fields.submitterEmail).toHaveValue("");
+  expect(fields.photographerName).toHaveValue("");
   expect(fields.photographerEmail).toHaveValue(
     "saved-photographer@example.com",
   );
 };
+
+const DeferredCurrentUserReport = () => {
+  const [loadedUser, setLoadedUser] = React.useState();
+  return (
+    <>
+      <button type="button" onClick={() => setLoadedUser({ ...currentUser })}>
+        Load current user
+      </button>
+      <ReportEncounter currentUser={loadedUser} />
+    </>
+  );
+};
+
+const loadUser = () =>
+  fireEvent.click(screen.getByRole("button", { name: "Load current user" }));
 
 describe("report contact restoration and prefill", () => {
   beforeEach(() => {
@@ -62,7 +77,6 @@ describe("report contact restoration and prefill", () => {
       isLoading: false,
       error: null,
     });
-    saveContactValues();
   });
 
   afterEach(() => {
@@ -71,37 +85,55 @@ describe("report contact restoration and prefill", () => {
   });
 
   test("restored values win when the signed-in user is available immediately", () => {
+    saveContactValues();
     renderWithProviders(<ReportEncounter currentUser={currentUser} />, true);
 
-    expectRestoredValuesAndPrefill();
+    expectSavedContacts();
   });
 
   test("restored values win when the signed-in user arrives later", () => {
-    const DeferredCurrentUserReport = () => {
-      const [loadedUser, setLoadedUser] = React.useState();
-
-      return (
-        <>
-          <button type="button" onClick={() => setLoadedUser(currentUser)}>
-            Load current user
-          </button>
-          <ReportEncounter currentUser={loadedUser} />
-        </>
-      );
-    };
-
+    saveContactValues();
     renderWithProviders(<DeferredCurrentUserReport />, true);
+    expectSavedContacts();
 
-    const beforeUserLoads = contactFields();
-    expect(beforeUserLoads.submitterName).toHaveValue("Saved Submitter");
-    expect(beforeUserLoads.submitterEmail).toHaveValue("");
-    expect(beforeUserLoads.photographerName).toHaveValue("");
-    expect(beforeUserLoads.photographerEmail).toHaveValue(
-      "saved-photographer@example.com",
+    loadUser();
+    expectSavedContacts();
+  });
+
+  test("a late profile fills only contacts the reporter has not started", () => {
+    renderWithProviders(<DeferredCurrentUserReport />, true);
+    const fields = contactFields();
+    fireEvent.change(fields.photographerEmail, {
+      target: { value: "other@example.com" },
+    });
+
+    loadUser();
+    expect(fields.submitterName).toHaveValue(currentUser.displayName);
+    expect(fields.submitterEmail).toHaveValue(currentUser.email);
+    expect(fields.photographerName).toHaveValue("");
+    expect(fields.photographerEmail).toHaveValue("other@example.com");
+  });
+
+  test("a profile refresh preserves edits and deliberately cleared contacts", () => {
+    renderWithProviders(<DeferredCurrentUserReport />, true);
+    loadUser();
+    const fields = contactFields();
+    expect(fields.photographerName).toHaveValue(currentUser.displayName);
+    expect(fields.photographerEmail).toHaveValue(currentUser.email);
+    fireEvent.change(fields.submitterName, { target: { value: "Edited" } });
+    fireEvent.change(fields.photographerName, { target: { value: "" } });
+    fireEvent.change(fields.photographerEmail, { target: { value: "" } });
+
+    loadUser();
+    expect(fields.submitterName).toHaveValue("Edited");
+    expect(fields.photographerName).toHaveValue("");
+    expect(fields.photographerEmail).toHaveValue("");
+  });
+
+  test("anonymous reports ignore a cached profile", () => {
+    renderWithProviders(<ReportEncounter currentUser={currentUser} />, false);
+    Object.values(contactFields()).forEach((field) =>
+      expect(field).toHaveValue(""),
     );
-
-    fireEvent.click(screen.getByRole("button", { name: "Load current user" }));
-
-    expectRestoredValuesAndPrefill();
   });
 });
