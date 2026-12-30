@@ -103,6 +103,15 @@ export const speciesDisplay = (genus, epithet) =>
     .filter(Boolean)
     .join(" ");
 
+// the inverse: the first word is the genus, the rest the epithet
+export const speciesParts = (text) => {
+  const val = String(text ?? "").trim();
+  const i = val.indexOf(" ");
+  return i === -1
+    ? { genus: val, epithet: "" }
+    : { genus: val.substring(0, i), epithet: val.substring(i + 1).trim() };
+};
+
 // the row's photo slots (in the given order) as one comma-joined cell
 export const photoListDisplay = (row, cols) =>
   cols

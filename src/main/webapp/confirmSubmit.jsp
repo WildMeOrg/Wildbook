@@ -1,6 +1,8 @@
 <%@ page contentType="text/html; charset=utf-8" language="java"
          import="org.ecocean.*, org.ecocean.servlet.ServletUtilities, 
-         java.io.File, java.util.*, javax.servlet.http.HttpSession" %>
+         java.io.File, java.util.*, javax.servlet.http.HttpSession,
+         java.net.URLEncoder, java.nio.charset.StandardCharsets,
+         org.apache.commons.lang3.StringEscapeUtils" %>
 <%@ page import="org.ecocean.shepherd.core.Shepherd" %>
 <%@ page import="org.ecocean.shepherd.core.ShepherdProperties" %>
 
@@ -9,7 +11,13 @@
 <%
 String context="context0";
 context=ServletUtilities.getContext(request);
-  String number = request.getParameter("number").trim();
+  String number = request.getParameter("number");
+  number = (number == null) ? "" : number.trim();
+  // a missing or failed submission has no encounter to point to
+  boolean hasNumber = !number.isEmpty() && !"fail".equals(number);
+  String numberHtml = StringEscapeUtils.escapeHtml4(number);
+  String encounterHref = request.getContextPath() + "/encounters/encounter.jsp?number=" +
+    URLEncoder.encode(number, StandardCharsets.UTF_8);
   Shepherd myShepherd = new Shepherd(context);
   myShepherd.setAction("confirmSubmit.jsp");
 	//HttpSession session = request.getSession(false);
@@ -75,7 +83,7 @@ new_message.append("<html><body>");
 
   Encounter enc = null;
 
-  if (!number.equals("fail")) {
+  if (hasNumber) {
 
     myShepherd.beginDBTransaction();
     try {
@@ -145,20 +153,24 @@ new_message.append("<html><body>");
 
 <% if (Boolean.TRUE.equals(request.getAttribute("taxonomyNotSaved"))) { %>
   <div class="alert alert-warning" role="alert">
-    <%=org.apache.commons.lang3.StringEscapeUtils.escapeHtml4(props.getProperty("taxonomyNotSaved"))%>
+    <%=StringEscapeUtils.escapeHtml4(props.getProperty("taxonomyNotSaved"))%>
   </div>
 <% } %>
 
-<p><strong><%=props.getProperty("confirmFilesOK") %>:</strong> <%=filesOKMessage %></p>
-<p><strong><%=props.getProperty("confirmFilesBad") %>:</strong> <%=filesBadMessage %></p>
+<p><strong><%=props.getProperty("confirmFilesOK") %>:</strong> <%=StringEscapeUtils.escapeHtml4(filesOKMessage) %></p>
+<p><strong><%=props.getProperty("confirmFilesBad") %>:</strong> <%=StringEscapeUtils.escapeHtml4(filesBadMessage) %></p>
 
-<p><%=props.getProperty("futureReference") %> <strong><%=number%></strong>.</p>
+<% if (hasNumber) { %>
+<p><%=props.getProperty("futureReference") %> <strong><%=numberHtml%></strong>.</p>
+<% } %>
 
 <%=props.getProperty("questions") %> <a href="mailto:<%=CommonConfiguration.getAutoEmailAddress(context) %>"><%=CommonConfiguration.getAutoEmailAddress(context) %></a></p>
 
+<% if (hasNumber) { %>
 <p>
-	<a href="//<%=CommonConfiguration.getURLLocation(request)%>/encounters/encounter.jsp?number=<%=number%>"><%=props.getProperty("viewEncounter") %> <%=number%></a>.
+	<a href="<%=StringEscapeUtils.escapeHtml4(encounterHref)%>"><%=props.getProperty("viewEncounter") %> <%=numberHtml%></a>.
 </p>
+<% } %>
 <%
 
 

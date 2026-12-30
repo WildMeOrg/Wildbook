@@ -42,10 +42,13 @@ import { toast } from "react-toastify";
 import {
   DATE_PARTS,
   dateDisplayMapFor,
+  formatDate,
   normalizeHeader,
   datePrefixOf,
   getLatLong,
   isNonEmpty,
+  speciesDisplay,
+  speciesParts,
   YEAR_COLUMNS,
 } from "./bulkImportHeaders";
 import {
@@ -74,6 +77,7 @@ const MILLIS_COLUMNS = [
 const PHOTO0 = "Encounter.mediaAsset0";
 const REQUIRED_ERROR = "BULKIMPORT_ERROR_INVALID_REQUIREDFIELD";
 const NO_ISSUES = Object.freeze(mapServerIssues([]));
+const SYNONYM_ERROR = "BULKIMPORT_ERROR_INVALID_SYNONYMFIELDS";
 // a cell error that says a required value is missing: the local string or { id } form, or
 // a server cell carrying a REQUIRED_VALUE issue
 const isRequiredError = (error) =>
@@ -199,6 +203,8 @@ export class BulkImportStore {
   _skipIdentification = false;
   // photo slots stay separate cells (a grouped sheet); never reset by an edit
   _photoSlotsKept = false;
+  // a resumed draft's spreadsheet could not be restored: the upload step says why
+  _draftSheetDropped = false;
   // a CSV's text cells as typed, only where the text differs from the parsed value held in
   // the raw row ({ row: { column: text } }); a grouped row is read with this text
   // (effectiveRow), an ungrouped row with the parsed value. An edit drops the entries of
@@ -546,7 +552,8 @@ export class BulkImportStore {
   }
 
   // the rows sent on submit: the effective rows, with each row's bare photo slots
-  // replaced by its photo list (photoListOf) and millis cells trimmed as validated
+  // replaced by its photo list (photoListOf), its species names trimmed, and an ungrouped
+  // row's species, date and millis cells sent as the grid shows and validates them
   get submittableRows() {
     return this._rawData.map((_, rowIndex) => {
       const row = toJS(this.effectiveRow(rowIndex)) || {};
@@ -562,8 +569,49 @@ export class BulkImportStore {
         MILLIS_COLUMNS.forEach((col) => {
           if (typeof row[col] === "string") row[col] = row[col].trim();
         });
+        this.splitSpeciesCell(row);
+        this.splitDateCells(row);
+      } else {
+        // the group checks trim both names; the server compares them exactly
+        [GENUS, EPITHET].forEach((col) => {
+          if (typeof row[col] === "string") row[col] = javaTrim(row[col]);
+        });
       }
       return row;
+    });
+  }
+
+  // the species as the grid shows it ("Genus epithet", trimmed) split back into its two
+  // cells: the server compares them exactly, and needs both
+  splitSpeciesCell(row) {
+    const { genus, epithet } = speciesParts(
+      speciesDisplay(row[GENUS], row[EPITHET]),
+    );
+    if (genus === "") return;
+    row[GENUS] = genus;
+    if (epithet !== "" || EPITHET in row) row[EPITHET] = epithet;
+  }
+
+  // a date the grid shows as valid although a text cell is not a plain number (" 2020", or
+  // a whole date in the year cell) is sent as its number parts; the server parses each
+  // part exactly. Any other date is sent as uploaded.
+  splitDateCells(row) {
+    Object.values(this.dateDisplayMap).forEach((prefix) => {
+      const fields = DATE_PARTS.map((part) => `${prefix}.${part}`);
+      const needsSplit = fields.some(
+        (f) =>
+          typeof row[f] === "string" && row[f] !== "" && !/^\d+$/.test(row[f]),
+      );
+      if (!needsSplit) return;
+      const parsed = {};
+      parseEncounterDateString(
+        prefix,
+        formatDate(...fields.map((f) => row[f] ?? "")),
+        parsed,
+      );
+      Object.entries(parsed).forEach(([f, v]) => {
+        if (v !== "" || f in row) row[f] = v;
+      });
     });
   }
 
@@ -654,6 +702,17 @@ export class BulkImportStore {
 
   // the local errors, plus a server issue's cell entry wherever no local error is shown
   get validationErrors() {
+    return this.withServerErrors(() => true);
+  }
+
+  // the errors that keep Next and Start Import disabled. A server issue on a read-only
+  // cell is shown but does not block: no edit can clear it, and its fix can be elsewhere
+  // (a skip option on the last step, a photo uploaded again). The next submit checks it.
+  get blockingErrors() {
+    return this.withServerErrors((col) => this.isCellEditable(col));
+  }
+
+  withServerErrors(includeColumn) {
     const server = this.serverCellErrors;
     const serverRows = Object.keys(server);
     if (serverRows.length === 0) return this._validationErrors;
@@ -663,6 +722,7 @@ export class BulkImportStore {
     });
     serverRows.forEach((row) => {
       Object.entries(server[row]).forEach(([col, entry]) => {
+        if (!includeColumn(col)) return;
         if (!merged[row]) merged[row] = {};
         if (!merged[row][col]) merged[row][col] = entry;
       });
@@ -715,6 +775,34 @@ export class BulkImportStore {
 
   get synonymFields() {
     return this._synonymFields;
+  }
+
+  // the synonym groups the sheet has two or more columns of. Checked against the uploaded
+  // headers (rawColumns), so a display-only Encounter.year built from Sighting.* is not a
+  // second date column
+  get synonymConflicts() {
+    const sourceColumns = new Set(this._rawColumns);
+    return this._synonymFields
+      .map((group) => ({
+        group,
+        present: group.filter((col) => sourceColumns.has(col)),
+      }))
+      .filter(({ present }) => present.length > 1);
+  }
+
+  // the uploaded headers that conflict, one list per conflict; a list another one
+  // contains (both years, next to a millis column) is left out
+  get conflictingHeaders() {
+    const lists = this.synonymConflicts.map(({ present }) => present);
+    return lists.filter(
+      (list, i) =>
+        !lists.some(
+          (other, j) =>
+            j !== i &&
+            list.every((col) => other.includes(col)) &&
+            (other.length > list.length || j < i),
+        ),
+    );
   }
 
   get errorPages() {
@@ -1057,10 +1145,22 @@ export class BulkImportStore {
     this._rawColumns = rawColumns;
     this._columnsDef = columnsDef;
     this._photoSlotsKept = photoSlotsKept;
+    this._draftSheetDropped = false;
     this._displayOverrides = {};
     this._spreadsheetUploadProgress = 100;
     this.invalidateValidation();
     this.applyDynamicValidationRules();
+  }
+
+  get draftSheetDropped() {
+    return this._draftSheetDropped;
+  }
+
+  // a parsed sheet that has headers but no row with a value
+  get hasNoDataRows() {
+    return (
+      this._spreadsheetUploadProgress === 100 && this._rawData.length === 0
+    );
   }
 
   setActiveStep(step) {
@@ -1181,10 +1281,19 @@ export class BulkImportStore {
     this._submissionErrors = Array.isArray(issues) ? issues : [];
   }
 
-  // a file uploaded again: the server's rejection of the earlier file no longer holds
+  // a file uploaded again: the server's rejection of the earlier file, or its report that
+  // the file was not uploaded (named only in the message), no longer holds
   dropImageIssues(filename) {
+    const isMissingFile = (i) =>
+      i.type === "REQUIRED_VALUE" &&
+      isPhotoSlotColumn(normalizeHeader(String(i.fieldName ?? ""))) &&
+      String(i.details ?? "").includes(
+        `file '${filename}' not found in uploaded files`,
+      );
     const kept = this._submissionErrors.filter(
-      (i) => !(i.type === "INVALID_IMAGE" && i.filename === filename),
+      (i) =>
+        !(i.type === "INVALID_IMAGE" && i.filename === filename) &&
+        !isMissingFile(i),
     );
     if (kept.length !== this._submissionErrors.length) {
       this._submissionErrors = kept;
@@ -1288,6 +1397,7 @@ export class BulkImportStore {
           this.legacyDraftHidesCoordinate(grid)
         ) {
           this.resetSpreadsheet();
+          this._draftSheetDropped = true;
           return true;
         }
         this.migrateLegacyDisplayEdits(grid);
@@ -1408,6 +1518,7 @@ export class BulkImportStore {
       this._displayOverrides = {};
       this._columnsDef = [];
       this._rawColumns = [];
+      this._draftSheetDropped = false;
       this._photoSlotsKept = false;
       this._rawLiteral = {};
       this._worksheetInfo = {
@@ -2125,6 +2236,15 @@ export class BulkImportStore {
     );
   }
 
+  holdsSpecies(rowIndex, text) {
+    const row = this.effectiveRow(rowIndex) || {};
+    const { genus, epithet } = speciesParts(text);
+    return (
+      String(row[GENUS] ?? "") === genus &&
+      String(row[EPITHET] ?? "") === epithet
+    );
+  }
+
   // the text a cell shows in place of its derived value; null removes it
   setDisplayOverride(rowIndex, col, text) {
     const row = this._displayOverrides[rowIndex] || {};
@@ -2146,7 +2266,15 @@ export class BulkImportStore {
       return false;
     }
     const text = String(value ?? "");
-    const unchanged = text === String(this.displayFromRaw(rowIndex, col));
+    // picking the species already shown still rewrites raw cells that do not hold it
+    // cleanly (stray spaces, or both names in the genus)
+    const unchanged =
+      text === String(this.displayFromRaw(rowIndex, col)) &&
+      !(
+        col === GENUS &&
+        isNonEmpty(text) &&
+        !this.holdsSpecies(rowIndex, text)
+      );
     if (unchanged || this.cannotHold(rowIndex, col, text)) {
       this.setDisplayOverride(rowIndex, col, unchanged ? null : text);
       return false;
@@ -2424,10 +2552,9 @@ export class BulkImportStore {
       return;
     }
     if (col === GENUS) {
-      const val = text.trim();
-      const i = val.indexOf(" ");
-      put(GENUS, i === -1 ? val : val.substring(0, i).trim());
-      put(EPITHET, i === -1 ? "" : val.substring(i + 1).trim());
+      const { genus, epithet } = speciesParts(text);
+      put(GENUS, genus);
+      put(EPITHET, epithet);
       return;
     }
     const lon = this.longitudeOf[col];
@@ -2661,21 +2788,23 @@ export class BulkImportStore {
       });
     }
 
-    // synonym columns: checked once against the uploaded headers (rawColumns), so a
-    // display-only Encounter.year built from Sighting.* is not a second date column;
-    // each conflicting column is marked on its display cell in every row
-    const sourceColumns = new Set(this._rawColumns);
-    this._synonymFields.forEach((group) => {
-      const present = group.filter((col) => sourceColumns.has(col));
-      if (present.length < 2) return;
-      const cells = [
-        ...new Set(present.map((col) => this.dateDisplayColumnFor(col) ?? col)),
-      ];
+    // synonym columns: each conflicting column is marked, in every row, on the cell that
+    // shows it (a longitude on its latitude cell). A longitude does not replace the
+    // latitudes' own conflict there; the review step lists every conflict
+    const ctx = this.serverIssueContext;
+    this.synonymConflicts.forEach(({ group, present }) => {
+      const cells = new Map(); // cell -> whether it stands in for a hidden column
+      present.forEach((col) => {
+        const cell = displayColumnFor(col, ctx) ?? col;
+        const standsIn = cell !== col && datePrefixOf(col) === null;
+        cells.set(cell, standsIn && cells.get(cell) !== false);
+      });
       this._rawData.forEach((_, rowIndex) => {
         if (!errors[rowIndex]) errors[rowIndex] = {};
-        cells.forEach((cell) => {
+        cells.forEach((standsIn, cell) => {
+          if (standsIn && errors[rowIndex][cell]?.id === SYNONYM_ERROR) return;
           errors[rowIndex][cell] = {
-            id: "BULKIMPORT_ERROR_INVALID_SYNONYMFIELDS",
+            id: SYNONYM_ERROR,
             values: { list: group.join(", ") },
           };
         });

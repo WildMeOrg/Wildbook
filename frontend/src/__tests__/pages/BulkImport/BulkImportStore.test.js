@@ -1,6 +1,6 @@
 import BulkImportStore from "../../../pages/BulkImport/BulkImportStore";
 import { dateDisplayMapFor } from "../../../pages/BulkImport/bulkImportHeaders";
-import { PRODUCTION_SYNONYMS } from "../../../__fixtures__/productionSynonyms";
+import PRODUCTION_SYNONYMS from "../../../__fixtures__/productionSynonyms.json";
 import React from "react";
 import usePostBulkImport from "../../../models/bulkImport/usePostBulkImport";
 import { startImport, uploadCsv } from "../../../__fixtures__/bulkImportUpload";
@@ -1026,6 +1026,60 @@ describe("BulkImportStore dates keep their source columns", () => {
     expect(errors[0]).not.toHaveProperty("Encounter.month");
     expect(errors[0]).not.toHaveProperty("Sighting.month");
   });
+
+  test("two longitude columns are marked on the latitude cell that shows them", () => {
+    store.setSynonymFields(PRODUCTION_SYNONYMS);
+    store._rawColumns = [
+      "Encounter.decimalLatitude",
+      "Encounter.decimalLongitude",
+      "Encounter.longitude",
+    ];
+    store._columnsDef = ["Encounter.decimalLatitude"];
+    setSheet(store, [{ "Encounter.decimalLatitude": "1, 2" }]);
+    const { errors } = store.validateSpreadsheet();
+    const cell = errors[0]["Encounter.decimalLatitude"];
+    expect(cell.id).toBe(SYNONYM_ERROR);
+    expect(cell.values.list).toContain("Encounter.longitude");
+    expect(errors[0]).not.toHaveProperty("Encounter.decimalLongitude");
+    expect(errors[0]).not.toHaveProperty("Encounter.longitude");
+    expect(store.conflictingHeaders).toEqual([
+      ["Encounter.decimalLongitude", "Encounter.longitude"],
+    ]);
+  });
+
+  test("a longitude conflict leaves the latitudes' own conflict on their cells", () => {
+    store.setSynonymFields(PRODUCTION_SYNONYMS);
+    const lats = ["Encounter.decimalLatitude", "Encounter.latitude"];
+    const lons = ["Encounter.decimalLongitude", "Encounter.longitude"];
+    store._rawColumns = [...lats, ...lons];
+    store._columnsDef = lats;
+    setSheet(store, [{ [lats[0]]: "1, 2", [lats[1]]: "1, 2" }]);
+    const { errors } = store.validateSpreadsheet();
+    lats.forEach((lat) =>
+      expect(errors[0][lat].values.list).toContain("Encounter.latitude"),
+    );
+    expect(store.conflictingHeaders).toEqual([lats, lons]);
+  });
+
+  test("a conflict no cell shows still blocks and is listed", () => {
+    store.setSynonymFields(PRODUCTION_SYNONYMS);
+    const lons = ["Encounter.decimalLongitude", "Encounter.longitude"];
+    store._rawColumns = ["Encounter.genus", ...lons];
+    store._columnsDef = ["Encounter.genus"];
+    setSheet(store, [{ "Encounter.genus": "Tursiops truncatus" }]);
+    const { errors } = store.validateSpreadsheet();
+    lons.forEach((lon) => expect(errors[0][lon].id).toBe(SYNONYM_ERROR));
+    expect(store.conflictingHeaders).toEqual([lons]);
+  });
+
+  test("conflictingHeaders lists the date columns once", () => {
+    store.setSynonymFields(PRODUCTION_SYNONYMS);
+    store._rawColumns = ["Encounter.year", "Sighting.year"];
+    expect(store.conflictingHeaders).toEqual([
+      ["Encounter.year", "Sighting.year"],
+    ]);
+  });
+
   test("old Sighting-date draft submits only the mapped Encounter prefix", () => {
     // the old parser spliced Encounter.year into rawColumns (once per row) and dropped
     // Sighting.* from it, but rawData kept the Sighting.* values

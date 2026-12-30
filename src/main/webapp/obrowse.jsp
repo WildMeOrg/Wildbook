@@ -274,7 +274,7 @@ java.util.Properties" %>
         h += "<li>detectionStatusSummary: " + niceJson(new JSONObject(task.detectionStatusSummary())) + "</li>";
         h += "<li>identificationStatusSummary: " + niceJson(new JSONObject(task.identificationStatusSummary())) + "</li>";
         h += "<li>statusDetails: " + niceJson(task.getStatusDetails()) + "</li>";
-        h += "<li><a target=\"_new\" href=\"iaResults.jsp?taskId=" + task.getId() + "\">iaResults</a></li>";
+        h += "<li><a target=\"_new\" href=\"/react/match-results?taskId=" + java.net.URLEncoder.encode(task.getId(), java.nio.charset.StandardCharsets.UTF_8) + "\">match results</a></li>";
         h += "<li><a target=\"_new\" href=\"ia?v2&includeChildren&taskId=" + task.getId() + "\">JSON task tree</a></li>";
         h += "</ul>";
         return h;

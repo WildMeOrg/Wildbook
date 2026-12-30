@@ -29,7 +29,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * The bulk-import servlet writes the ImportTask's final status on the Shepherd it gave the
  * importer, then checks commitDBTransactionWithStatus(): false means "not saved", and the import
  * is then reported failed and never handed to detection. A non-deferred createImport() saves
- * through storeNewEncounter and friends, which commit the caller's transaction as they go, so it
+ * through Shepherd.persistAndCommit, which commits the caller's transaction as it goes, so it
  * must return with an active transaction, or an import that saved anything reads as unsaved.
  * A deferred import (the submissions API) must never commit the caller's transaction at all.
  */
@@ -145,8 +145,71 @@ class BulkImporterTransactionDbTest extends IdentificationDbTestSupport {
         }
         // the task update belongs to the caller's transaction, not to a write outside it
         assertEquals(List.of(RESERVED), reloadTask(importId), "the reserved task, unchanged");
-        // the import's own rows were committed by storeNewEncounter, as before
+        // the import's own rows were committed by persistAndCommit
         assertEncountersSaved(encIds);
+    }
+
+    @Test void aSightingThatCannotBeSavedFailsTheImport() throws Exception {
+        Shepherd sh = open("import-unsaved-sighting");
+        try {
+            Map<String, Object> tooLong = row(sh, "a.jpg");
+            tooLong.remove("Encounter.mediaAsset0");
+            put(tooLong, sh, "Encounter.sightingID", "s".repeat(150)); // the column holds 100 characters
+            List<Map<String, Object> > rows = new ArrayList<Map<String, Object> >();
+            rows.add(tooLong);
+            BulkImporter imp = new BulkImporter(nextImportId(), rows, null, null, sh);
+            javax.servlet.ServletException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                javax.servlet.ServletException.class, imp::createImport);
+            // the first commit fails, which is the encounter's
+            assertTrue(ex.getMessage().contains("could not save"), ex.getMessage());
+            assertTrue(ex.getMessage().contains("maximum length of 100"), ex.getMessage());
+        } finally {
+            sh.rollbackAndClose();
+        }
+    }
+
+    @Test void anEncounterIdAlreadyInTheDatabaseIsRefused() throws Exception {
+        String existingId = java.util.UUID.randomUUID().toString();
+        Shepherd setup = open("existing-encounter");
+        try {
+            Encounter existing = new Encounter();
+            existing.setId(existingId);
+            existing.setGenus("Manta");
+            existing.setSpecificEpithet("birostris");
+            existing.setSubmitterID("someone-else");
+            assertEquals(existingId, setup.storeNewEncounter(existing, existingId));
+        } finally {
+            setup.rollbackAndClose();
+        }
+        String importId = nextImportId();
+        Shepherd sh = open("import-existing-id");
+        try {
+            MediaAsset ma = boxedAsset(sh);
+            Map<String, MediaAsset> maMap = new HashMap<String, MediaAsset>();
+            maMap.put("a.jpg", ma);
+            Map<String, Object> taken = row(sh, "a.jpg");
+            put(taken, sh, "Encounter.id", existingId.toUpperCase()); // matched case-insensitively
+            List<Map<String, Object> > rows = new ArrayList<Map<String, Object> >();
+            rows.add(taken);
+            BulkImporter imp = new BulkImporter(importId, rows, maMap, null, sh);
+            javax.servlet.ServletException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                javax.servlet.ServletException.class, imp::createImport);
+            assertTrue(ex.getMessage().contains("Encounter ID unavailable"), ex.getMessage());
+            assertTrue(imp.getEncounters().isEmpty(), "no row was processed");
+        } finally {
+            sh.rollbackAndClose();
+        }
+        Shepherd check = open("check-existing");
+        try {
+            Encounter stored = check.getEncounter(existingId);
+            assertNotNull(stored);
+            assertEquals("Manta", stored.getGenus());
+            assertEquals("someone-else", stored.getSubmitterID());
+            assertTrue(stored.getAnnotations() == null || stored.getAnnotations().isEmpty(),
+                "no photo was added");
+        } finally {
+            check.rollbackAndClose();
+        }
     }
 
     @Test void deferredImportLeavesTheCallersTransactionUncommitted() throws Exception {

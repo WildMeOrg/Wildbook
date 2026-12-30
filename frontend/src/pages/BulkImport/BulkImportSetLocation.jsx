@@ -24,6 +24,7 @@ export const BulkImportSetLocation = observer(({ store }) => {
   const submissionId = store.submissionId || uuidv4();
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [showFailureModal, setShowFailureModal] = useState(false);
+  const [alreadySubmitted, setAlreadySubmitted] = useState(false);
   const [lastEditedDate, setLastEditedDate] = useState(
     dayjs().format("YYYY-MM-DD"),
   );
@@ -68,7 +69,16 @@ export const BulkImportSetLocation = observer(({ store }) => {
     store.setLocationID(Array.from(newSet));
   };
 
+  // the server refuses this draft's ID for good, so only a new draft can be imported. The
+  // reload clears what the store reset leaves (the uploader, the locations, the file name)
+  const handleStartNewUpload = () => {
+    store.resetToDefaults();
+    localStorage.removeItem("lastBulkImportTask");
+    window.location.reload();
+  };
+
   const handleStartImport = useCallback(async () => {
+    setAlreadySubmitted(false);
     // a message the response body carries ({errors: "..."} or {message}), else null
     const messageOf = (data) =>
       [data?.errors, data?.message].find(
@@ -120,6 +130,7 @@ export const BulkImportSetLocation = observer(({ store }) => {
         store.setSubmissionTransportError(
           intl.formatMessage({ id: "BULK_IMPORT_ALREADY_SUBMITTED" }),
         );
+        setAlreadySubmitted(true);
         setShowFailureModal(true);
         return;
       }
@@ -276,6 +287,7 @@ export const BulkImportSetLocation = observer(({ store }) => {
           setShowFailureModal(false);
         }}
         errorMessage={store.submissionTransportError ?? store.submissionErrors}
+        onStartNewUpload={alreadySubmitted ? handleStartNewUpload : undefined}
       />
     </div>
   );

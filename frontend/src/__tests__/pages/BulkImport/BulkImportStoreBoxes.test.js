@@ -266,7 +266,14 @@ describe("BulkImportStore with box columns", () => {
     validate(store, ["a.jpg", "b.jpg"]);
     expect(store.isBoxedSheet).toBe(false);
     const { fieldNames, at } = await postOf(store);
-    expect(fieldNames).toEqual([...cols, A0, A2, "Encounter.mediaAsset1"]);
+    // the epithet of the genus cell's "Genus epithet" gets its own column
+    expect(fieldNames).toEqual([
+      ...cols,
+      A0,
+      A2,
+      "Encounter.mediaAsset1",
+      "Encounter.specificEpithet",
+    ]);
     expect(at(0, A0)).toBe("a.jpg");
     expect(at(0, "Encounter.mediaAsset1")).toBe("b.jpg");
     expect(at(0, A2)).toBeUndefined();

@@ -5,7 +5,7 @@ import { BulkImportSetLocation } from "../../../pages/BulkImport/BulkImportSetLo
 import BulkImportStore from "../../../pages/BulkImport/BulkImportStore";
 import { client } from "../../../api/client";
 import { useSiteSettings } from "../../../SiteSettingsContext";
-import { PRODUCTION_SYNONYMS } from "../../../__fixtures__/productionSynonyms";
+import PRODUCTION_SYNONYMS from "../../../__fixtures__/productionSynonyms.json";
 import { renderWithProviders } from "../../../utils/utils";
 import { uploadCsv } from "../../../__fixtures__/bulkImportUpload";
 
@@ -290,6 +290,7 @@ describe("bulk-import dates on submit", () => {
     expect(store.missingRequiredColumns).toEqual([]);
     expect(store.validationErrors).toEqual({});
     expect(nextButton()).toBeDisabled();
+    expect(screen.getByText(/BULK_IMPORT_NO_DATA_ROWS/)).toBeInTheDocument();
   });
 
   test("an edited Sighting date with a one-digit hour posts that hour", async () => {

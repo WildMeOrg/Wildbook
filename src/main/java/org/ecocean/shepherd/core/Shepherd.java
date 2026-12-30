@@ -449,7 +449,6 @@ public class Shepherd {
      * @see Encounter
      */
     public void throwAwayEncounter(Encounter enc) {
-        enc.opensearchUnindexQuiet();
         pm.deletePersistent(enc);
     }
 
@@ -487,7 +486,6 @@ public class Shepherd {
     }
 
     public void throwAwayOccurrence(Occurrence occ) {
-        occ.opensearchUnindexQuiet();
         pm.deletePersistent(occ);
     }
 
@@ -503,7 +501,6 @@ public class Shepherd {
      */
     public void throwAwayMarkedIndividual(MarkedIndividual bye_bye_sharky) {
         throwAwayScheduledIndividualMergesFor(bye_bye_sharky);
-        bye_bye_sharky.opensearchUnindexQuiet();
         pm.deletePersistent(bye_bye_sharky);
     }
 
@@ -2642,12 +2639,13 @@ public class Shepherd {
         return null;
     }
 
-    // note: if existing user is found *and* fullName is set, user will get updated with new name!
-    // (this is to replicate legacy behavior of creating users during encounter submission)
+    // A name supplied on an encounter report belongs to a new contact only.
     public User getOrCreateUserByEmailAddress(String email, String fullName) {
         if (Util.stringIsEmptyOrNull(email)) return null;
         User user = getUserByEmailAddress(email);
-        if (user == null) user = new User(email, Util.generateUUID());
+        if (user != null) return user;
+
+        user = new User(email, Util.generateUUID());
         if (!Util.stringIsEmptyOrNull(fullName)) user.setFullName(fullName);
         getPM().makePersistent(user);
         return user;
@@ -3654,6 +3652,22 @@ public class Shepherd {
     }
 
     /**
+     * Persists the object and commits, or rolls back and throws. The storeNew* methods log a failed
+     * save and carry on; use this when the caller has to know the object was saved.
+     */
+    public void persistAndCommit(Object obj) {
+        beginDBTransaction();
+        try {
+            pm.makePersistent(obj);
+            pm.currentTransaction().commit();
+            ShepherdState.setShepherdState(action + "_" + shepherdID, "commit");
+        } catch (RuntimeException ex) {
+            rollbackDBTransaction();
+            throw ex;
+        }
+    }
+
+    /**
      * Since we call these together all over Wildbook
      */
     public void updateDBTransaction() {
@@ -4509,6 +4523,45 @@ public class Shepherd {
 
         query.closeAll();
         return listy;
+    }
+
+    /**
+     * Every relationship that points at the individual, by object or by stored id. The two can
+     * differ on older rows, and getAllRelationshipsForMarkedIndividual only goes by stored id.
+     */
+    public List<Relationship> getAllRelationshipsReferencing(MarkedIndividual indiv) {
+        Query q = pm.newQuery(Relationship.class,
+            "individual1 == indiv || individual2 == indiv || " +
+            "markedIndividualName1 == indivId || markedIndividualName2 == indivId");
+
+        q.declareParameters("org.ecocean.MarkedIndividual indiv, String indivId");
+        try {
+            Collection<?> found = (Collection<?>)q.execute(indiv, indiv.getIndividualID());
+            List<Relationship> rels = new ArrayList<Relationship>();
+            for (Object obj : found) {
+                if (!JDOHelper.isDeleted(obj)) rels.add((Relationship)obj);
+            }
+            return rels;
+        } finally {
+            q.closeAll();
+        }
+    }
+
+    /** Every membership that points at the individual, including any that no social unit lists. */
+    public List<Membership> getAllMembershipsReferencing(MarkedIndividual indiv) {
+        Query q = pm.newQuery(Membership.class, "mi == indiv");
+
+        q.declareParameters("org.ecocean.MarkedIndividual indiv");
+        try {
+            Collection<?> found = (Collection<?>)q.execute(indiv);
+            List<Membership> memberships = new ArrayList<Membership>();
+            for (Object obj : found) {
+                if (!JDOHelper.isDeleted(obj)) memberships.add((Membership)obj);
+            }
+            return memberships;
+        } finally {
+            q.closeAll();
+        }
     }
 
     public ArrayList<String> getAllSocialUnitsForMarkedIndividual(String indieName) {

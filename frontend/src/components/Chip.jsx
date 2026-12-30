@@ -1,10 +1,17 @@
 import React from "react";
+import { useIntl } from "react-intl";
 import { useSiteSettings } from "../SiteSettingsContext";
+import { isNoLocationIdFilter } from "./filterFields/noLocationIdFilter";
 
 function Chip({ children }) {
   const { data } = useSiteSettings();
+  const intl = useIntl();
 
   function renderFilter(filter) {
+    if (isNoLocationIdFilter(filter)) {
+      return intl.formatMessage({ id: "FILTER_NO_LOCATION_ID" });
+    }
+
     function getLabelById(options, id) {
       const option = options?.find((opt) => opt.value === id);
       let label = "";

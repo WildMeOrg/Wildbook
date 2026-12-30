@@ -61,6 +61,7 @@ import org.ecocean.media.MediaAsset;
 import org.ecocean.servlet.IAGateway;
 import org.ecocean.servlet.ServletUtilities;
 import org.ecocean.servlet.importer.ImportTask;
+import org.ecocean.servlet.importer.RunningImports;
 import org.ecocean.shepherd.core.AdvisoryLock;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.shepherd.core.ShepherdPMF;
@@ -789,6 +790,37 @@ class BulkImportDuplicateGuardTest {
         return withFile().put("processInBackground", false);
     }
 
+    @Test void aFastWorkerDoesNotChangeTheResponse() throws Exception {
+        // the worker ends, failed, before the request has written its response
+        Call c = new Call(withFile());
+        c.runWorker = true;
+        c.mediaFailure = new ApiException("bad image", new JSONObject().put("code", "INVALID"));
+        post(c);
+        assertEquals("failed", c.held.getStatus());
+        assertEquals(200, c.status(), c.response.toString());
+        assertTrue(c.response.getBoolean("success"));
+        assertTrue(c.response.getBoolean("backgrounded"));
+        assertFalse(c.response.has("errors"), "the worker's errors: " + c.response);
+        assertFalse(c.response.has("numberMediaAssetsCreated"),
+            "the worker's result: " + c.response);
+    }
+
+    @Test void detectionHandoffUsesRequestContext() throws Exception {
+        for (boolean inBackground : new boolean[] { true, false }) {
+            Call c = new Call(withFile().put("skipDetection", false).put("processInBackground",
+                inBackground));
+            c.requestContext = "context1";
+            c.runWorker = true;
+            c.iaEligible = true;
+            post(c);
+            assertEquals(200, c.status(), c.response.toString());
+            assertEquals(1, c.iaHandoffs);
+            c.byAction("BulkImport.initiateIA()");
+            for (Object context : c.shepherdContexts)
+                assertEquals("context1", context, c.shepherdContexts.toString());
+        }
+    }
+
     @Test void workerRuntimeFailureMarksTheTaskFailed() throws Exception {
         Call c = new Call(withFile());
         c.requestContext = "context1";
@@ -799,6 +831,7 @@ class BulkImportDuplicateGuardTest {
         assertEquals(1, c.mediaCreated);
         assertEquals(0, c.importers);
         assertEquals("failed", c.held.getStatus());
+        assertFailureSaved(c.held, 1, "media store unavailable");
         c.byAction(WRITER);
         for (Object context : c.shepherdContexts) assertEquals("context1", context, "the failure is written on the request's context");
     }
@@ -813,6 +846,42 @@ class BulkImportDuplicateGuardTest {
         assertEquals(200, c.status());
         assertTrue(thrown.get() instanceof OutOfMemoryError, "the Error left the worker: " + thrown.get());
         assertEquals("failed", c.held.getStatus());
+        assertFailureSaved(c.held, 1, "import failed unexpectedly");
+    }
+
+    /** The task's last error is the failure itself, with this text. */
+    static void assertFailureSaved(ImportTask t, int numErrors, String text) {
+        JSONArray errors = t.getErrors();
+        assertNotNull(errors, "the task says why it failed");
+        assertEquals(numErrors, errors.length(), errors.toString());
+        JSONObject last = errors.getJSONObject(numErrors - 1);
+        assertEquals("IMPORT_FAILED", last.getString("type"));
+        assertTrue(last.getString("details").contains(text), errors.toString());
+    }
+
+    @Test void workerImportFailureIsSavedOnTheTask() throws Exception {
+        for (Exception failure : new Exception[] {
+            new IllegalStateException("value too long"), new javax.servlet.ServletException("value too long")
+        }) {
+            Call c = new Call(background());
+            c.runWorker = true;
+            c.importFailure = failure;
+            post(c);
+            assertEquals(1, c.importers);
+            assertEquals("failed", c.held.getStatus());
+            assertFailureSaved(c.held, 1, "value too long");
+        }
+    }
+
+    @Test void workerImportFailureKeepsToleratedMediaErrors() throws Exception {
+        Call c = new Call(withFile().put("tolerance", new JSONObject().put("failImportOnError", false)));
+        c.runWorker = true;
+        c.mediaFailure = new ApiException("bad image", new JSONObject().put("code", "INVALID"));
+        c.importFailure = new IllegalStateException("value too long");
+        post(c);
+        assertEquals(1, c.importers);
+        assertEquals("failed", c.held.getStatus());
+        assertFailureSaved(c.held, 2, "value too long");
     }
 
     @Test void workerBlockedByMediaErrorsMarksTheTaskFailedOnce() throws Exception {
@@ -848,6 +917,7 @@ class BulkImportDuplicateGuardTest {
         assertFalse(c.response.getBoolean("success"));
         assertEquals(1, c.persisted.size(), "the task was reserved");
         assertEquals("failed", c.held.getStatus());
+        assertFailureSaved(c.held, 1, "media store unavailable");
         verify(c.byAction(REQUEST)).rollbackAndClose();
     }
 
@@ -884,6 +954,7 @@ class BulkImportDuplicateGuardTest {
         assertEquals(0, c.deepReindexes);
         assertEquals(0, c.iaHandoffs);
         assertEquals("failed", row.getStatus());
+        assertFailureSaved(row, 1, "import could not be saved");
         Shepherd request = c.byAction(REQUEST);
         InOrder order = inOrder(request);
         order.verify(request).commitDBTransactionWithStatus();
@@ -942,6 +1013,7 @@ class BulkImportDuplicateGuardTest {
         verify(worker, never()).commitDBTransactionWithStatus();
         verify(worker).rollbackAndClose();
         assertEquals("failed", c.held.getStatus());
+        assertFailureSaved(c.held, 1, "import could not be saved");
         assertEquals(0, c.deepReindexes);
     }
 
@@ -970,6 +1042,7 @@ class BulkImportDuplicateGuardTest {
         assertTrue(error.contains("cannot start a thread"), "the launch failure is reported: " + error);
         assertEquals(0, c.importers);
         assertEquals("failed", c.held.getStatus(), "the task that could not be removed is not left processing");
+        assertFailureSaved(c.held, 1, "cannot start a thread");
     }
 
     @Test void foregroundDuplicateLeavesTheExistingTaskAlone() throws Exception {
@@ -996,6 +1069,7 @@ class BulkImportDuplicateGuardTest {
         assertEquals(1, c.importers, "the worker imported");
         verify(c.byAction(WORKER)).rollbackAndClose();
         assertEquals("failed", row.getStatus(), "the unsaved import is not left processing");
+        assertFailureSaved(row, 1, "import could not be saved");
         assertEquals(0, c.deepReindexes, "nothing saved, nothing reindexed");
         assertEquals(0, c.iaHandoffs, "nothing saved, nothing sent to IA");
         assertTrue(c.archived.stream().anyMatch(a -> a.contains("backgroundComplete_failed")), c.archived.toString());
@@ -1060,8 +1134,92 @@ class BulkImportDuplicateGuardTest {
         assertEquals("import refused", thrown.getMessage());
         assertEquals(1, c.importers);
         assertEquals("failed", c.held.getStatus());
+        assertFailureSaved(c.held, 1, "import refused");
         verify(c.byAction(REQUEST)).rollbackAndClose();
         verify(c.byAction(REQUEST), never()).commitDBTransactionWithStatus();
+    }
+
+    // ---- a running import is marked, so its task cannot be deleted. Each test uses its own id:
+    // other tests here capture a worker and never run it, which leaves BULK_ID marked
+
+    static String ownId(JSONObject payload) {
+        String id = java.util.UUID.randomUUID().toString();
+        payload.put("bulkImportId", id);
+        return id;
+    }
+
+    @Test void backgroundImportIsMarkedUntilTheWorkerEnds() throws Exception {
+        JSONObject payload = background();
+        String id = ownId(payload);
+        Call c = new Call(payload);
+        List<Boolean> marked = new ArrayList<Boolean>();
+        c.requestContext = "context7";
+        c.reserveLookup = inv -> { marked.add(RunningImports.isRunning("context7", id)); return null; };
+        c.finalLookup = inv -> { marked.add(RunningImports.isRunning("context7", id)); return c.held; };
+        c.afterDoPost = () -> {
+            marked.add(RunningImports.isRunning("context7", id)); // answered, the worker still waiting
+            c.launched.get(0).run();
+        };
+        post(c);
+        assertEquals(200, c.status(), c.response.toString());
+        assertEquals("complete", c.held.getStatus());
+        assertEquals(Arrays.asList(true, true, true), marked,
+            "before the task is saved, after the response, and during the import");
+        assertFalse(RunningImports.isRunning("context7", id), "the worker has ended");
+    }
+
+    @Test void foregroundImportIsMarkedUntilTheRequestEnds() throws Exception {
+        JSONObject payload = valid();
+        String id = ownId(payload);
+        Call c = new Call(payload);
+        List<Boolean> marked = new ArrayList<Boolean>();
+        c.requestContext = "context7";
+        c.reserveLookup = inv -> { marked.add(RunningImports.isRunning("context7", id)); return null; };
+        c.finalLookup = inv -> { marked.add(RunningImports.isRunning("context7", id)); return c.held; };
+        post(c);
+        assertEquals(200, c.status(), c.response.toString());
+        assertEquals(Arrays.asList(true, true), marked, "before the task is saved, and during the import");
+        assertFalse(RunningImports.isRunning("context7", id));
+    }
+
+    @Test void aFailedImportIsNotLeftMarked() throws Exception {
+        // the worker fails with an Error
+        JSONObject worker = background();
+        String workerId = ownId(worker);
+        Call a = new Call(worker);
+        a.requestContext = "context7";
+        a.importFailure = new OutOfMemoryError("import ran out of memory");
+        assertThrows(OutOfMemoryError.class, () -> post(a, r -> r.run()));
+        assertFalse(RunningImports.isRunning("context7", workerId));
+
+        // the foreground import fails with an Error
+        JSONObject foreground = valid();
+        String foregroundId = ownId(foreground);
+        Call b = new Call(foreground);
+        b.requestContext = "context7";
+        b.importFailure = new OutOfMemoryError("import ran out of memory");
+        assertThrows(OutOfMemoryError.class, () -> post(b));
+        assertFalse(RunningImports.isRunning("context7", foregroundId));
+
+        // the worker never starts
+        JSONObject unlaunched = background();
+        String unlaunchedId = ownId(unlaunched);
+        Call d = new Call(unlaunched);
+        d.requestContext = "context7";
+        d.launchFails = true;
+        post(d);
+        assertEquals(500, d.status());
+        assertFalse(RunningImports.isRunning("context7", unlaunchedId));
+
+        // the reservation finds the id taken
+        JSONObject taken = background();
+        String takenId = ownId(taken);
+        Call e = new Call(taken);
+        e.requestContext = "context7";
+        e.reserveLookup = inv -> existing("processing-background");
+        post(e);
+        assertEquals(409, e.status());
+        assertFalse(RunningImports.isRunning("context7", takenId));
     }
 
     static int countLog(ImportTask t, String text) {

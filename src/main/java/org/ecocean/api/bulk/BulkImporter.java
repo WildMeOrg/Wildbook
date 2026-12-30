@@ -143,11 +143,12 @@ public class BulkImporter {
     throws ServletException {
         JSONObject rtn = new JSONObject();
         List<Base> needIndexing = new ArrayList<Base>();
-        // a non-deferred import saves through storeNew* calls that commit the caller's transaction;
+        // a non-deferred import saves each object with a commit of the caller's transaction (persist);
         // a caller that came in with an open transaction gets one back (a new one), so it can
         // commit its own final update, such as the ImportTask status
         boolean reopenTransaction = !deferSideEffects && myShepherd.isDBTransactionActive();
 
+        requireNewEncounterIds();
         logProgress("begin processRows");
         for (int rowNum = 0; rowNum < dataRows.size(); rowNum++) {
             if (rowNum % 100 == 0) logProgress("processRow=" + rowNum);
@@ -238,9 +239,8 @@ public class BulkImporter {
         }
         arr = new JSONArray();
         for (Encounter enc : encounterCache.values()) {
-            // it is a certain kind of painful that if you do not pass id here it assigns a new random one
-            if (deferSideEffects) { enc.setEncounterNumber(enc.getId()); myShepherd.getPM().makePersistent(enc); }
-            else myShepherd.storeNewEncounter(enc, enc.getId());
+            enc.setEncounterNumber(enc.getId());
+            persist(enc, "encounter " + enc.getId());
             trace("EEEE " + enc);
             arr.put(enc.getId());
             needIndexing.add(enc);
@@ -258,8 +258,7 @@ public class BulkImporter {
         rtn.put("encounters", arr);
         arr = new JSONArray();
         for (Occurrence occ : occurrenceCache.values()) {
-            if (deferSideEffects) myShepherd.getPM().makePersistent(occ);
-            else myShepherd.storeNewOccurrence(occ);
+            persist(occ, "sighting " + occ.getId());
             trace("OOOO " + occ);
             arr.put(occ.getId());
             needIndexing.add(occ);
@@ -270,8 +269,7 @@ public class BulkImporter {
         rtn.put("sightings", arr);
         arr = new JSONArray();
         for (MarkedIndividual indiv : individualCache.values()) {
-            if (deferSideEffects) myShepherd.getPM().makePersistent(indiv);
-            else myShepherd.storeNewMarkedIndividual(indiv);
+            persist(indiv, "individual " + indiv.getId());
             indiv.refreshNamesCache();
             trace("IIII " + indiv);
             arr.put(indiv.getId());
@@ -282,8 +280,7 @@ public class BulkImporter {
         logProgress("end persist MarkedIndividual");
         rtn.put("individuals", arr);
         for (Project proj : projectCache.values()) {
-            if (deferSideEffects) myShepherd.getPM().makePersistent(proj);
-            else myShepherd.storeNewProject(proj);
+            persist(proj, "project " + proj.getId());
             trace("PPPP " + proj);
             persistenceTicks++;
             markProgress(persistenceTicks, persistenceTicksTotal, 0.7d, 0.3d);
@@ -302,6 +299,21 @@ public class BulkImporter {
             myShepherd.beginDBTransaction();
         logProgress("end createImport()");
         return rtn;
+    }
+
+    // a deferred import leaves the commit to its caller; otherwise the object is committed now, and
+    // one that cannot be saved fails the import
+    private void persist(Object obj, String name)
+    throws ServletException {
+        if (deferSideEffects) {
+            myShepherd.getPM().makePersistent(obj);
+            return;
+        }
+        try {
+            myShepherd.persistAndCommit(obj);
+        } catch (RuntimeException ex) {
+            throw new ServletException("could not save " + name + ": " + ex, ex);
+        }
     }
 
     // this assumes all values have been validated, so just go for it! set data with values. good luck!
@@ -323,7 +335,7 @@ public class BulkImporter {
         MarkedIndividual indiv = getOrCreateMarkedIndividual(indivId, fmap);
         // we will *always* get some Occurrence
         Occurrence occ = getOrCreateOccurrence(fmap);
-        Encounter enc = getOrCreateEncounter(fmap, indiv, occ);
+        Encounter enc = getOrCreateEncounter(fmap);
         if (indiv != null) {
             indiv.addEncounter(enc);
             enc.setIndividual(indiv);
@@ -1153,39 +1165,53 @@ public class BulkImporter {
         return indiv;
     }
 
-    private Encounter getOrCreateEncounter(Map<String, BulkValidator> fmap, MarkedIndividual indiv,
-        Occurrence occ) {
+    // a supplied ID names a new encounter (requireNewEncounterIds checked the database), or one
+    // that an earlier row of this import created
+    private Encounter getOrCreateEncounter(Map<String, BulkValidator> fmap) {
         String encId = null;
-        Encounter enc = null;
 
         if (fmap.containsKey("Encounter.id")) encId = fmap.get("Encounter.id").getValueString();
         if ((encId == null) && fmap.containsKey("Encounter.catalogNumber"))
             encId = fmap.get("Encounter.catalogNumber").getValueString();
-        if (encId != null) {
-            if (encounterCache.containsKey(encId)) {
-                return encounterCache.get(encId);
-            } else {
-                enc = myShepherd.getEncounter(encId);
-            }
-/*
-   i have removed this block because it is giving bizarre behavior, especially with test data where we
-   often have occ id and indiv id set to recycled values, causing this to be activated
-        } else if ((indiv != null) && (occ != null)) {
-            // apparently this is a thing?
-            enc = myShepherd.getEncounterByIndividualAndOccurrence(indiv.getId(), occ.getId());
-            // this doesnt read from cache - not sure how much of a problem that will be, but likely some
- */
-        }
-        if (enc == null) {
-            enc = new Encounter();
-            if (encId == null) encId = Util.generateUUID();
-            enc.setId(encId);
-            enc.setDWCDateAdded();
-            enc.setDWCDateLastModified();
-        }
+        if ((encId != null) && encounterCache.containsKey(encId)) return encounterCache.get(encId);
+        Encounter enc = new Encounter();
+        if (encId == null) encId = Util.generateUUID();
+        enc.setId(encId);
+        enc.setDWCDateAdded();
+        enc.setDWCDateLastModified();
         enc.setSkipAutoIndexing(true);
-        if (encId != null) encounterCache.put(encId, enc);
+        encounterCache.put(encId, enc);
         return enc;
+    }
+
+    /**
+     * Encounter IDs supplied in the rows must not already exist. Validation reports them per cell;
+     * this rechecks them before any row is processed and fails the whole import if any is taken
+     * or the database cannot be read. It is a recheck, not an atomic reservation.
+     */
+    private void requireNewEncounterIds()
+    throws ServletException {
+        Set<String> supplied = new java.util.LinkedHashSet<String>();
+        for (Map<String, Object> row : dataRows) {
+            for (Object fieldObj : row.values()) {
+                if (!(fieldObj instanceof BulkValidator)) continue;
+                BulkValidator bv = (BulkValidator)fieldObj;
+                if (!"Encounter.id".equals(BulkValidator.canonicalFieldName(bv.getFieldName())))
+                    continue;
+                String id = bv.getValueString();
+                if (id != null) supplied.add(id.toLowerCase());
+            }
+        }
+        if (supplied.isEmpty()) return;
+        Set<String> inUse;
+        try {
+            inUse = BulkImportUtil.encounterIdsInUse(supplied, myShepherd);
+        } catch (Exception ex) {
+            throw new ServletException("could not check whether the Encounter IDs are available: " +
+                    ex);
+        }
+        if (!inUse.isEmpty())
+            throw new ServletException("Encounter ID unavailable: " + String.join(", ", inUse));
     }
 
     private User getOrCreateUser(String email, String fullname, String affiliation) {
