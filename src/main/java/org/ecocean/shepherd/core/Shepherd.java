@@ -449,7 +449,6 @@ public class Shepherd {
      * @see Encounter
      */
     public void throwAwayEncounter(Encounter enc) {
-        enc.opensearchUnindexQuiet();
         pm.deletePersistent(enc);
     }
 
@@ -487,7 +486,6 @@ public class Shepherd {
     }
 
     public void throwAwayOccurrence(Occurrence occ) {
-        occ.opensearchUnindexQuiet();
         pm.deletePersistent(occ);
     }
 
@@ -503,7 +501,6 @@ public class Shepherd {
      */
     public void throwAwayMarkedIndividual(MarkedIndividual bye_bye_sharky) {
         throwAwayScheduledIndividualMergesFor(bye_bye_sharky);
-        bye_bye_sharky.opensearchUnindexQuiet();
         pm.deletePersistent(bye_bye_sharky);
     }
 
@@ -2642,12 +2639,13 @@ public class Shepherd {
         return null;
     }
 
-    // note: if existing user is found *and* fullName is set, user will get updated with new name!
-    // (this is to replicate legacy behavior of creating users during encounter submission)
+    // A name supplied on an encounter report belongs to a new contact only.
     public User getOrCreateUserByEmailAddress(String email, String fullName) {
         if (Util.stringIsEmptyOrNull(email)) return null;
         User user = getUserByEmailAddress(email);
-        if (user == null) user = new User(email, Util.generateUUID());
+        if (user != null) return user;
+
+        user = new User(email, Util.generateUUID());
         if (!Util.stringIsEmptyOrNull(fullName)) user.setFullName(fullName);
         getPM().makePersistent(user);
         return user;
@@ -3650,6 +3648,22 @@ public class Shepherd {
             System.out.println("commitDBTransactionWithStatus: commit failed: " + e);
             e.printStackTrace();
             return false;
+        }
+    }
+
+    /**
+     * Persists the object and commits, or rolls back and throws. The storeNew* methods log a failed
+     * save and carry on; use this when the caller has to know the object was saved.
+     */
+    public void persistAndCommit(Object obj) {
+        beginDBTransaction();
+        try {
+            pm.makePersistent(obj);
+            pm.currentTransaction().commit();
+            ShepherdState.setShepherdState(action + "_" + shepherdID, "commit");
+        } catch (RuntimeException ex) {
+            rollbackDBTransaction();
+            throw ex;
         }
     }
 

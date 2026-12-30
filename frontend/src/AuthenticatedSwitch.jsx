@@ -106,7 +106,10 @@ export default function AuthenticatedSwitch({
             <Route path="/home" element={<Home />} />
             <Route path="/individual" element={<Individual />} />
             <Route path="/individuals" element={<Individual />} />
-            <Route path="/report" element={<ReportEncounter />} />
+            <Route
+              path="/report"
+              element={<ReportEncounter currentUser={data} />}
+            />
             <Route path="/reportConfirm" element={<ReportConfirm />} />
             <Route path="/encounter" element={<Encounter />} />
 

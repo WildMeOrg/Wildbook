@@ -571,4 +571,131 @@ class IndexingPendingParkTest {
         verify(im, never()).addIndexingQueueEntry(anyString(), any(), anyBoolean());
         verify(pm, times(0)).putUserObject(any(), any());
     }
+
+    // ---- deletes: addPendingUnindex -----------------------------------------------------------
+
+    private static IndexingManager.PendingEntry deleteEntry(String id) {
+        return new IndexingManager.PendingEntry(id, Encounter.class, true, null, "encounter");
+    }
+
+    // postDelete fires on flush. The unindex must wait for the commit, exactly like an index
+    // request, and then reach the queue as a document delete carrying the captured index name.
+    @Test void addPendingUnindex_parksUntilCommit_thenHandsOverADocumentDelete() {
+        DataStoreCache l2 = mock(DataStoreCache.class);
+        PersistenceManagerFactory pmf = mock(PersistenceManagerFactory.class);
+
+        when(pmf.getDataStoreCache()).thenReturn(l2);
+        PersistenceManager pm = preparedPm(pmf);
+        IndexingManager im = mock(IndexingManager.class);
+
+        try (MockedStatic<IndexingManagerFactory> factory = mockStatic(IndexingManagerFactory.class)) {
+            factory.when(IndexingManagerFactory::getIndexingManager).thenReturn(im);
+            IndexingManager.addPendingUnindex(pm, "enc-del-1", Encounter.class, "encounter");
+            assertEquals(1, bucketOf(pm).size(), "the delete waits for the transaction");
+            verify(im, never()).addUnindexQueueEntry(anyString(), any(), anyString());
+
+            IndexingManager.completePendingEntries(pm, IndexingManager.Outcome.COMMITTED);
+        }
+        verify(im).addUnindexQueueEntry("enc-del-1", Encounter.class, "encounter");
+        verify(im, never()).addIndexingQueueEntry(anyString(), any(), anyBoolean());
+        verify(l2, never()).evict(any()); // nothing was cached for a row that is gone
+    }
+
+    // The point of #1828: a delete that rolls back keeps its row, so it must keep its document.
+    @Test void addPendingUnindex_rolledBack_isDropped() {
+        PersistenceManagerFactory pmf = mock(PersistenceManagerFactory.class);
+        PersistenceManager pm = preparedPm(pmf);
+        IndexingManager im = mock(IndexingManager.class);
+
+        try (MockedStatic<IndexingManagerFactory> factory = mockStatic(IndexingManagerFactory.class)) {
+            factory.when(IndexingManagerFactory::getIndexingManager).thenReturn(im);
+            IndexingManager.addPendingUnindex(pm, "enc-del-rb", Encounter.class, "encounter");
+            IndexingManager.completePendingEntries(pm, IndexingManager.Outcome.ROLLED_BACK);
+        }
+        verify(im, never()).addUnindexQueueEntry(anyString(), any(), anyString());
+        verify(im, never()).addIndexingQueueEntry(anyString(), any(), anyBoolean());
+    }
+
+    // An outcome we cannot interpret never runs a delete; the reconciler removes the document
+    // later if the row really is gone.
+    @Test void addPendingUnindex_unknownOutcome_isDropped() {
+        PersistenceManagerFactory pmf = mock(PersistenceManagerFactory.class);
+        PersistenceManager pm = preparedPm(pmf);
+        IndexingManager im = mock(IndexingManager.class);
+
+        try (MockedStatic<IndexingManagerFactory> factory = mockStatic(IndexingManagerFactory.class)) {
+            factory.when(IndexingManagerFactory::getIndexingManager).thenReturn(im);
+            IndexingManager.addPendingUnindex(pm, "enc-del-unk", Encounter.class, "encounter");
+            IndexingManager.completePendingEntries(pm, IndexingManager.Outcome.UNKNOWN);
+        }
+        verify(im, never()).addUnindexQueueEntry(anyString(), any(), anyString());
+    }
+
+    // A caller with no transaction to wait for (already committed, or no PM) is not deferred.
+    @Test void addPendingUnindex_inactiveTransaction_enqueuesTheDeleteImmediately() {
+        PersistenceManagerFactory pmf = mock(PersistenceManagerFactory.class);
+        Transaction tx = mock(Transaction.class);
+
+        when(tx.isActive()).thenReturn(false);
+        PersistenceManager pm = pmWithUserObjects(pmf, tx);
+        IndexingManager.installPendingBucket(pm);
+        IndexingManager im = mock(IndexingManager.class);
+
+        try (MockedStatic<IndexingManagerFactory> factory = mockStatic(IndexingManagerFactory.class)) {
+            factory.when(IndexingManagerFactory::getIndexingManager).thenReturn(im);
+            IndexingManager.addPendingUnindex(pm, "enc-del-now", Encounter.class, "encounter");
+            IndexingManager.addPendingUnindex(null, "enc-del-nopm", Encounter.class, "encounter");
+        }
+        verify(im).addUnindexQueueEntry("enc-del-now", Encounter.class, "encounter");
+        verify(im).addUnindexQueueEntry("enc-del-nopm", Encounter.class, "encounter");
+        assertEquals(0, bucketOf(pm).size());
+    }
+
+    @Test void addPendingUnindex_withoutIdClassOrIndexName_isANoOp() {
+        PersistenceManagerFactory pmf = mock(PersistenceManagerFactory.class);
+        PersistenceManager pm = preparedPm(pmf);
+        IndexingManager im = mock(IndexingManager.class);
+
+        try (MockedStatic<IndexingManagerFactory> factory = mockStatic(IndexingManagerFactory.class)) {
+            factory.when(IndexingManagerFactory::getIndexingManager).thenReturn(im);
+            IndexingManager.addPendingUnindex(pm, null, Encounter.class, "encounter");
+            IndexingManager.addPendingUnindex(pm, "enc-x", null, "encounter");
+            IndexingManager.addPendingUnindex(pm, "enc-x", Encounter.class, null);
+        }
+        assertEquals(0, bucketOf(pm).size());
+        verify(im, never()).addUnindexQueueEntry(any(), any(), any());
+    }
+
+    // Stored on an earlier flush, then deleted, in one transaction: once the delete commits there
+    // is no row to index, so the delete replaces the index request instead of queueing behind
+    // its not-found retries. Other objects' requests are untouched.
+    @Test void bucket_deleteSupersedesAnEarlierIndexRequestForTheSameObject() {
+        IndexingManager.PendingBucket b = new IndexingManager.PendingBucket(null);
+
+        b.park(entry("a", false));
+        b.park(entry("b", false));
+        b.park(deleteEntry("a"));
+        List<IndexingManager.PendingEntry> drained = b.complete(IndexingManager.Outcome.COMMITTED);
+
+        assertEquals(2, drained.size());
+        assertEquals("b", drained.get(0).objectID);
+        assertFalse(drained.get(0).unindex);
+        assertEquals("a", drained.get(1).objectID);
+        assertTrue(drained.get(1).unindex);
+        assertEquals("encounter", drained.get(1).indexName);
+    }
+
+    // A later index request for the same object (a new row under the same id) still runs, after
+    // the delete.
+    @Test void bucket_indexRequestParkedAfterADelete_isKeptAndRunsAfterIt() {
+        IndexingManager.PendingBucket b = new IndexingManager.PendingBucket(null);
+
+        b.park(deleteEntry("a"));
+        b.park(entry("a", false));
+        List<IndexingManager.PendingEntry> drained = b.complete(IndexingManager.Outcome.COMMITTED);
+
+        assertEquals(2, drained.size());
+        assertTrue(drained.get(0).unindex);
+        assertFalse(drained.get(1).unindex);
+    }
 }

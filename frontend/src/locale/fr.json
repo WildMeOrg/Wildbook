@@ -192,6 +192,7 @@
   "FILTER_VERBATIM_LOCATION_DESC": "Entrez une recherche exacte ou partielle",
   "FILTER_COUNTRY": "Pays",
   "FILTER_LOCATION_ID": "ID de l'Emplacement",
+  "FILTER_NO_LOCATION_ID": "Inclure uniquement les rencontres sans ID de l'Emplacement attribué",
   "FILTER_DATE": "Date",
   "FILTER_DATE_DESC": "Utilisez les champs ci-dessous pour limiter la période de votre recherche",
   "FILTER_SIGHTING_DATE": "Date d'Observation",
@@ -1113,5 +1114,6 @@
   "API_SERVICE_KEY_STATUS": "Statut",
   "API_SERVICE_KEY_STATUS_ACTIVE": "Active",
   "API_SERVICE_KEY_STATUS_REVOKED": "Révoquée",
-  "API_SERVICE_KEY_STATUS_EXPIRED": "Expirée"
+  "API_SERVICE_KEY_STATUS_EXPIRED": "Expirée",
+  "APP_UPDATE_AVAILABLE": "Une nouvelle version de Wildbook est disponible. Fermez tous les onglets Wildbook lorsque cela vous convient pour commencer à l’utiliser."
 }

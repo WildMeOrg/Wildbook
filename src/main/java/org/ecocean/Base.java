@@ -200,6 +200,7 @@ import org.json.JSONObject;
 
     // this will index "related" objects as needed
     // should be overridden by class-specific code
+    // note: deleting an object does not call this, see WildbookLifecycleListener.preDelete()
     public void opensearchUnindexDeep()
     throws IOException {
         this.opensearchUnindex();

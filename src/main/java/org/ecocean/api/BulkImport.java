@@ -485,6 +485,9 @@ public class BulkImport extends ApiBase {
                     final String bgContext = myShepherd.getContext();
                     // the worker and a launch-failure undo each claim the reservation; only one wins
                     final AtomicBoolean claimed = new AtomicBoolean(false);
+                    // the worker's own copies: the request is still writing its response
+                    final JSONObject bgRtn = new JSONObject(rtn.toString());
+                    final JSONArray bgDataErrors = new JSONArray(dataErrors.toString());
                     Runnable r = new Runnable() {
                         public void run() {
                             if (!claimed.compareAndSet(false, true)) return; // the reservation was undone
@@ -504,29 +507,29 @@ public class BulkImport extends ApiBase {
                                 bgShepherd.setAction("api.Bulk.processBackground");
                                 bgShepherd.beginDBTransaction();
                                 User bgUser = bgShepherd.getUser(currentUsername);
-                                int numNewErrors = dataErrors.length();
+                                int numNewErrors = bgDataErrors.length();
                                 BulkImporter.logProgress(bulkImportId,
                                     "doPost: bg pre-createMediaAssets()", startTime);
                                 Map<String, MediaAsset> maMap = createMediaAssets(bulkImportId,
-                                    validFiles, dataErrors, bgShepherd, startTime);
+                                    validFiles, bgDataErrors, bgShepherd, startTime);
                                 BulkImporter.logProgress(bulkImportId,
                                     "doPost: bg post-createMediaAssets()", startTime);
                                 // a group never loses a photo, whatever the tolerance
                                 boolean blockedByMAErrors = missingGroupedAssets(grouped, maMap,
-                                    dataErrors, numNewErrors);
-                                numNewErrors = dataErrors.length() - numNewErrors;
+                                    bgDataErrors, numNewErrors);
+                                numNewErrors = bgDataErrors.length() - numNewErrors;
                                 if (numNewErrors > 0) {
                                     System.out.println(bulkImportId +
-                                        " background createMediaAssets() failed: " + dataErrors);
-                                    rtn.put("errors", dataErrors);
+                                        " background createMediaAssets() failed: " + bgDataErrors);
+                                    bgRtn.put("errors", bgDataErrors);
                                     // a missing group photo blocks the import in every mode
                                     if (bgToleranceFailImportOnError || blockedByMAErrors) {
-                                        bgFailErrors = dataErrors; // blocks the import
+                                        bgFailErrors = bgDataErrors; // blocks the import
                                     } else {
-                                        importTaskSet(context, bulkImportId, null, dataErrors);
+                                        importTaskSet(context, bulkImportId, null, bgDataErrors);
                                     }
                                 }
-                                rtn.put("numberMediaAssetsCreated", maMap.size());
+                                bgRtn.put("numberMediaAssetsCreated", maMap.size());
                                 BulkImporter importer = null;
                                 JSONObject results = null;
                                 if (bgFailErrors == null) {
@@ -542,7 +545,7 @@ public class BulkImport extends ApiBase {
                                             "doPost: bg post-createImport()", startTime);
                                     } catch (ServletException ex) {
                                         // this will overwrite existing errors, but likely we dont have any here?
-                                        rtn.put("errors", ex.toString());
+                                        bgRtn.put("errors", ex.toString());
                                         bgFailure = ex.toString();
                                         System.out.println(
                                             "ERROR: background importer on ImportTask " +
@@ -554,13 +557,13 @@ public class BulkImport extends ApiBase {
                                 }
                                 if (results != null)
                                     for (String rkey : results.keySet()) {
-                                        rtn.put(rkey, results.get(rkey));
+                                        bgRtn.put(rkey, results.get(rkey));
                                     }
                                 if (!verboseReturn) {
-                                    rtn.remove("mediaAssets");
-                                    rtn.remove("encounters");
-                                    rtn.remove("sightings");
-                                    rtn.remove("individuals");
+                                    bgRtn.remove("mediaAssets");
+                                    bgRtn.remove("encounters");
+                                    bgRtn.remove("sightings");
+                                    bgRtn.remove("individuals");
                                 }
                                 if (results != null) {
                                     // we must use our shepherd, as encounters are associated with it
@@ -592,7 +595,7 @@ public class BulkImport extends ApiBase {
                                         }
                                     }
                                 }
-                                rtn.put("success", success);
+                                bgRtn.put("success", success);
                             } catch (Exception ex) {
                                 bgFailure = ex.toString();
                                 System.out.println(
@@ -623,11 +626,11 @@ public class BulkImport extends ApiBase {
                                             bgImporter.getTouchedIndividualIds());
                                 }
                                 if (success && (!bgSkipDetection || bgBoxedImport))
-                                    initiateIA(bulkImportId, bgSkipIdentification, bgEncAssets,
-                                        matchingSetFilter);
+                                    initiateIA(context, bulkImportId, bgSkipIdentification,
+                                        bgEncAssets, matchingSetFilter);
                             }
-                            rtn.put("processingTime", System.currentTimeMillis() - startProcess);
-                            archiveBulkJson(rtn,
+                            bgRtn.put("processingTime", System.currentTimeMillis() - startProcess);
+                            archiveBulkJson(bgRtn,
                                 "backgroundComplete_" + (success ? "success" : "failed"));
                             Util.mark("END [background] createImport() for " + bulkImportId,
                                 startProcess);
@@ -804,7 +807,7 @@ public class BulkImport extends ApiBase {
                     fgImporter.getTouchedIndividualIds());
             }
             if ((statusCode == 200) && (!skipDetection || boxedImport))
-                initiateIA(dupId, skipIdentification, encAssets, matchingSetFilter);
+                initiateIA(context, dupId, skipIdentification, encAssets, matchingSetFilter);
         }
         rtn.put("statusCode", statusCode);
         response.setStatus(statusCode);
@@ -1358,12 +1361,11 @@ public class BulkImport extends ApiBase {
     }
 
     // based on behavior in sendToIA() from import.jsp
-    private void initiateIA(String importId, boolean skipIdent, JSONObject encAssets,
-        JSONObject matchingSetFilter) {
+    private void initiateIA(String context, String importId, boolean skipIdent,
+        JSONObject encAssets, JSONObject matchingSetFilter) {
         Util.mark("[INFO] > > > > > > BulkImport.initiateIA(" + importId + ") with encAssets=" +
             encAssets);
         if ((importId == null) || (encAssets == null) || (encAssets.length() < 1)) return;
-        String context = "context0";
         Shepherd myShepherd = new Shepherd(context);
         myShepherd.setAction("BulkImport.initiateIA()");
         myShepherd.beginDBTransaction();
