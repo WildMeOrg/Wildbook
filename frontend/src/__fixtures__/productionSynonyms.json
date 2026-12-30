@@ -1,0 +1,36 @@
+[
+  ["Encounter.id", "Encounter.catalogNumber"],
+  ["Encounter.sightingID", "Sighting.sightingID"],
+  ["Encounter.individualID", "MarkedIndividual.individualID"],
+  [
+    "Encounter.decimalLatitude",
+    "Encounter.latitude",
+    "Sighting.decimalLatitude"
+  ],
+  [
+    "Encounter.decimalLongitude",
+    "Encounter.longitude",
+    "Sighting.decimalLongitude"
+  ],
+  [
+    "Encounter.dateInMilliseconds",
+    "Sighting.dateInMilliseconds",
+    "Sighting.millis",
+    "Encounter.year",
+    "Sighting.year"
+  ],
+  ["Encounter.year", "Sighting.year"],
+  ["Encounter.month", "Sighting.month"],
+  ["Encounter.day", "Sighting.day"],
+  ["Encounter.hour", "Sighting.hour"],
+  ["Encounter.minutes", "Sighting.minutes"],
+  ["MarkedIndividual.nickName", "MarkedIndividual.nickname"],
+  ["Sighting.fieldSurveyCode", "Survey.id"],
+  ["Sighting.seaSurfaceTemp", "Sighting.seaSurfaceTemperature"],
+  ["Survey.vessel", "SurveyTrack.vesselID"],
+  [
+    "TissueSample.sampleID",
+    "MicrosatelliteMarkersAnalysis.analysisID",
+    "SexAnalysis.processingLabTaskID"
+  ]
+]

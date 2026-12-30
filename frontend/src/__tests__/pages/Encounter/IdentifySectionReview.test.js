@@ -1,5 +1,6 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
+import { IdentifySectionReview } from "../../../pages/Encounter/IdentifySectionReview";
 
 jest.mock("mobx-react-lite", () => ({
   observer: (Comp) => Comp,
@@ -22,17 +23,29 @@ jest.mock("../../../components/AttributesAndValueComponent", () => {
   return { AttributesAndValueComponent: MockAttr };
 });
 
-import { IdentifySectionReview } from "../../../pages/Encounter/IdentifySectionReview";
-
 const makeStore = (values = {}) => ({
   getFieldValue: jest.fn((section, key) => values?.[section]?.[key]),
 });
 
 describe("IdentifySectionReview", () => {
+  test.each([
+    ["name only", { individualDisplayName: "Flipper" }],
+    ["ID only", { individualId: "one" }],
+    ["neither name nor ID", {}],
+  ])("links only the sighting with %s for the individual", (_, fields) => {
+    const store = makeStore({
+      identify: { occurrenceId: "occ-999", ...fields },
+    });
+    render(<IdentifySectionReview store={store} />);
+
+    expect(screen.getByRole("link")).toHaveAccessibleName("occ-999");
+  });
+
   test("renders identify fields and SIGHTING_ID link", () => {
     const store = makeStore({
       identify: {
         individualDisplayName: "Flipper",
+        individualId: "one",
         identificationRemarks: "auto",
         otherCatalogNumbers: "ALT-123",
         occurrenceId: "occ-999",
@@ -41,12 +54,13 @@ describe("IdentifySectionReview", () => {
 
     render(<IdentifySectionReview store={store} />);
 
-    expect(screen.getByTestId("attr-IDENTIFIED_AS")).toBeInTheDocument();
+    expect(screen.getByText("IDENTIFIED_AS")).toBeInTheDocument();
     expect(screen.getByTestId("attr-MATCHED_BY")).toBeInTheDocument();
     expect(screen.getByTestId("attr-ALTERNATE_ID")).toBeInTheDocument();
 
-    expect(screen.getByTestId("val-IDENTIFIED_AS")).toHaveTextContent(
-      "Flipper",
+    expect(screen.getByRole("link", { name: "Flipper" })).toHaveAttribute(
+      "href",
+      "/individuals.jsp?id=one",
     );
     expect(screen.getByTestId("val-MATCHED_BY")).toHaveTextContent("auto");
     expect(screen.getByTestId("val-ALTERNATE_ID")).toHaveTextContent("ALT-123");
@@ -79,7 +93,7 @@ describe("IdentifySectionReview", () => {
 
     render(<IdentifySectionReview store={store} />);
 
-    expect(screen.getByTestId("val-IDENTIFIED_AS")).toHaveTextContent("");
+    expect(screen.getByText("IDENTIFIED_AS")).toBeInTheDocument();
     expect(screen.getByTestId("val-MATCHED_BY")).toHaveTextContent("");
     expect(screen.getByTestId("val-ALTERNATE_ID")).toHaveTextContent("");
   });

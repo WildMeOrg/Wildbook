@@ -3,7 +3,7 @@ import { Modal, Button } from "react-bootstrap";
 import { FormattedMessage } from "react-intl";
 import { ExclamationTriangleFill } from "react-bootstrap-icons";
 
-const FailureModal = ({ show, onHide, errorMessage }) => {
+const FailureModal = ({ show, onHide, errorMessage, onStartNewUpload }) => {
   const goToHome = () => {
     window.location.href = "/";
   };
@@ -54,9 +54,20 @@ const FailureModal = ({ show, onHide, errorMessage }) => {
         >
           <FormattedMessage id="REVIEW_DATA" defaultMessage="Review Data" />
         </Button>
-        <Button variant="primary" onClick={goToHome}>
+        <Button
+          variant={onStartNewUpload ? "outline-secondary" : "primary"}
+          onClick={goToHome}
+        >
           <FormattedMessage id="GO_HOME" defaultMessage="Go to Home" />
         </Button>
+        {onStartNewUpload && (
+          <Button variant="primary" onClick={onStartNewUpload}>
+            <FormattedMessage
+              id="BULK_IMPORT_START_NEW_UPLOAD"
+              defaultMessage="Start a new upload"
+            />
+          </Button>
+        )}
       </Modal.Footer>
     </Modal>
   );

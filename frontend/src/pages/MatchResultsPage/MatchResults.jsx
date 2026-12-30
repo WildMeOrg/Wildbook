@@ -135,13 +135,6 @@ const MatchResults = observer(() => {
         </div>
       )}
 
-      {store.hasResults && store.encounterId && (
-        <div
-          style={{ height: "70px" }}
-          data-testid="match-results-bottom-bar-spacer"
-        />
-      )}
-
       <div
         className="d-flex flex-row justify-content-between align-items-center mb-3"
         id="match-results-header"
@@ -417,11 +410,14 @@ const MatchResults = observer(() => {
                     algorithm={metadata?.algorithm}
                     numCandidates={metadata?.numCandidates}
                     date={metadata?.date}
+                    thisEncounterId={metadata?.queryEncounterId}
                     thisEncounterImageUrl={metadata?.queryImageUrl}
                     thisEncounterAnnotations={[
                       metadata?.queryEncounterAnnotation,
                     ]}
                     thisEncounterImageAsset={metadata?.queryEncounterImageAsset}
+                    thisEncounterDate={metadata?.queryEncounterDate}
+                    thisEncounterLocationId={metadata?.encounterLocationId}
                     methodName={metadata?.methodName}
                     methodDescription={metadata?.methodDescription}
                     taskStatus={metadata?.taskStatus}
@@ -444,6 +440,7 @@ const MatchResults = observer(() => {
                         encounterId,
                         individualId,
                         individualDisplayName,
+                        taskId,
                       );
                     }}
                   />

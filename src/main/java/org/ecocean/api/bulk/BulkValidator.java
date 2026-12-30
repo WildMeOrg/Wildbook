@@ -4,8 +4,10 @@ package org.ecocean.api.bulk;
 import java.time.Year;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.Set;
@@ -14,6 +16,7 @@ import org.json.JSONObject;
 
 import org.ecocean.api.ApiException;
 import org.ecocean.api.SiteSettings;
+import org.ecocean.Annotation;
 import org.ecocean.CommonConfiguration;
 import org.ecocean.LocationID;
 import org.ecocean.shepherd.core.Shepherd;
@@ -25,8 +28,9 @@ public class BulkValidator {
         "Encounter.country", "Encounter.dateInMilliseconds", "Encounter.day",
         "Encounter.decimalLatitude", "Encounter.decimalLongitude", "Encounter.depth",
         "Encounter.distinguishingScar", "Encounter.elevation", "Encounter.genus",
-        "Encounter.groupRole", "Encounter.hour", "Encounter.id", "Encounter.identificationRemarks",
-        "Encounter.individualID", "Encounter.latitude", "Encounter.lifeStage",
+        "Encounter.groupKey", "Encounter.groupRole", "Encounter.hour", "Encounter.id",
+        "Encounter.identificationRemarks", "Encounter.individualID", "Encounter.latitude",
+        "Encounter.lifeStage",
         "Encounter.livingStatus", "Encounter.locationID", "Encounter.longitude",
         "Encounter.minutes", "Encounter.month", "Encounter.sightingID", "Encounter.sightingRemarks",
         "Encounter.otherCatalogNumbers", "Encounter.patterningCode", "Encounter.project",
@@ -54,8 +58,20 @@ public class BulkValidator {
         "SocialUnit.socialUnitName", "Survey.comments", "Survey.id", "Survey.type", "Survey.vessel",
         "SurveyTrack.vesselID", "TissueSample.sampleID", "TissueSample.tissueType"));
 
+    // bulk-import boxes (spec 4.1): the per-photo box columns, Encounter.mediaAsset{N}.<suffix>
+    public static final List<String> BOX_SUFFIXES = List.of("bbox", "iaClass", "viewpoint",
+        "theta", "bboxSource");
+    // radians; the same bound Annotation.createFromApi applies to a manual annotation's theta
+    public static final double THETA_LIMIT = 6.2832;
+    // highest index for numbered columns (Encounter.mediaAsset#, keyword#, ...); matches the
+    // submissions API slot limit
+    public static final int MAX_INDEX = 199;
+
     public static final Set<String> FIELD_NAMES_INDEXABLE = new HashSet<>(Arrays.asList(
         "Encounter.keyword#", "Encounter.mediaAsset#", "Encounter.mediaAsset#.keywords",
+        "Encounter.mediaAsset#.bbox", "Encounter.mediaAsset#.iaClass",
+        "Encounter.mediaAsset#.viewpoint", "Encounter.mediaAsset#.theta",
+        "Encounter.mediaAsset#.bboxSource",
         "Encounter.project#.projectIdPrefix", "Encounter.project#.researchProjectName",
         "Encounter.project#.ownerUsername", "Encounter.quality#",
         "Encounter.submitter#.affiliation", "Encounter.submitter#.emailAddress",
@@ -69,7 +85,8 @@ public class BulkValidator {
     // this is for frontend, and it contains "minimally supported" fields: those which will NOT be
     // validated, but just accepted as-is and set on appropriate object
     public static final Set<String> MINIMAL_FIELD_NAMES_STRING = new HashSet<>(Arrays.asList(
-        "Encounter.alternateID", "Encounter.distinguishingScar", "Encounter.groupRole",
+        "Encounter.alternateID", "Encounter.distinguishingScar", "Encounter.groupKey",
+        "Encounter.groupRole",
         "Encounter.identificationRemarks", "Encounter.individualID", "Encounter.sightingID",
         "Encounter.sightingRemarks", "Encounter.otherCatalogNumbers", "Encounter.patterningCode",
         "Encounter.submitterName", "Encounter.submitterOrganization", "MarkedIndividual.name",
@@ -95,25 +112,81 @@ public class BulkValidator {
         "Sighting.seaSurfaceTemp", "Sighting.seaSurfaceTemperature", "Sighting.swellHeight",
         "Sighting.transectBearing"));
 
-    public static final String[][] FIELD_NAME_SYNONYMS = {
-        { "Encounter.id", "Encounter.catalogNumber" }, {
-            "Encounter.sightingID", "Sighting.sightingID"
-        }, { "Encounter.individualID", "MarkedIndividual.individualID" }, {
-            "Encounter.latitude", "Encounter.decimalLatitude", "Sighting.decimalLatitude"
-        }, { "Encounter.longitude", "Encounter.decimalLongitude", "Sighting.decimalLongitude" }, {
-            "Sighting.dateInMilliseconds", "Sighting.millis", "Encounter.dateInMilliseconds",
-                "Encounter.year", "Sighting.year"
-        }, { "Sighting.year", "Encounter.year" }, { "Sighting.month", "Encounter.month" }, {
-            "Sighting.day", "Encounter.day"
-        }, { "Sighting.hour", "Encounter.hour" }, { "Sighting.minutes", "Encounter.minutes" }, {
-            "MarkedIndividual.nickName", "MarkedIndividual.nickname"
-        }, { "Sighting.fieldSurveyCode", "Survey.id" }, {
-            "Sighting.seaSurfaceTemp", "Sighting.seaSurfaceTemperature"
-        }, { "Survey.vessel", "SurveyTrack.vesselID" }, {
-            "TissueSample.sampleID", "MicrosatelliteMarkersAnalysis.analysisID",
-                "SexAnalysis.processingLabTaskID"
-        }
+    // true aliases: columns the importer reads through the same setter. The canonical name is first.
+    public static final String[][] FIELD_ALIASES = {
+        { "Encounter.id", "Encounter.catalogNumber" },
+        { "Encounter.sightingID", "Sighting.sightingID" },
+        { "Encounter.individualID", "MarkedIndividual.individualID" },
+        { "Encounter.decimalLatitude", "Encounter.latitude", "Sighting.decimalLatitude" },
+        { "Encounter.decimalLongitude", "Encounter.longitude", "Sighting.decimalLongitude" },
+        { "Encounter.dateInMilliseconds", "Sighting.dateInMilliseconds", "Sighting.millis" },
+        { "Encounter.year", "Sighting.year" },
+        { "Encounter.month", "Sighting.month" },
+        { "Encounter.day", "Sighting.day" },
+        { "Encounter.hour", "Sighting.hour" },
+        { "Encounter.minutes", "Sighting.minutes" },
+        { "MarkedIndividual.nickName", "MarkedIndividual.nickname" },
+        { "Sighting.fieldSurveyCode", "Survey.id" },
+        { "Sighting.seaSurfaceTemp", "Sighting.seaSurfaceTemperature" },
+        { "Survey.vessel", "SurveyTrack.vesselID" },
+        { "TissueSample.sampleID", "MicrosatelliteMarkersAnalysis.analysisID",
+          "SexAnalysis.processingLabTaskID" }
     };
+
+    // Keyword.readableName is persisted without an explicit column length, so it is
+    // created as VARCHAR(255) (column READABLENAME). Longer values fail on persist (#1842).
+    public static final int MAX_KEYWORD_LENGTH = 255;
+
+    // a date is given as millis OR as calendar fields, never both
+    public static final String[] DATE_EXCLUSIVE = {
+        "Encounter.dateInMilliseconds", "Sighting.dateInMilliseconds", "Sighting.millis",
+        "Encounter.year", "Sighting.year"
+    };
+
+    public static final Set<String> DATE_MILLIS_FIELDS = Collections.unmodifiableSet(
+        new HashSet<String>(Arrays.asList("Encounter.dateInMilliseconds",
+        "Sighting.dateInMilliseconds", "Sighting.millis")));
+    public static final Set<String> DATE_CALENDAR_FIELDS = Collections.unmodifiableSet(
+        new HashSet<String>(Arrays.asList("Encounter.year", "Encounter.month", "Encounter.day",
+        "Encounter.hour", "Encounter.minutes", "Sighting.year", "Sighting.month",
+        "Sighting.day", "Sighting.hour", "Sighting.minutes")));
+
+    // different columns that end up on the same target when both are present
+    public static final String[][] SAME_TARGET_FIELDS = {
+        { "Encounter.behavior", "Sighting.groupBehavior" },
+        { "Sighting.comments", "Survey.comments" }
+    };
+
+    // the FIELD_ALIASES rows, with DATE_EXCLUSIVE in place of the millis row. Order matters: a
+    // row's synonym error is the last set that names its column (validateFields puts them in
+    // this order), so DATE_EXCLUSIVE comes before the year row, as it always has
+    public static final String[][] FIELD_NAME_SYNONYMS;
+    static {
+        List<String[]> rows = new ArrayList<String[]>();
+        for (String[] alias : FIELD_ALIASES)
+            rows.add(DATE_MILLIS_FIELDS.contains(alias[0]) ? DATE_EXCLUSIVE : alias);
+        FIELD_NAME_SYNONYMS = rows.toArray(new String[0][]);
+    }
+
+    // the first member of the alias row the name belongs to, else the name itself
+    public static String canonicalFieldName(String fieldName) {
+        for (String[] alias : FIELD_ALIASES) {
+            for (String member : alias) {
+                if (member.equals(fieldName)) return alias[0];
+            }
+        }
+        return fieldName;
+    }
+
+    // a copy of src under another field name: same value, slot recomputed, no re-validation
+    public static BulkValidator rebound(BulkValidator src, String destFieldName) {
+        try {
+            return new BulkValidator(destFieldName, src.value, indexIntValue(destFieldName),
+                    indexPrefixValue(destFieldName));
+        } catch (BulkValidatorException ex) {
+            throw new IllegalArgumentException("cannot rebound onto " + destFieldName, ex);
+        }
+    }
 
     private String fieldName = null;
     private Object value = null;
@@ -129,6 +202,14 @@ public class BulkValidator {
         this.value = value;
     }
  */
+    // no validation: see rebound()
+    private BulkValidator(String fieldName, Object value, int indexInt, String indexPrefix) {
+        this.fieldName = fieldName;
+        this.value = value;
+        this.indexInt = indexInt;
+        this.indexPrefix = (indexInt >= 0) ? indexPrefix : null;
+    }
+
     public BulkValidator(String fieldNamePassed, Object valuePassed, Shepherd myShepherd)
     throws BulkValidatorException {
         indexInt = indexIntValue(fieldNamePassed); // bonus: this throws exception if invalid fieldName
@@ -174,9 +255,7 @@ public class BulkValidator {
 
     // specialty, but handy/common
     public String getValueStringTrimmedNonEmpty() {
-        if (value == null) return null;
-        if (value.toString().trim().equals("")) return null;
-        return value.toString().trim();
+        return blankToNull(value);
     }
 
     public Double getValueDouble() {
@@ -222,13 +301,20 @@ public class BulkValidator {
                     BulkValidatorException.TYPE_UNKNOWN_FIELDNAME, fieldName);
         String raw = getRawIndexableFieldName(fieldName);
         if (raw == null) return -1;
-        Pattern p = Pattern.compile(rawToRegex(raw));
-        Matcher m = p.matcher(fieldName);
+        Matcher m = indexPattern(raw).matcher(fieldName);
         if (!m.find()) return -2;
+        int index;
         try {
-            return Integer.parseInt(m.group(1));
-        } catch (Exception ex) {}
-        return -3;
+            index = Integer.parseInt(m.group(1));
+        } catch (NumberFormatException ex) {
+            index = Integer.MAX_VALUE; // more digits than an int holds
+        }
+        // callers pad lists up to the index, so a huge index would cost memory and time
+        if (index > MAX_INDEX)
+            throw new BulkValidatorException("index in " + fieldName + " is above the maximum of " +
+                    MAX_INDEX, ApiException.ERROR_RETURN_CODE_INVALID,
+                    BulkValidatorException.TYPE_INVALID_VALUE, fieldName);
+        return index;
     }
 
     // will return null if valid fieldName, but not indexable
@@ -249,11 +335,28 @@ public class BulkValidator {
         return regex.replace("#", "(\\d+)");
     }
 
+    // the indexable names are a fixed list and these lookups run per column per row
+    private static final Map<String, Pattern> INDEX_PATTERNS =
+        new java.util.concurrent.ConcurrentHashMap<String, Pattern>();
+
+    private static Pattern indexPattern(String raw) {
+        return INDEX_PATTERNS.computeIfAbsent(raw, r -> Pattern.compile(rawToRegex(r)));
+    }
+
     private static String getRawIndexableFieldName(String fieldName) {
         for (String ifn : FIELD_NAMES_INDEXABLE) {
-            if (fieldName.matches(rawToRegex(ifn))) return ifn;
+            if (indexPattern(ifn).matcher(fieldName).matches()) return ifn;
         }
         return null;
+    }
+
+    private static void validateKeywordLength(String keyword, String fieldName)
+    throws BulkValidatorException {
+        if (keyword.length() > MAX_KEYWORD_LENGTH)
+            throw new BulkValidatorException("keyword must be " + MAX_KEYWORD_LENGTH +
+                    " characters or fewer (has " + keyword.length() + ")",
+                    ApiException.ERROR_RETURN_CODE_INVALID,
+                    BulkValidatorException.TYPE_INVALID_VALUE, fieldName);
     }
 
     public static Object validateValue(String fieldName, Object value, Shepherd myShepherd)
@@ -263,6 +366,13 @@ public class BulkValidator {
                     ApiException.ERROR_RETURN_CODE_INVALID,
                     BulkValidatorException.TYPE_UNKNOWN_FIELDNAME, fieldName);
         switch (fieldName) {
+        case "Encounter.groupKey":
+            if (value == null) return null;
+            if (!(value instanceof String))
+                throw new BulkValidatorException("groupKey must be text",
+                        ApiException.ERROR_RETURN_CODE_INVALID,
+                        BulkValidatorException.TYPE_INVALID_VALUE, fieldName);
+            return blankToNull(value);
         case "Encounter.id":
         case "Encounter.catalogNumber":
             if (value == null) return null;
@@ -434,6 +544,7 @@ public class BulkValidator {
 
         // generic (can be negative) ints
         case "Sighting.seaState":
+        case "Sighting.wp":
         case "Sighting.visibilityIndex":
             return tryInteger(value);
 
@@ -469,10 +580,83 @@ public class BulkValidator {
                 throw new BulkValidatorException("not yet supporting validating Sighting.taxonomy",
                         ApiException.ERROR_RETURN_CODE_INVALID);
  */
-            case "Encounter.quality":
-                return tryDouble(value);
+            case "Encounter.quality": {
+                Double q;
+                try {
+                    q = tryDouble(value);
+                } catch (BulkValidatorException ex) {
+                    throw new BulkValidatorException("invalid quality value: " + value,
+                            ApiException.ERROR_RETURN_CODE_INVALID,
+                            BulkValidatorException.TYPE_INVALID_VALUE, fieldName);
+                }
+                if ((q != null) && !Double.isFinite(q))
+                    throw new BulkValidatorException("quality must be a finite number: " + value,
+                            ApiException.ERROR_RETURN_CODE_INVALID,
+                            BulkValidatorException.TYPE_INVALID_VALUE, fieldName);
+                return q;
+            }
+            // bulk-import boxes (spec 4.1 / 4.2 field layer)
+            case "Encounter.mediaAsset.bbox": {
+                String text = blankToNull(value);
+                if (text == null) return null;
+                return canonicalBbox(parseBbox(text, fieldName));
+            }
+            case "Encounter.mediaAsset.iaClass": {
+                String text = blankToNull(value);
+                if (text == null) return null;
+                if (text.length() > 64)
+                    throw new BulkValidatorException("iaClass longer than 64 characters",
+                            ApiException.ERROR_RETURN_CODE_INVALID,
+                            BulkValidatorException.TYPE_INVALID_VALUE, fieldName);
+                return text;
+            }
+            case "Encounter.mediaAsset.viewpoint": {
+                String text = blankToNull(value);
+                if (text == null) return null;
+                if (!Annotation.isValidViewpoint(text))
+                    throw new BulkValidatorException("invalid viewpoint value: " + text,
+                            ApiException.ERROR_RETURN_CODE_INVALID,
+                            BulkValidatorException.TYPE_INVALID_VALUE, fieldName);
+                return text;
+            }
+            case "Encounter.mediaAsset.theta": {
+                if (value instanceof Double) return checkTheta((Double)value, fieldName);
+                String text = blankToNull(value);
+                if (text == null) return null;
+                Double theta;
+                try {
+                    theta = Double.valueOf(text);
+                } catch (Exception ex) {
+                    throw new BulkValidatorException("invalid theta value: " + text,
+                            ApiException.ERROR_RETURN_CODE_INVALID,
+                            BulkValidatorException.TYPE_INVALID_VALUE, fieldName);
+                }
+                return checkTheta(theta, fieldName);
+            }
+            case "Encounter.mediaAsset.bboxSource": {
+                String text = blankToNull(value);
+                if (text == null) return null;
+                if (text.length() > 128)
+                    throw new BulkValidatorException("bboxSource longer than 128 characters",
+                            ApiException.ERROR_RETURN_CODE_INVALID,
+                            BulkValidatorException.TYPE_INVALID_VALUE, fieldName);
+                return text;
+            }
             }
         // now we validate, um, weird ones
+        if (fieldName.matches("^Encounter\\.keyword\\d+$")) {
+            if (value == null) return null;
+            validateKeywordLength(value.toString(), fieldName);
+            return value.toString();
+        }
+        if (fieldName.matches("^Encounter\\.mediaAsset\\d+\\.keywords$")) {
+            if (value == null) return null;
+            // multiple keywords are delimited by underscore (see BulkImporter)
+            for (String keyword : value.toString().split("_")) {
+                validateKeywordLength(keyword, fieldName);
+            }
+            return value.toString();
+        }
         int offset = BulkImportUtil.findMeasurementOffset(fieldName);
         if (offset >= 0) return tryDouble(value);
         offset = BulkImportUtil.findMeasurementSamplingProtocolOffset(fieldName);
@@ -489,6 +673,62 @@ public class BulkValidator {
             " and value=" + value);
         return value;
         // throw new BulkValidatorException("unknown error on fieldName validation: " + fieldName, ApiException.ERROR_RETURN_CODE_UNKNOWN);
+    }
+
+    // trimmed text, or null when the value is null or blank (an empty spreadsheet cell)
+    private static String blankToNull(Object value) {
+        if (value == null) return null;
+        String text = value.toString().trim();
+        return text.isEmpty() ? null : text;
+    }
+
+    private static Double checkTheta(Double theta, String fieldName)
+    throws BulkValidatorException {
+        if ((theta == null) || !Double.isFinite(theta) || (theta < -THETA_LIMIT) ||
+            (theta > THETA_LIMIT))
+            throw new BulkValidatorException("theta must be a finite number of radians between -" +
+                    THETA_LIMIT + " and " + THETA_LIMIT + ": " + theta,
+                    ApiException.ERROR_RETURN_CODE_INVALID,
+                    BulkValidatorException.TYPE_INVALID_VALUE, fieldName);
+        return theta;
+    }
+
+    /**
+     * Bulk-import boxes (spec 4.1, decision 1): parses "x,y,width,height", four integers in the
+     * stored image's raw pixel grid, whitespace tolerated; x,y >= 0 and width,height >= 1. Throws
+     * the four-argument exception naming {@code fieldName} on any violation.
+     */
+    public static int[] parseBbox(String text, String fieldName)
+    throws BulkValidatorException {
+        String[] parts = (text == null) ? new String[0] : text.split(",", -1);
+        if (parts.length != 4)
+            throw new BulkValidatorException("bbox must be x,y,width,height: " + text,
+                    ApiException.ERROR_RETURN_CODE_INVALID,
+                    BulkValidatorException.TYPE_INVALID_VALUE, fieldName);
+        int[] box = new int[4];
+        for (int i = 0; i < 4; i++) {
+            try {
+                box[i] = Integer.parseInt(parts[i].trim());
+            } catch (NumberFormatException ex) {
+                throw new BulkValidatorException("bbox must be four integers x,y,width,height: " +
+                        text, ApiException.ERROR_RETURN_CODE_INVALID,
+                        BulkValidatorException.TYPE_INVALID_VALUE, fieldName);
+            }
+        }
+        if ((box[0] < 0) || (box[1] < 0))
+            throw new BulkValidatorException("bbox x and y must be >= 0: " + text,
+                    ApiException.ERROR_RETURN_CODE_INVALID,
+                    BulkValidatorException.TYPE_INVALID_VALUE, fieldName);
+        if ((box[2] < 1) || (box[3] < 1))
+            throw new BulkValidatorException("bbox width and height must be >= 1: " + text,
+                    ApiException.ERROR_RETURN_CODE_INVALID,
+                    BulkValidatorException.TYPE_INVALID_VALUE, fieldName);
+        return box;
+    }
+
+    // the canonical wire form of a parsed box: "x,y,width,height" with no spaces
+    public static String canonicalBbox(int[] box) {
+        return box[0] + "," + box[1] + "," + box[2] + "," + box[3];
     }
 
     private static Integer tryInteger(Object value)

@@ -68,6 +68,19 @@ public class SocialUnit implements java.io.Serializable {
         return null;
     }
 
+    /** Every membership the individual has here. There should be one, but old merges left extras. */
+    public List<Membership> getMembershipsForMarkedIndividual(MarkedIndividual mi) {
+        List<Membership> found = new ArrayList<>();
+
+        for (Membership member : members) {
+            MarkedIndividual memberIndividual = member.getMarkedIndividual();
+            if (memberIndividual != null && memberIndividual.getId().equals(mi.getId())) {
+                found.add(member);
+            }
+        }
+        return found;
+    }
+
     public boolean removeMember(MarkedIndividual mi, Shepherd myShepherd) {
         if (hasMarkedIndividualAsMember(mi)) {
             Membership toRemove = getMembershipForMarkedIndividual(mi);

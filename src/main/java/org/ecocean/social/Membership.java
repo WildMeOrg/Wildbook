@@ -1,5 +1,6 @@
 package org.ecocean.social;
 
+import java.util.Objects;
 import javax.servlet.http.HttpServletRequest;
 
 import org.datanucleus.api.rest.orgjson.JSONException;
@@ -142,6 +143,15 @@ public class Membership implements java.io.Serializable {
     public JSONObject decorateJson(HttpServletRequest request, JSONObject jobj)
     throws JSONException {
         return jobj;
+    }
+
+    /** Whether both memberships have the same role and dates, whoever they belong to. */
+    public boolean hasSameDetailsAs(Membership other) {
+        String otherRole = other.getRole();
+
+        return (role == null ? "" : role).equals(otherRole == null ? "" : otherRole) &&
+                   Objects.equals(startDate, other.getStartDateLong()) &&
+                   Objects.equals(endDate, other.getEndDateLong());
     }
 
     public void setMarkedIndividual(MarkedIndividual indy) {

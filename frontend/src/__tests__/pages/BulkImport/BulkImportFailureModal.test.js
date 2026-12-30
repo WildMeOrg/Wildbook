@@ -52,6 +52,34 @@ describe("FailureModal", () => {
     expect(onHide).toHaveBeenCalledTimes(1);
   });
 
+  it("shows no new upload button without onStartNewUpload", () => {
+    render(
+      <IntlProvider locale="en" messages={{}}>
+        <FailureModal show={true} onHide={onHide} errorMessage="x" />
+      </IntlProvider>,
+    );
+
+    expect(screen.queryByText("BULK_IMPORT_START_NEW_UPLOAD")).toBeNull();
+  });
+
+  it("calls onStartNewUpload when its button is clicked", () => {
+    const onStartNewUpload = jest.fn();
+    render(
+      <IntlProvider locale="en" messages={{}}>
+        <FailureModal
+          show={true}
+          onHide={onHide}
+          errorMessage="x"
+          onStartNewUpload={onStartNewUpload}
+        />
+      </IntlProvider>,
+    );
+
+    fireEvent.click(screen.getByText("BULK_IMPORT_START_NEW_UPLOAD"));
+    expect(onStartNewUpload).toHaveBeenCalledTimes(1);
+    expect(onHide).not.toHaveBeenCalled();
+  });
+
   it('sets window.location.href to "/" when "Go to Home" is clicked', () => {
     let href = "";
     Object.defineProperty(window, "location", {

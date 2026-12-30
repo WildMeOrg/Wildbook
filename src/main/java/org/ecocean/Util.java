@@ -2,7 +2,6 @@ package org.ecocean;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Calendar;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -12,6 +11,8 @@ import java.util.Properties;
 import java.util.UUID;
 
 import java.text.SimpleDateFormat;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Date;
 
 import org.ecocean.media.AssetStore;
@@ -36,6 +37,9 @@ import com.drew.metadata.Directory;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.Tag;
 import java.io.File;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
@@ -149,6 +153,16 @@ public class Util {
     public static String prettyUUID(String uuid) {
         if (!isUUID(uuid)) return uuid;
         return (uuid.substring(0, 8) + "...");
+    }
+
+    // true only for the canonical 8-4-4-4-12 form (UUID.fromString alone also accepts "1-1-1-1-1")
+    public static boolean isCanonicalUUID(String s) {
+        if (s == null) return false;
+        try {
+            return UUID.fromString(s).toString().equals(s.toLowerCase());
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     public static boolean isUUID(String s) {
@@ -420,6 +434,34 @@ public class Util {
             gs[1] = s.substring(i + 1);
         }
         return gs;
+    }
+
+    // parses a user-submitted "genusSpecies" form value (e.g. "Delphinus capensis
+    // tropicalis") into { genus, specificEpithet }. everything after the genus is kept as
+    // the specific epithet, which is how Encounter/Taxonomy already store trinomials --
+    // see setTaxonomyFromString() and Taxonomy.getGenusSpecificEpithet(). also applies the
+    // normalization the submit/edit servlets have always done (drop commas from the
+    // epithet, underscores become spaces). returns null only when there is no epithet at
+    // all, so callers keep their own "malformed genusSpecies" handling.
+    // two things here are load-bearing, both matching what the servlets' old two-token
+    // StringTokenizer did:
+    //   - the parsed parts are NOT screened with stringExists(), which is false for the
+    //     literal values "unknown" and "none" -- those have always been passed through and
+    //     judged downstream.
+    //   - commas are dropped from the epithet only. a comma left on the genus is a config
+    //     typo that survives into the taxonomy, as it always has.
+    // the one intentional difference: whitespace is normalized before the split, so any
+    // run of it separates the parts and none of it ends up inside them. precisely, trim()
+    // strips leading/trailing characters <= U+0020 (stray control characters go with the
+    // whitespace) and interior \s runs collapse to one space. the old tokenizer split on
+    // the literal space alone, which both rejected e.g. a tab-separated value as malformed
+    // (silently costing the encounter its taxonomy) and embedded stray tabs, newlines and
+    // control characters in the stored genus or epithet.
+    public static String[] parseGenusSpecies(String value) {
+        if (value == null) return null;
+        String[] gs = stringToGenusSpecificEpithet(value.trim().replaceAll("\\s+", " "));
+        if ((gs == null) || (gs.length < 2)) return null;
+        return new String[] { gs[0], gs[1].replaceAll(",", "").replaceAll("_", " ") };
     }
 
     // a generic version of our uuid-dir-structure-creating algorithm -- adjust as needed!?
@@ -776,12 +818,21 @@ public class Util {
         }
     }
 
+    // UTC+14 (Line Islands) is the earliest civil calendar date on Earth. Comparing against it,
+    // rather than the server's own zone, avoids rejecting a submitter's legitimate "today" when
+    // they are already a calendar day ahead of the server (e.g. Australia vs a UTC/Pacific host).
+    public static final ZoneOffset LATEST_CIVIL_OFFSET = ZoneOffset.ofHours(14);
+
     public static boolean dateIsInFuture(Integer year, Integer month, Integer day) {
+        return dateIsInFuture(year, month, day, LocalDate.now(LATEST_CIVIL_OFFSET));
+    }
+
+    // (partial) date is future only if it is later than the given "today" at its own precision
+    public static boolean dateIsInFuture(Integer year, Integer month, Integer day, LocalDate today) {
         if (year == null) return false;
-        Calendar cal = Calendar.getInstance();
-        int nowY = cal.get(Calendar.YEAR);
-        int nowM = cal.get(Calendar.MONTH) + 1; // frikken zero-based months!
-        int nowD = cal.get(Calendar.DAY_OF_MONTH);
+        int nowY = today.getYear();
+        int nowM = today.getMonthValue();
+        int nowD = today.getDayOfMonth();
         if (year > nowY) return true;
         if (month == null) return false; // only have year
         if ((year == nowY) && (month > nowM)) return true;
@@ -1044,6 +1095,26 @@ public class Util {
         return sanitizeUserInput(input);
     }
 
+    // encodes a value for use inside a quoted JavaScript string within an HTML page
+    public static String escapeJsString(String value) {
+        if (value == null) return null;
+        return org.apache.commons.lang3.StringEscapeUtils.escapeEcmaScript(value).replace("<",
+                "\\u003C");
+    }
+
+    // HTML-encodes text whose only markup is line breaks, keeping the breaks
+    public static String escapeHtmlKeepLineBreaks(String value) {
+        if (value == null) return null;
+        return org.apache.commons.lang3.StringEscapeUtils.escapeHtml4(value).replaceAll(
+                "&lt;br\\s*/?&gt;", "<br />");
+    }
+
+    // URL-encodes a single query-string name or value; null becomes empty
+    public static String urlEncode(String value) {
+        if (value == null) return "";
+        return java.net.URLEncoder.encode(value, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
     public static String sanitizeUserInput(String input) {
         if (input == null) return null;
         final String[] forbidden = {
@@ -1188,6 +1259,38 @@ public class Util {
         return false;
     }
 
+    /**
+     * Bulk-import boxes (spec 4.2): {width, height} of an image read from its header alone, on the
+     * raw pixel grid (no EXIF rotation), as AssetStore.extractMetadataAttributes
+     * stores; null when the file is null, missing, has no ImageIO reader, or the
+     * reader cannot read the header. Does not decode pixels, so it is safe to run on every boxed
+     * file of a validate-only request.
+     */
+    public static int[] fastImageDimensions(File file) {
+        if ((file == null) || !file.isFile()) return null;
+        ImageInputStream stream = null;
+        ImageReader reader = null;
+        try {
+            stream = ImageIO.createImageInputStream(file);
+            if (stream == null) return null;
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(stream);
+            if (!readers.hasNext()) return null;
+            reader = readers.next();
+            reader.setInput(stream, true, true);
+            return new int[] { reader.getWidth(0), reader.getHeight(0) };
+        } catch (Exception ex) {
+            System.out.println("fastImageDimensions() failed on " + file + ": " + ex);
+            return null;
+        } finally {
+            if (reader != null) reader.dispose();
+            if (stream != null) {
+                try {
+                    stream.close();
+                } catch (Exception ex) {}
+            }
+        }
+    }
+
     // h/t StackOverflow user erickson https://stackoverflow.com/questions/740299/how-do-i-sort-a-set-to-a-list-in-java
     public static <T extends Comparable<? super T> > List<T> asSortedList(Collection<T> c) {
         List<T> list = new ArrayList<T>(c);
@@ -1323,7 +1426,10 @@ public class Util {
         java.awt.Dimension dim = new java.awt.Dimension();
         JSONObject attr = AssetStore.extractMetadataAttributes(file);
         // optInt will truncate values that are floats
-        dim.setSize(attr.optInt("width"), attr.optInt("height"));
+        int width = attr.optInt("width");
+        int height = attr.optInt("height");
+        // the callers size a canvas from this; 0x0 when there is no usable image
+        if ((long)width * height <= AssetStore.MAX_IMAGE_PIXELS) dim.setSize(width, height);
         return dim;
     }
 

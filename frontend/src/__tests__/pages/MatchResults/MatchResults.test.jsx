@@ -11,18 +11,24 @@ import { MemoryRouter } from "react-router-dom";
 import { IntlProvider } from "react-intl";
 import axios from "axios";
 import MatchResults from "../../../pages/MatchResultsPage/MatchResults";
+import MatchResultsStore from "../../../pages/MatchResultsPage/stores/matchResultsStore";
 
 jest.mock("axios");
 
-jest.mock("../../../SiteSettingsContext", () => ({
-  useSiteSettings: () => ({
+jest.mock("../../../SiteSettingsContext", () => {
+  // One stable object: MatchResults' fetch effect lists projectsForUser as a
+  // dependency by reference, so a fresh object per render re-fires the
+  // effect (and re-fetches / clears the store) on every render and the page
+  // never settles.
+  const siteSettings = {
     projectsForUser: {
       "proj-1": { name: "Project Alpha", prefix: "PA" },
       "proj-2": { name: "Project Beta", prefix: "PB" },
     },
     identificationRemarks: ["Confirmed", "Uncertain"],
-  }),
-}));
+  };
+  return { useSiteSettings: () => siteSettings };
+});
 
 jest.mock("../../../components/FullScreenLoader", () => {
   const React = require("react");
@@ -37,10 +43,25 @@ jest.mock(
   "../../../pages/MatchResultsPage/components/MatchProspectTable",
   () => {
     const React = require("react");
-    function MatchProspectTable({ taskId, columns, onToggleSelected }) {
+    function MatchProspectTable({
+      taskId,
+      columns,
+      onToggleSelected,
+      thisEncounterId,
+      thisEncounterDate,
+      thisEncounterLocationId,
+      thisEncounterImageAsset,
+    }) {
       return React.createElement(
         "div",
-        { "data-testid": "prospect-table-" + taskId },
+        {
+          "data-testid": "prospect-table-" + taskId,
+          "data-this-encounter-id": thisEncounterId || "",
+          "data-this-encounter-date": thisEncounterDate || "",
+          "data-this-encounter-location": thisEncounterLocationId || "",
+          "data-this-encounter-filename":
+            (thisEncounterImageAsset && thisEncounterImageAsset.filename) || "",
+        },
         (columns || []).flat().map(function (col, i) {
           return React.createElement(
             "button",
@@ -159,8 +180,11 @@ jest.mock("../../../components/MultiSelectWithCheckbox", () => {
 const makeApiResponse = () => ({
   matchResultsRoot: {
     id: "task-1",
-    status: "complete",
-    statusOverall: "complete",
+    // "completed" is a terminal status; "complete" is not, and a non-terminal
+    // root makes the store poll with a silent refresh whose one-shot axios
+    // mock returns undefined and clears the results right after they render.
+    status: "completed",
+    statusOverall: "completed",
     dateCreated: "2024-06-01",
     method: { name: "hotspotter", description: "HotSpotter" },
     matchingSetFilter: {},
@@ -172,8 +196,12 @@ const makeApiResponse = () => ({
         width: 0.3,
         height: 0.4,
         theta: 0,
-        asset: { url: "http://img.test/query.jpg" },
-        encounter: { id: "enc-query", locationId: "loc-1" },
+        asset: { url: "http://img.test/query.jpg", filename: "query.jpg" },
+        encounter: {
+          id: "enc-query",
+          locationId: "loc-1",
+          date: "2024-05-30 09:15",
+        },
         individual: { id: "ind-query", displayName: "Luna" },
       },
       prospects: {
@@ -218,7 +246,9 @@ describe("MatchResults component", () => {
 
   test("shows 'no match results' message when no taskId in URL", async () => {
     renderComponent("/match-results");
-    expect(await screen.findByText(/NO_MATCH_RESULT/i)).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("match-results-empty"),
+    ).toBeInTheDocument();
   });
 
   test("renders match prospect table after successful fetch", async () => {
@@ -227,6 +257,103 @@ describe("MatchResults component", () => {
     expect(
       await screen.findByTestId("prospect-table-task-1"),
     ).toBeInTheDocument();
+  });
+
+  test("passes the query encounter id to MatchProspectTable", async () => {
+    axios.get.mockResolvedValueOnce({ data: makeApiResponse() });
+    renderComponent();
+    const table = await screen.findByTestId("prospect-table-task-1");
+    expect(table).toHaveAttribute("data-this-encounter-id", "enc-query");
+  });
+
+  test("passes the query encounter date and location to MatchProspectTable (issue #1733)", async () => {
+    axios.get.mockResolvedValueOnce({ data: makeApiResponse() });
+    renderComponent();
+    const table = await screen.findByTestId("prospect-table-task-1");
+    expect(table).toHaveAttribute(
+      "data-this-encounter-date",
+      "2024-05-30 09:15",
+    );
+    expect(table).toHaveAttribute("data-this-encounter-location", "loc-1");
+    expect(table).toHaveAttribute("data-this-encounter-filename", "query.jpg");
+  });
+
+  test("each section gets its own query caption data, in both view modes (issue #1733)", async () => {
+    const section = (id, date, filename, locationId) => {
+      const root = makeApiResponse().matchResultsRoot;
+      root.id = id;
+      root.matchResults.queryAnnotation.encounter = {
+        id: "enc-" + id,
+        date,
+        ...(locationId ? { locationId } : {}),
+      };
+      root.matchResults.queryAnnotation.asset = {
+        url: "http://img.test/" + filename,
+        filename,
+      };
+      return root;
+    };
+    axios.get.mockResolvedValue({
+      data: {
+        matchResultsRoot: {
+          id: "umbrella",
+          status: "completed",
+          statusOverall: "completed",
+          dateCreated: "2024-06-01",
+          children: [
+            section("task-A", "2024-01-02 03:04", "a.jpg", "loc-A"),
+            section("task-B", "2023", "b.jpg", null),
+          ],
+        },
+      },
+    });
+    renderComponent("/match-results?taskId=umbrella");
+
+    const check = async () => {
+      const a = await screen.findByTestId("prospect-table-task-A");
+      const b = await screen.findByTestId("prospect-table-task-B");
+      expect(a).toHaveAttribute("data-this-encounter-date", "2024-01-02 03:04");
+      expect(a).toHaveAttribute("data-this-encounter-filename", "a.jpg");
+      expect(a).toHaveAttribute("data-this-encounter-location", "loc-A");
+      expect(b).toHaveAttribute("data-this-encounter-date", "2023");
+      expect(b).toHaveAttribute("data-this-encounter-filename", "b.jpg");
+      expect(b).toHaveAttribute("data-this-encounter-location", "");
+    };
+    await check();
+    fireEvent.click(screen.getByTestId("match-results-viewmode-image"));
+    await check();
+    fireEvent.click(screen.getByTestId("match-results-viewmode-individual"));
+    await check();
+  });
+
+  test("forwards the section's taskId when a prospect is toggled (issue #1744)", async () => {
+    const spy = jest.spyOn(MatchResultsStore.prototype, "setSelectedMatch");
+    try {
+      axios.get.mockResolvedValueOnce({ data: makeApiResponse() });
+      renderComponent();
+      // generous timeouts: this suite runs slowly on loaded machines
+      await screen.findByTestId(
+        "prospect-table-task-1",
+        {},
+        { timeout: 10000 },
+      );
+      const rows = await screen.findAllByTestId(
+        "prospect-row",
+        {},
+        { timeout: 10000 },
+      );
+      fireEvent.click(rows[0]);
+      expect(spy).toHaveBeenCalledWith(
+        true,
+        "key-0",
+        "enc-0",
+        "ind-0",
+        "Name0",
+        "task-1",
+      );
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test("renders bottom bar when results are available", async () => {
@@ -395,12 +522,16 @@ describe("MatchResults component", () => {
       },
     });
     renderComponent();
-    expect(await screen.findByText(/NO_MATCH_RESULT/i)).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("match-results-empty"),
+    ).toBeInTheDocument();
   });
 
   test("does not crash when API call fails", async () => {
     axios.get.mockRejectedValueOnce(new Error("network error"));
     renderComponent();
-    expect(await screen.findByText(/NO_MATCH_RESULT/i)).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("match-results-empty"),
+    ).toBeInTheDocument();
   });
 });

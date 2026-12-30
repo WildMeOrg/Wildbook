@@ -525,6 +525,13 @@ public class CommonConfiguration {
         return maxSize;
     }
 
+    // Caps a single chunked-upload request. Unlike maxMediaSize (a per-media-file limit the UI
+    // enforces), this bounds what the multipart parser will accept in one POST.
+    public static long getUploadChunkMaxBytes(String context) {
+        return org.ecocean.resumableupload.UploadPaths.maxUploadBytes(
+            getProperty("uploadChunkMaxMegabytes", context), 64);
+    }
+
     // Refer to PhotoUploadDevNotes.md for information/where else to change
     public static int getMaxMediaCountEncounter(String context) {
         int maxCount = 200;
@@ -570,14 +577,6 @@ public class CommonConfiguration {
 
     public static String getURLToMastheadGraphic(String context) {
         return getProperty("urlToMastheadGraphic", context);
-    }
-
-    public static String getTapirLinkURL(String context) {
-        return getProperty("tapirLinkURL", context);
-    }
-
-    public static String getIPTURL(String context) {
-        return getProperty("iptURL", context);
     }
 
     public static String getURLToFooterGraphic(String context) {
@@ -839,22 +838,6 @@ public class CommonConfiguration {
             showEXIF = false;
         }
         return showEXIF;
-    }
-
-    /**
-     * This configuration option defines whether a pre-installed TapirLink provider will be used in conjunction with this database to expose
-     * mark-recapture data to biodiversity frameworks, such as the GBIF.
-     *
-     * @return true if a TapirLink provider is used with the framework. False otherwise.
-     */
-    public static boolean useTapirLinkURL(String context) {
-        initialize(context);
-        boolean useTapirLink = true;
-        if ((getProperty("tapirLinkURL", context) != null) && (getProperty("tapirLinkURL",
-            context).equals("false"))) {
-            useTapirLink = false;
-        }
-        return useTapirLink;
     }
 
     public static boolean showMeasurements(String context) {
