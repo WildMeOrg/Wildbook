@@ -33,6 +33,9 @@ import org.ecocean.social.Membership;
 import org.ecocean.social.SocialUnit;
 import org.ecocean.tag.SatelliteTag;
 import org.ecocean.User;
+import org.ecocean.media.Feature;
+import org.ecocean.media.FeatureType;
+import org.ecocean.LabeledKeyword;
 import org.ecocean.Util;
 
 public class BulkImporter {
@@ -42,6 +45,22 @@ public class BulkImporter {
     private String importTaskId = null;
     private Shepherd myShepherd = null;
     private long startTime = -1l;
+    private boolean deferSideEffects = false;
+    private java.util.function.BiConsumer<Integer, Encounter> rowCollector;
+
+    /** Opt-in transaction boundary for submissions; existing callers retain legacy behavior. */
+    public BulkImporter deferSideEffects(java.util.function.BiConsumer<Integer, Encounter> collector) {
+        this.deferSideEffects = true;
+        this.rowCollector = collector;
+        return this;
+    }
+
+    private boolean newOccurrencesOnly = false;
+    /** Opt-in for submissions: a supplied sighting ID must name a new occurrence, never an existing one. */
+    public BulkImporter newOccurrencesOnly() {
+        this.newOccurrencesOnly = true;
+        return this;
+    }
 
     // caching loaded and (more imporantly?) newly created objects, so they can be
     // used across all rows. StandardImport seemed to do some caching *based on user*
@@ -65,10 +84,32 @@ public class BulkImporter {
     }
     private Map<String, User> userCache = new HashMap<String, User>();
     private Map<String, Keyword> keywordCache = new HashMap<String, Keyword>();
+    // bulk-import boxes: labeled keywords keyed by (label, value); never in keywordCache, whose
+    // keys are free-text ordinary keywords such as "colour=red"
+    private Map<List<String>, LabeledKeyword> labeledKeywordCache =
+        new HashMap<List<String>, LabeledKeyword>();
     private Map<String, Project> projectCache = new HashMap<String, Project>();
+    // bulk-import boxes (spec 4.1): when any row carries an Encounter.mediaAsset#.bbox field,
+    // EVERY row reads its per-slot metadata by exact slot number instead of positionally
+    private final boolean exactSlotMode;
+    // merged rows that each stand for a group of source rows (Encounter.groupKey)
+    private final java.util.Set<Integer> groupedRowIndexes;
+    private FeatureType bboxFeatureType = null;
 
     public BulkImporter(String id, List<Map<String, Object> > rows, Map<String, MediaAsset> maMap,
         User user, Shepherd myShepherd) {
+        this(id, rows, maMap, user, myShepherd, hasBboxColumn(rows),
+            java.util.Collections.<Integer>emptySet());
+    }
+
+    /**
+     * exactSlotMode comes from the upload's original rows (a blank .bbox column counts, though the
+     * merged rows drop it); groupedRowIndexes are the rows that each collapse a group of source
+     * rows (Encounter.groupKey).
+     */
+    public BulkImporter(String id, List<Map<String, Object> > rows, Map<String, MediaAsset> maMap,
+        User user, Shepherd myShepherd, boolean exactSlotMode,
+        java.util.Set<Integer> groupedRowIndexes) {
         this.dataRows = rows;
         if (maMap == null) {
             this.mediaAssetMap = new HashMap<String, MediaAsset>();
@@ -79,31 +120,70 @@ public class BulkImporter {
         this.importTaskId = id;
         this.myShepherd = myShepherd;
         this.startTime = System.currentTimeMillis();
+        this.exactSlotMode = exactSlotMode;
+        this.groupedRowIndexes = (groupedRowIndexes == null) ?
+            java.util.Collections.<Integer>emptySet() : groupedRowIndexes;
+    }
+
+    private static boolean hasBboxColumn(List<Map<String, Object> > rows) {
+        if (rows == null) return false;
+        for (Map<String, Object> row : rows) {
+            if (BulkImportUtil.hasBboxColumn(row.keySet())) return true;
+        }
+        return false;
+    }
+
+    private FeatureType bboxType() {
+        if (bboxFeatureType == null)
+            bboxFeatureType = FeatureType.load("org.ecocean.boundingBox", myShepherd);
+        return bboxFeatureType;
     }
 
     public JSONObject createImport()
     throws ServletException {
         JSONObject rtn = new JSONObject();
         List<Base> needIndexing = new ArrayList<Base>();
+        // a non-deferred import saves each object with a commit of the caller's transaction (persist);
+        // a caller that came in with an open transaction gets one back (a new one), so it can
+        // commit its own final update, such as the ImportTask status
+        boolean reopenTransaction = !deferSideEffects && myShepherd.isDBTransactionActive();
 
+        requireNewEncounterIds();
         logProgress("begin processRows");
         for (int rowNum = 0; rowNum < dataRows.size(); rowNum++) {
             if (rowNum % 100 == 0) logProgress("processRow=" + rowNum);
             List<BulkValidator> fields = new ArrayList<BulkValidator>();
             Map<String, Object> rowResult = dataRows.get(rowNum);
+            // bulk-import boxes (spec 4.1): a box whose angle was rejected is never stored at
+            // angle 0. Its .bbox is withheld, so the slot's photo is imported without the box
+            // (as it is for a rejected class); a blank or absent angle still means 0.
+            Set<Integer> rejectedTheta = new HashSet<Integer>();
+            for (String rowFieldName : rowResult.keySet()) {
+                if (!(rowResult.get(rowFieldName) instanceof Exception)) continue;
+                int slot = BulkImportUtil.boxSlot(rowFieldName, "theta");
+                if (slot >= 0) rejectedTheta.add(slot);
+            }
             for (String rowFieldName : rowResult.keySet()) {
                 Object fieldObj = rowResult.get(rowFieldName);
                 if (fieldObj instanceof BulkValidator) {
-                    fields.add((BulkValidator)fieldObj);
+                    BulkValidator bv = (BulkValidator)fieldObj;
+                    if (bv.indexPrefixEquals("Encounter.mediaAsset.bbox") &&
+                        rejectedTheta.contains(bv.getIndexInt())) {
+                        trace("[WARN] createImport: row=" + rowNum + " " + rowFieldName +
+                            " has a rejected angle; its photo is imported without the box");
+                        continue;
+                    }
+                    fields.add(bv);
                 }
                 // } else if (fieldObj instanceof BulkValidatorException) {
             }
-            System.out.println("createImport() row=" + rowNum);
+            trace("createImport() row=" + rowNum);
             try {
-                processRow(fields);
+                Encounter resolved = processRow(fields, groupedRowIndexes.contains(rowNum));
+                if (rowCollector != null) rowCollector.accept(rowNum, resolved);
             } catch (Exception ex) {
                 // TODO we could allow this some leeway with a tolerance setting
-                System.out.println("createImport() row=" + rowNum + " failed with " + ex);
+                trace("createImport() row=" + rowNum + " failed with " + ex);
                 ex.printStackTrace();
                 throw new ServletException("unexpected exception on processRow for row=" + rowNum +
                         ": " + ex);
@@ -113,7 +193,25 @@ public class BulkImporter {
             markProgress(rowNum, dataRows.size(), 0.2d, 0.5d);
         }
         logProgress("end processRows");
-        System.out.println(
+        // derive sighting coordinates only now: inside processRow a row's own coordinate values are not
+        // yet set, so the final row's values were never examined. overwrite=false keeps coordinates an
+        // existing sighting already has. Legacy behavior retained: a -1.0 latitude or longitude is skipped
+        // as "unset", even though it is also a valid coordinate.
+        for (Occurrence occ : occurrenceCache.values()) occ.setLatLonFromEncs(false);
+        // submissions only create new sightings, so they take the first row with a complete pair as given:
+        // unlike the legacy pass above, -1.0 is a real coordinate here (validation accepts it)
+        if (newOccurrencesOnly) {
+            for (Occurrence occ : occurrenceCache.values()) {
+                for (Encounter enc : occ.getEncounters()) {
+                    Double lat = enc.getDecimalLatitudeAsDouble(), lon = enc.getDecimalLongitudeAsDouble();
+                    if ((lat == null) || (lon == null)) continue;
+                    occ.setDecimalLatitude(lat);
+                    occ.setDecimalLongitude(lon);
+                    break;
+                }
+            }
+        }
+        trace(
             "------------ all rows processed; beginning persistence -------------\n");
         int persistenceTicksTotal = mediaAssetMap.values().size() + userCache.values().size() +
             encounterCache.values().size() + occurrenceCache.values().size() +
@@ -124,7 +222,7 @@ public class BulkImporter {
         for (MediaAsset ma : mediaAssetMap.values()) {
             ma.setSkipAutoIndexing(true);
             MediaAssetFactory.save(ma, myShepherd);
-            System.out.println("MMMM " + ma);
+            trace("MMMM " + ma);
             arr.put(ma.getIdInt());
             maIds.add(ma.getIdInt());
             // see note on MediaAsset.getSkipAutoIndexing()
@@ -141,11 +239,18 @@ public class BulkImporter {
         }
         arr = new JSONArray();
         for (Encounter enc : encounterCache.values()) {
-            // it is a certain kind of painful that if you do not pass id here it assigns a new random one
-            myShepherd.storeNewEncounter(enc, enc.getId());
-            System.out.println("EEEE " + enc);
+            enc.setEncounterNumber(enc.getId());
+            persist(enc, "encounter " + enc.getId());
+            trace("EEEE " + enc);
             arr.put(enc.getId());
             needIndexing.add(enc);
+            // bulk-import boxes: the matchable boxes are indexed with their encounter (trivial
+            // annotations are not match candidates and stay out, as before)
+            if (enc.getAnnotations() != null) {
+                for (Annotation ann : enc.getAnnotations()) {
+                    if (ann.isImportedBox()) needIndexing.add(ann);
+                }
+            }
             persistenceTicks++;
             markProgress(persistenceTicks, persistenceTicksTotal, 0.7d, 0.3d);
         }
@@ -153,8 +258,8 @@ public class BulkImporter {
         rtn.put("encounters", arr);
         arr = new JSONArray();
         for (Occurrence occ : occurrenceCache.values()) {
-            myShepherd.storeNewOccurrence(occ);
-            System.out.println("OOOO " + occ);
+            persist(occ, "sighting " + occ.getId());
+            trace("OOOO " + occ);
             arr.put(occ.getId());
             needIndexing.add(occ);
             persistenceTicks++;
@@ -164,9 +269,9 @@ public class BulkImporter {
         rtn.put("sightings", arr);
         arr = new JSONArray();
         for (MarkedIndividual indiv : individualCache.values()) {
-            myShepherd.storeNewMarkedIndividual(indiv);
+            persist(indiv, "individual " + indiv.getId());
             indiv.refreshNamesCache();
-            System.out.println("IIII " + indiv);
+            trace("IIII " + indiv);
             arr.put(indiv.getId());
             needIndexing.add(indiv);
             persistenceTicks++;
@@ -175,33 +280,50 @@ public class BulkImporter {
         logProgress("end persist MarkedIndividual");
         rtn.put("individuals", arr);
         for (Project proj : projectCache.values()) {
-            myShepherd.storeNewProject(proj);
-            System.out.println("PPPP " + proj);
+            persist(proj, "project " + proj.getId());
+            trace("PPPP " + proj);
             persistenceTicks++;
             markProgress(persistenceTicks, persistenceTicksTotal, 0.7d, 0.3d);
         }
         logProgress("persist COMPLETE");
-        System.out.println(
+        trace(
             "------------ persistence complete; background indexing and MA children -------------\n");
         // clears shepherd/pmf cache, which we seem to do when we create encounters (?)
-        myShepherd.cacheEvictAll();
-        MediaAsset.updateStandardChildrenBackground(myShepherd.getContext(), maIds, new Runnable() {
+        if (!deferSideEffects) myShepherd.cacheEvictAll();
+        if (!deferSideEffects) MediaAsset.updateStandardChildrenBackground(myShepherd.getContext(), maIds, new Runnable() {
             public void run() {
                 BulkImportUtil.bulkOpensearchIndex(needIndexing);
             }
         });
+        if (reopenTransaction && !myShepherd.isDBTransactionActive())
+            myShepherd.beginDBTransaction();
         logProgress("end createImport()");
         return rtn;
     }
 
+    // a deferred import leaves the commit to its caller; otherwise the object is committed now, and
+    // one that cannot be saved fails the import
+    private void persist(Object obj, String name)
+    throws ServletException {
+        if (deferSideEffects) {
+            myShepherd.getPM().makePersistent(obj);
+            return;
+        }
+        try {
+            myShepherd.persistAndCommit(obj);
+        } catch (RuntimeException ex) {
+            throw new ServletException("could not save " + name + ": " + ex, ex);
+        }
+    }
+
     // this assumes all values have been validated, so just go for it! set data with values. good luck!
-    private void processRow(List<BulkValidator> fields) {
+    private Encounter processRow(List<BulkValidator> fields, boolean groupedRow) {
         // some fields we do on a subsequent pass, as they require special care
         // handy for these subsequent passes
         Map<String, BulkValidator> fmap = new HashMap<String, BulkValidator>();
 
         for (BulkValidator field : fields) {
-            System.out.println("   >> " + field);
+            trace("   >> " + field);
             fmap.put(field.getFieldName(), field);
         }
         Set<String> allFieldNames = fmap.keySet();
@@ -213,14 +335,13 @@ public class BulkImporter {
         MarkedIndividual indiv = getOrCreateMarkedIndividual(indivId, fmap);
         // we will *always* get some Occurrence
         Occurrence occ = getOrCreateOccurrence(fmap);
-        Encounter enc = getOrCreateEncounter(fmap, indiv, occ);
+        Encounter enc = getOrCreateEncounter(fmap);
         if (indiv != null) {
             indiv.addEncounter(enc);
             enc.setIndividual(indiv);
             indiv.setTaxonomyFromEncounters(true);
         }
         occ.addEncounterAndUpdateIt(enc);
-        occ.setLatLonFromEncs(false);
         // this line can be uncommented to disable persisting for development purposes
         // TODO remove this when no longer useful
         // if (enc != null) return;
@@ -234,6 +355,7 @@ public class BulkImporter {
  */
         List<String> maFields = BulkImportUtil.findIndexedFieldNames(allFieldNames,
             "Encounter.mediaAsset");
+        Map<String, List<String> > boxFields = BulkImportUtil.boxFieldNames(allFieldNames);
         List<String> kwFields = BulkImportUtil.findIndexedFieldNames(allFieldNames,
             "Encounter.keyword");
         List<String> multiKwFields = BulkImportUtil.findIndexedFieldNames(allFieldNames,
@@ -368,7 +490,7 @@ public class BulkImporter {
             String munit = null;
             if (i < munits.size()) munit = munits.get(i);
             Measurement meas = new Measurement(enc.getId(), mvals.get(i), mdbl, munit, sampProt);
-            System.out.println("[INFO] field " + measFN.get(i) + " [i=" + i + "] created " + meas);
+            trace("[INFO] field " + measFN.get(i) + " [i=" + i + "] created " + meas);
             enc.setMeasurement(meas);
         }
         handleSocialUnit(indiv, fmap.get("SocialUnit.socialUnitName"), fmap.get("Membership.role"));
@@ -380,7 +502,7 @@ public class BulkImporter {
    setting the value on the Encouner only. so we follow this as represented in that class, fbow.
  */
         for (BulkValidator bv : fields) {
-            System.out.println("bv>>>> " + bv);
+            trace("bv>>>> " + bv);
             String fieldName = bv.getFieldName();
             switch (fieldName) {
             case "Encounter.latitude":
@@ -573,7 +695,7 @@ public class BulkImporter {
                 break;
 
             case "Sighting.numAdults":
-                occ.setIndividualCount(bv.getValueInteger());
+                occ.setNumAdults(bv.getValueInteger());
                 break;
 
             case "Sighting.numCalves":
@@ -589,7 +711,7 @@ public class BulkImporter {
                 break;
 
             case "Sighting.seaState":
-                occ.setObserver(bv.getValueString());
+                occ.setSeaState(bv.getValueString());
                 break;
 
             case "Sighting.seaSurfaceTemp":
@@ -610,7 +732,9 @@ public class BulkImporter {
                 break;
 
             case "Sighting.visibilityIndex":
-                occ.setVisibilityIndex(bv.getValueDouble());
+                // the validator returns an Integer, so read it as one
+                Integer visIdx = bv.getValueInteger();
+                occ.setVisibilityIndex(visIdx == null ? null : visIdx.doubleValue());
                 break;
 
             case "SatelliteTag.serialNumber":
@@ -678,7 +802,7 @@ public class BulkImporter {
             case "Sighting.taxonomy0":
             case "Taxonomy.commonName":
             case "Taxonomy.scientificName":
-                System.out.println("[INFO] " + fieldName + " currently not implemented");
+                trace("[INFO] " + fieldName + " currently not implemented");
                 break;
  */
 
@@ -688,13 +812,30 @@ public class BulkImporter {
             //case "Sighting.numAdultMales":
             //case "Sighting.numSubFemales":
  */
+            case "Encounter.groupKey": // consumed by GroupCollapse, nothing to set here
+                break;
             default:
-                System.out.println("[INFO] processRow() ignored a field [" + fieldName +
+                trace("[INFO] processRow() ignored a field [" + fieldName +
                     "] that was flagged valid");
             }
         }
         // fields done
-        System.out.println("+ populated data on " + enc);
+        trace("+ populated data on " + enc);
+        // a grouped row's encounter only has its sex and taxonomy now, so derive the individual's
+        // from it (sex only when unset); ungrouped rows keep today's behavior
+        if (groupedRow && (indiv != null)) {
+            indiv.setSexFromEncounters();
+            indiv.setTaxonomyFromEncounters(true);
+        }
+        // labeled keyword columns by slot, found once per row (applied in exact-slot mode only)
+        Map<Integer, List<String> > labeledBySlot = new HashMap<Integer, List<String> >();
+        if (exactSlotMode) {
+            for (String key : fmap.keySet()) {
+                int offset = BulkImportUtil.getLabeledKeywordOffset(key);
+                if (offset >= 0)
+                    labeledBySlot.computeIfAbsent(offset, k -> new ArrayList<String>()).add(key);
+            }
+        }
         // now attach annotations
         String tx = enc.getTaxonomyString();
         List<Annotation> annots = new ArrayList<Annotation>();
@@ -704,6 +845,12 @@ public class BulkImporter {
             BulkValidator bv = fmap.get(maKey);
             if (bv == null) throw new RuntimeException("could not find fmap for key=" + maKey);
             if (bv.valueIsNull()) continue;
+            int slot = bv.getIndexInt();
+            // bulk-import boxes (spec 4.1): per-slot metadata by the slot number in exact-slot
+            // mode, positionally (as before) otherwise
+            int metaIndex = exactSlotMode ? slot : offset;
+            BulkValidator bboxBV = fmap.get(BulkImportUtil.boxFieldName(boxFields, "bbox", slot));
+            boolean boxed = (bboxBV != null) && !bboxBV.valueIsNull();
             MediaAsset ma = this.mediaAssetMap.get(bv.getValueString());
             if (ma == null) {
                 // The referenced image has no MediaAsset — typically because it
@@ -715,34 +862,41 @@ public class BulkImporter {
                 // image, so we advance `offset` to consume its keyword/quality
                 // slot — otherwise a later valid image would inherit this
                 // corrupt image's positional metadata.
-                System.out.println("[WARN] processRow: skipping image with no MediaAsset (likely "
-                    + "corrupt/unreadable) for maKey=" + maKey + ", value=" + bv.getValueString());
+                trace("[WARN] processRow: skipping image with no MediaAsset (likely "
+                    + "corrupt/unreadable) for maKey=" + maKey + ", value=" + bv.getValueString() +
+                    (boxed ? " and its box" : ""));
                 offset++;
                 continue;
             }
             Set<String> kws = new HashSet<String>();
-            if ((offset < kwFields.size()) && (kwFields.get(offset) != null))
-                kws.add(fmap.get(kwFields.get(offset)).getValueString());
+            if ((metaIndex < kwFields.size()) && (kwFields.get(metaIndex) != null))
+                kws.add(fmap.get(kwFields.get(metaIndex)).getValueString());
             // StandardImport claims multivalue keywordS is delimited by underscore :/ is this for real?
-            if ((offset < multiKwFields.size()) && (multiKwFields.get(offset) != null)) {
-                String multi = fmap.get(multiKwFields.get(offset)).getValueString();
+            if ((metaIndex < multiKwFields.size()) && (multiKwFields.get(metaIndex) != null)) {
+                String multi = fmap.get(multiKwFields.get(metaIndex)).getValueString();
                 if (multi != null) kws.addAll(Arrays.asList(multi.split("_")));
             }
             handleKeywords(ma, kws);
-            Annotation ann = new Annotation(tx, ma);
+            if (exactSlotMode)
+                handleLabeledKeywords(ma, labeledBySlot.getOrDefault(slot, List.of()), fmap);
+            Double quality = null;
+            if ((metaIndex < maQuality.size()) && (maQuality.get(metaIndex) != null))
+                quality = fmap.get(maQuality.get(metaIndex)).getValueDouble();
+            Annotation ann = boxed ? importedBox(ma, slot, bboxBV, fmap, boxFields, quality) : null;
+            if (ann == null) ann = new Annotation(tx, ma);
             ann.setIsExemplar(true);
             ann.setSkipAutoIndexing(true);
-            if ((offset < maQuality.size()) && (maQuality.get(offset) != null))
-                ann.setQuality(fmap.get(maQuality.get(offset)).getValueDouble());
+            if (quality != null) ann.setQuality(quality);
             annots.add(ann);
             offset++;
         }
         if (annots.size() > 0) enc.addAnnotations(annots);
-        System.out.println("+ populated " + annots.size() + " MediaAssets on " + enc);
+        trace("+ populated " + annots.size() + " MediaAssets on " + enc);
+        return enc;
     }
 
     public void markProgress(int ticks, int total, double base, double weight) {
-        if (this.importTaskId == null) return;
+        if (this.importTaskId == null || deferSideEffects) return;
         // we want our own shepherd here so we can persist this task independent of our main shepherd
         Shepherd taskShepherd = new Shepherd(this.myShepherd.getContext());
         taskShepherd.setAction("BulkImporter.markProgress");
@@ -763,6 +917,81 @@ public class BulkImporter {
 
     public List<Encounter> getEncounters() {
         return new ArrayList<Encounter>(encounterCache.values());
+    }
+
+    /**
+     * Bulk-import boxes (spec 4.3): the matchable annotation for a boxed slot, or null when the
+     * guard fails. The guard needs the slot's .bbox and .iaClass AND the row's Encounter.genus
+     * and Encounter.specificEpithet validators present with values: under tolerance the endpoint
+     * drops rejected fields before this runs, and a box must never be stored without its
+     * validated class (decisions 2 and 3) or borrow a taxonomy the row did not validate (a reused
+     * encounter keeps an earlier row's, and Util.taxonomyString yields a genus-only string when
+     * the epithet was dropped). The caller imports the photo as a trivial annotation instead.
+     */
+    private Annotation importedBox(MediaAsset ma, int slot, BulkValidator bboxBV,
+        Map<String, BulkValidator> fmap, Map<String, List<String> > boxFields, Double quality) {
+        BulkValidator classBV = fmap.get(BulkImportUtil.boxFieldName(boxFields, "iaClass", slot));
+        BulkValidator genusBV = fmap.get("Encounter.genus");
+        BulkValidator epithetBV = fmap.get("Encounter.specificEpithet");
+        if ((classBV == null) || classBV.valueIsNull() || (genusBV == null) ||
+            genusBV.valueIsNull() || (epithetBV == null) || epithetBV.valueIsNull()) {
+            trace("[WARN] processRow: slot " + slot +
+                " has a box but no validated iaClass or taxonomy; its photo is imported without the box");
+            return null;
+        }
+        int[] box;
+        try {
+            box = BulkValidator.parseBbox(bboxBV.getValueString(), bboxBV.getFieldName());
+        } catch (BulkValidatorException ex) { // the value is canonical: validation already parsed it
+            throw new RuntimeException("unparseable validated bbox on " + bboxBV.getFieldName(), ex);
+        }
+        BulkValidator thetaBV = fmap.get(BulkImportUtil.boxFieldName(boxFields, "theta", slot));
+        BulkValidator viewpointBV = fmap.get(BulkImportUtil.boxFieldName(boxFields, "viewpoint", slot));
+        BulkValidator sourceBV = fmap.get(BulkImportUtil.boxFieldName(boxFields, "bboxSource", slot));
+        Double theta = ((thetaBV == null) || thetaBV.valueIsNull()) ? null : thetaBV.getValueDouble();
+        String viewpoint = (viewpointBV == null) ? null : viewpointBV.getValueString();
+        String source = (sourceBV == null) ? null : sourceBV.getValueString();
+        JSONObject params = new JSONObject();
+        params.put("theta", (theta == null) ? 0.0 : theta.doubleValue());
+        if (viewpoint != null) params.put("viewpoint", viewpoint);
+        JSONObject marker = new JSONObject();
+        if (importTaskId != null) marker.put("importTaskId", importTaskId);
+        if (source != null) marker.put("source", source);
+        if (quality != null) marker.put("scoreSource", "detector");
+        marker.put("created", System.currentTimeMillis());
+        params.put(Annotation.FEATURE_PARAM_IMPORTED_BOX, marker);
+        Feature f = ma.generateFeatureFromBbox(bboxType(), box[2], box[3], box[0], box[1], params);
+        String boxTx = Util.taxonomyString(genusBV.getValueString(), epithetBV.getValueString());
+        Annotation ann = new Annotation(boxTx, f, classBV.getValueString());
+        f.setAnnotation(ann);
+        ann.setAcmId(ann.getId());
+        ann.setMatchAgainst(true);
+        ann.setWbiaRegistered(Boolean.FALSE);
+        ann.setWbiaRegisterAttempts(0);
+        if (viewpoint != null) ann.setViewpoint(viewpoint);
+        trace("+ imported box " + ann.getId() + " (" + classBV.getValueString() + ") on slot " +
+            slot + " of " + ma);
+        return ann;
+    }
+
+    // bulk-import boxes (spec 4.1): labeled keywords Encounter.mediaAsset{N}.<label>, by exact
+    // slot (exact-slot mode only; positional imports keep validating and dropping them, as before);
+    // keys are the slot's labeled keyword columns, in the row's field order
+    private void handleLabeledKeywords(MediaAsset ma, List<String> keys,
+        Map<String, BulkValidator> fmap) {
+        for (String key : keys) {
+            String label = BulkImportUtil.getLabeledKeywordLabel(key);
+            String value = fmap.get(key).getValueString();
+            if (value == null) continue;
+            List<String> cacheKey = List.of(label, value);
+            LabeledKeyword lk = labeledKeywordCache.get(cacheKey);
+            if (lk == null) {
+                lk = myShepherd.getOrCreateLabeledKeyword(label, value, false);
+                if (lk == null) continue;
+                labeledKeywordCache.put(cacheKey, lk);
+            }
+            ma.addKeyword(lk);
+        }
     }
 
     private void handleKeywords(MediaAsset ma, Set<String> keywordValues) {
@@ -845,11 +1074,11 @@ public class BulkImporter {
                         ex.printStackTrace();
                     }
                     if ((all0 == null) || (all1 == null)) {
-                        System.out.println(
+                        trace(
                             "BulkImporter.handleSamples(): failed to get allele ints for " +
                             zeros[i] + "; " + ones[i]);
                     } else if (names[i].equals("")) {
-                        System.out.println("BulkImporter.handleSamples(): empty name for i=" + i +
+                        trace("BulkImporter.handleSamples(): empty name for i=" + i +
                             " in " + alleleNames);
                     } else {
                         Locus locus = new Locus(names[i], all0, all1);
@@ -857,7 +1086,7 @@ public class BulkImporter {
                     }
                 }
             } else {
-                System.out.println("BulkImporter.handleSamples(): length mismatch for (" +
+                trace("BulkImporter.handleSamples(): length mismatch for (" +
                     alleleNames + "|" + alleleZeros + "|" + alleleOnes + ")");
             }
             if (loci.size() > 0) {
@@ -865,7 +1094,7 @@ public class BulkImporter {
                     Util.generateUUID(), tsId, enc.getId(), loci);
                 myShepherd.getPM().makePersistent(markers);
                 sample.addGeneticAnalysis(markers);
-                System.out.println("BulkImporter.handleSamples(): adding " + markers + " to " +
+                trace("BulkImporter.handleSamples(): adding " + markers + " to " +
                     sample);
             }
         }
@@ -877,7 +1106,7 @@ public class BulkImporter {
             SexAnalysis sexAn = new SexAnalysis(Util.generateUUID(), sas, enc.getId(), tsId);
             myShepherd.getPM().makePersistent(sexAn);
             sample.addGeneticAnalysis(sexAn);
-            System.out.println("BulkImporter.handleSamples(): adding " + sexAn + " to " + sample);
+            trace("BulkImporter.handleSamples(): adding " + sexAn + " to " + sample);
         }
         // haplotype
         String hap = null;
@@ -888,7 +1117,7 @@ public class BulkImporter {
                 enc.getId(), tsId);
             myShepherd.getPM().makePersistent(mda);
             sample.addGeneticAnalysis(mda);
-            System.out.println("BulkImporter.handleSamples(): adding " + mda + " to " + sample);
+            trace("BulkImporter.handleSamples(): adding " + mda + " to " + sample);
         }
         // wrap it up, we are done!
         enc.addTissueSample(sample);
@@ -906,7 +1135,7 @@ public class BulkImporter {
         MarkedIndividual indiv = myShepherd.getMarkedIndividual(id);
         if (!(fmap.containsKey("Encounter.genus") &&
             fmap.containsKey("Encounter.specificEpithet"))) {
-            System.out.println("[WARNING] BulkImporter.getOrCreateMarkedIndividual(" + id +
+            trace("[WARNING] BulkImporter.getOrCreateMarkedIndividual(" + id +
                 ") is missing genus and/or specificEpithet values");
             return null;
         }
@@ -925,7 +1154,7 @@ public class BulkImporter {
             indiv.setSpecificEpithet(specificEpithet);
             indiv.setVersion();
             // TODO what else???
-            System.out.println(
+            trace(
                 "[INFO] BulkImporter.getOrCreateMarkedIndividual() creating new; could not find existing indiv based on id="
                 + id + " => " + indiv);
         }
@@ -936,39 +1165,53 @@ public class BulkImporter {
         return indiv;
     }
 
-    private Encounter getOrCreateEncounter(Map<String, BulkValidator> fmap, MarkedIndividual indiv,
-        Occurrence occ) {
+    // a supplied ID names a new encounter (requireNewEncounterIds checked the database), or one
+    // that an earlier row of this import created
+    private Encounter getOrCreateEncounter(Map<String, BulkValidator> fmap) {
         String encId = null;
-        Encounter enc = null;
 
         if (fmap.containsKey("Encounter.id")) encId = fmap.get("Encounter.id").getValueString();
         if ((encId == null) && fmap.containsKey("Encounter.catalogNumber"))
             encId = fmap.get("Encounter.catalogNumber").getValueString();
-        if (encId != null) {
-            if (encounterCache.containsKey(encId)) {
-                return encounterCache.get(encId);
-            } else {
-                enc = myShepherd.getEncounter(encId);
-            }
-/*
-   i have removed this block because it is giving bizarre behavior, especially with test data where we
-   often have occ id and indiv id set to recycled values, causing this to be activated
-        } else if ((indiv != null) && (occ != null)) {
-            // apparently this is a thing?
-            enc = myShepherd.getEncounterByIndividualAndOccurrence(indiv.getId(), occ.getId());
-            // this doesnt read from cache - not sure how much of a problem that will be, but likely some
- */
-        }
-        if (enc == null) {
-            enc = new Encounter();
-            if (encId == null) encId = Util.generateUUID();
-            enc.setId(encId);
-            enc.setDWCDateAdded();
-            enc.setDWCDateLastModified();
-        }
+        if ((encId != null) && encounterCache.containsKey(encId)) return encounterCache.get(encId);
+        Encounter enc = new Encounter();
+        if (encId == null) encId = Util.generateUUID();
+        enc.setId(encId);
+        enc.setDWCDateAdded();
+        enc.setDWCDateLastModified();
         enc.setSkipAutoIndexing(true);
-        if (encId != null) encounterCache.put(encId, enc);
+        encounterCache.put(encId, enc);
         return enc;
+    }
+
+    /**
+     * Encounter IDs supplied in the rows must not already exist. Validation reports them per cell;
+     * this rechecks them before any row is processed and fails the whole import if any is taken
+     * or the database cannot be read. It is a recheck, not an atomic reservation.
+     */
+    private void requireNewEncounterIds()
+    throws ServletException {
+        Set<String> supplied = new java.util.LinkedHashSet<String>();
+        for (Map<String, Object> row : dataRows) {
+            for (Object fieldObj : row.values()) {
+                if (!(fieldObj instanceof BulkValidator)) continue;
+                BulkValidator bv = (BulkValidator)fieldObj;
+                if (!"Encounter.id".equals(BulkValidator.canonicalFieldName(bv.getFieldName())))
+                    continue;
+                String id = bv.getValueString();
+                if (id != null) supplied.add(id.toLowerCase());
+            }
+        }
+        if (supplied.isEmpty()) return;
+        Set<String> inUse;
+        try {
+            inUse = BulkImportUtil.encounterIdsInUse(supplied, myShepherd);
+        } catch (Exception ex) {
+            throw new ServletException("could not check whether the Encounter IDs are available: " +
+                    ex);
+        }
+        if (!inUse.isEmpty())
+            throw new ServletException("Encounter ID unavailable: " + String.join(", ", inUse));
     }
 
     private User getOrCreateUser(String email, String fullname, String affiliation) {
@@ -979,7 +1222,7 @@ public class BulkImporter {
             user = new User(email, Util.generateUUID());
             user.setFullName(fullname);
             user.setAffiliation(affiliation);
-            System.out.println("[INFO] BulkImporter.getOrCreateUser() creating new " + user);
+            trace("[INFO] BulkImporter.getOrCreateUser() creating new " + user);
         }
         userCache.put(email, user);
         return user;
@@ -989,17 +1232,18 @@ public class BulkImporter {
         String projectOwnerUsername) {
         if (Util.stringIsEmptyOrNull(projectPrefix)) return null;
         Project proj = projectCache.get(projectPrefix);
-        if (proj == null) proj = myShepherd.getProjectByProjectIdPrefix(projectPrefix);
 /*
         if exact match fails, we get a little more lax and let user 'foo-' match things
         like 'FOO-###'. note: this could be way too lax if the users passes no dash in there,
         as 'foo' would match 'foobar-###' so we might want to make further restrictions on when
         to do this fuzzy matching, depending on user behavior and how forgiving we are.
+        (grouped-row validation looks projects up the same way, through findExistingProject)
  */
         if (proj == null) {
-            proj = myShepherd.getProjectByProjectIdPrefixPrefix(projectPrefix);
-            if (proj != null)
-                System.out.println(
+            proj = BulkImportUtil.findExistingProject(projectPrefix, myShepherd);
+            // the exact lookup matches the trimmed prefix; anything else was the fuzzy match
+            if ((proj != null) && !projectPrefix.trim().equals(proj.getProjectIdPrefix()))
+                trace(
                     "[INFO] BulkImporter.getOrCreateProject() fuzzy-matched projectPrefix '" +
                     projectPrefix + "' to " + proj);
         }
@@ -1038,12 +1282,22 @@ public class BulkImporter {
         if ((id == null) && fmap.containsKey("Encounter.sightingID"))
             id = fmap.get("Encounter.sightingID").getValueString();
         if ((id != null) && occurrenceCache.containsKey(id)) return occurrenceCache.get(id);
-        // this will create a new one *even if null id* (assigns random)
-        Occurrence occ = myShepherd.getOrCreateOccurrence(id);
+        Occurrence occ;
+        if (newOccurrencesOnly && (id != null)) {
+            // a concurrent writer that creates this id after the check fails our insert at commit
+            if (myShepherd.getOccurrence(id) != null)
+                throw new IllegalStateException("sighting ID already exists: " + id);
+            occ = new Occurrence(id);
+        } else {
+            // this will create a new one *even if null id* (assigns random)
+            occ = myShepherd.getOrCreateOccurrence(id);
+        }
         occ.setSkipAutoIndexing(true);
         occurrenceCache.put(occ.getId(), occ); // we use getId() in case of id==null
         return occ;
     }
+
+    private void trace(String text) { if (!deferSideEffects) System.out.println(text); }
 
     public static void logProgress(String id, String msg, Long startTime) {
         Util.mark("BulkImporter.logProgress[" + id + "]: " + msg, startTime);

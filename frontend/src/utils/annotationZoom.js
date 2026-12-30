@@ -6,7 +6,7 @@
  * disagree, the box and the zoom drift apart.
  */
 
-// OpenSeadragon's maxZoomPixelRatio, which is what the legacy iaResults viewer
+// OpenSeadragon's maxZoomPixelRatio, which is what the retired classic match results viewer
 // allowed: zoom until one source pixel covers ~1.1 screen pixels, and no further
 // (past that you are magnifying blur, not revealing detail).
 export const NATIVE_PIXEL_RATIO = 1.1;

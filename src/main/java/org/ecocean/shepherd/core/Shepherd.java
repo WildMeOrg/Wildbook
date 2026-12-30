@@ -68,6 +68,13 @@ public class Shepherd {
     private String action = "undefined";
     private String shepherdID = "";
 
+    // The PersistenceManager this Shepherd has already registered its WildbookLifecycleListener and
+    // indexing Synchronization on. Compared by identity: beginDBTransaction() runs again on every
+    // updateDBTransaction() (= commit + begin) and used to add ANOTHER listener each time, so one
+    // store event fanned out to N duplicate callbacks. A brand-new pm (pm was null/closed) does not
+    // match and gets registered once.
+    private PersistenceManager listenerRegisteredOn = null;
+
     // Constructor to create a new shepherd thread object
     public Shepherd(String context) { this(context, null); }
 
@@ -442,7 +449,6 @@ public class Shepherd {
      * @see Encounter
      */
     public void throwAwayEncounter(Encounter enc) {
-        enc.opensearchUnindexQuiet();
         pm.deletePersistent(enc);
     }
 
@@ -480,7 +486,6 @@ public class Shepherd {
     }
 
     public void throwAwayOccurrence(Occurrence occ) {
-        occ.opensearchUnindexQuiet();
         pm.deletePersistent(occ);
     }
 
@@ -495,8 +500,31 @@ public class Shepherd {
      * @see MarkedIndividual
      */
     public void throwAwayMarkedIndividual(MarkedIndividual bye_bye_sharky) {
-        bye_bye_sharky.opensearchUnindexQuiet();
+        throwAwayScheduledIndividualMergesFor(bye_bye_sharky);
         pm.deletePersistent(bye_bye_sharky);
+    }
+
+    // every scheduled merge (pending, completed or denied) keeps its foreign keys to both
+    // individuals, so they have to go before the individual does. a running merge lets go of its
+    // secondary individual before throwing it away, and is kept
+    private void throwAwayScheduledIndividualMergesFor(MarkedIndividual indiv) {
+        Query q = pm.newQuery(ScheduledIndividualMerge.class,
+            "primaryIndividual == indiv || secondaryIndividual == indiv");
+
+        q.declareParameters("org.ecocean.MarkedIndividual indiv");
+        try {
+            Collection<?> merges = (Collection<?>)q.execute(indiv);
+            if (merges == null) return;
+            for (Object obj : new ArrayList<Object>(merges)) {
+                if (JDOHelper.isDeleted(obj)) continue;
+                ScheduledIndividualMerge merge = (ScheduledIndividualMerge)obj;
+                if (merge.getPrimaryIndividual() != indiv &&
+                    merge.getSecondaryIndividual() != indiv) continue;
+                pm.deletePersistent(merge);
+            }
+        } finally {
+            q.closeAll();
+        }
     }
 
     public Encounter getEncounter(String num) {
@@ -511,16 +539,26 @@ public class Shepherd {
         return tempEnc;
     }
 
+    // null when there is no such task or the lookup fails; see findImportTask to tell them apart
     public ImportTask getImportTask(String num) {
-        ImportTask tempEnc = null;
-
         try {
-            tempEnc = ((ImportTask)(pm.getObjectById(pm.newObjectIdInstance(ImportTask.class,
-                num.trim()), true)));
+            return findImportTask(num.trim());
         } catch (Exception nsoe) {
             return null;
         }
-        return tempEnc;
+    }
+
+    /**
+     * The ImportTask with this id, or null when there is none. Unlike getImportTask, any
+     * failure other than "not found" propagates instead of reading as "no task".
+     */
+    public ImportTask findImportTask(String id)
+    throws Exception {
+        try {
+            return (ImportTask)pm.getObjectById(pm.newObjectIdInstance(ImportTask.class, id), true);
+        } catch (JDOObjectNotFoundException notFound) {
+            return null;
+        }
     }
 
     public void storeNewImportTask(ImportTask itask) {
@@ -1143,15 +1181,19 @@ public class Shepherd {
     public User getUser(String username) {
         if (username == null) return null;
         User user = null;
-        String filter = "SELECT FROM org.ecocean.User WHERE username == \"" + username.trim() +
-            "\"";
-        Query query = getPM().newQuery(filter);
-        Collection c = (Collection)(query.execute());
-        Iterator it = c.iterator();
-        if (it.hasNext()) {
-            user = (User)it.next();
+        // parameterized (not a string-built literal): a quote or backslash in a username must
+        // resolve, not throw -- this runs inside every encounter/annotation/individual index write
+        Query query = getPM().newQuery(User.class);
+        try {
+            query.setFilter("username == :u");
+            Collection c = (Collection)query.execute(username.trim());
+            Iterator it = c.iterator();
+            if (it.hasNext()) {
+                user = (User)it.next();
+            }
+        } finally {
+            query.closeAll();
         }
-        query.closeAll();
         return user;
     }
 
@@ -1273,18 +1315,8 @@ public class Shepherd {
     }
 
     public Project getProjectByProjectIdPrefix(String projectIdPrefix) {
-        Project project = null;
-        String filter = "SELECT FROM org.ecocean.Project WHERE projectIdPrefix == \"" +
-            projectIdPrefix.trim() + "\"";
-        Query query = getPM().newQuery(filter);
-        Collection c = (Collection)(query.execute());
-        Iterator it = c.iterator();
-
-        if (it.hasNext()) {
-            project = (Project)it.next();
-        }
-        query.closeAll();
-        return project;
+        return firstProject("SELECT FROM org.ecocean.Project WHERE projectIdPrefix == prefix " +
+                "PARAMETERS String prefix", projectIdPrefix.trim());
     }
 
     // this is forgiving in that it only needs to match the start of the prefix and is case-insenstive
@@ -1293,18 +1325,20 @@ public class Shepherd {
     // consistency; but this may give undesirable results in a crowded dataset
     public Project getProjectByProjectIdPrefixPrefix(String projectIdPrefix) {
         if (projectIdPrefix == null) return null;
-        Project project = null;
-        String filter =
-            "SELECT FROM org.ecocean.Project WHERE projectIdPrefix.toLowerCase().startsWith(\"" +
-            projectIdPrefix.trim().toLowerCase() + "\") ORDER BY projectIdPrefix.toLowerCase()";
-        Query query = getPM().newQuery(filter);
-        Collection c = (Collection)(query.execute());
-        Iterator it = c.iterator();
-        if (it.hasNext()) {
-            project = (Project)it.next();
+        return firstProject("SELECT FROM org.ecocean.Project WHERE " +
+                "projectIdPrefix.toLowerCase().startsWith(prefix) PARAMETERS String prefix " +
+                "ORDER BY projectIdPrefix.toLowerCase()", projectIdPrefix.trim().toLowerCase());
+    }
+
+    // the first Project a single-parameter JDOQL query returns, or null; uses query parameters
+    private Project firstProject(String jdoql, String prefix) {
+        Query query = getPM().newQuery(jdoql);
+        try {
+            Iterator it = ((Collection)query.execute(prefix)).iterator();
+            return it.hasNext() ? (Project)it.next() : null;
+        } finally {
+            query.closeAll();
         }
-        query.closeAll();
-        return project;
     }
 
     public Project getProjectByUuid(String id) {
@@ -1395,34 +1429,36 @@ public class Shepherd {
     }
 
     public User getUser(HttpServletRequest request) {
+        // token-authenticated request: the filter verified a UUID subject; resolve exactly that
+        // user, uncached, and never fall back to the principal's username
+        Object subject = (request == null) ? null : request.getAttribute(
+            org.ecocean.security.WildbookTokenAuthenticationFilter.TOKEN_SUBJECT_ATTR);
+        if (subject != null) {
+            if (!(subject instanceof String) || ((String)subject).trim().isEmpty()) return null;
+            return org.ecocean.auth.FreshObjects.load(getPM(), User.class, "uuid == :id",
+                (String)subject);
+        }
         String username = getUsername(request);
 
         if (username == null) return null;
         return getUser(username);
     }
 
+    // both values are query parameters; null is compared as the text "null", as it always was
     public TissueSample getTissueSample(String sampleID, String encounterNumber) {
-        TissueSample tempEnc = null;
-        String filter = "this.sampleID == \"" + sampleID +
-            "\" && this.correspondingEncounterNumber == \"" + encounterNumber + "\"";
-        Extent encClass = pm.getExtent(TissueSample.class, true);
-        Query acceptedEncounters = pm.newQuery(encClass, filter);
-
+        Query query = pm.newQuery("SELECT FROM org.ecocean.genetics.TissueSample WHERE " +
+            "sampleID == sid && correspondingEncounterNumber == encNum " +
+            "PARAMETERS String sid, String encNum");
         try {
-            Collection c = (Collection)(acceptedEncounters.execute());
-            Iterator it = c.iterator();
-            while (it.hasNext()) {
-                TissueSample ts = (TissueSample)it.next();
-                acceptedEncounters.closeAll();
-                return ts;
-            }
+            Iterator it = ((Collection)query.execute(String.valueOf(sampleID),
+                String.valueOf(encounterNumber))).iterator();
+            return it.hasNext() ? (TissueSample)it.next() : null;
         } catch (Exception nsoe) {
             nsoe.printStackTrace();
-            acceptedEncounters.closeAll();
             return null;
+        } finally {
+            query.closeAll();
         }
-        acceptedEncounters.closeAll();
-        return null;
     }
 
     public MitochondrialDNAAnalysis getMitochondrialDNAAnalysis(String sampleID,
@@ -2450,6 +2486,22 @@ public class Shepherd {
             return al;
         }
         return al;
+    }
+
+    /**
+     * Like getAllOrganizations(), but a datastore failure propagates as a JDOException instead
+     * of being swallowed into an empty list. For writers (the OpenSearch permissions pass) that
+     * must never mistake a failed read for an empty catalog.
+     */
+    public List<Organization> getAllOrganizationsStrict() {
+        Query q = pm.newQuery(pm.getExtent(Organization.class, true));
+
+        try {
+            q.setOrdering("name ascending");
+            return new ArrayList<Organization>((Collection)q.execute());
+        } finally {
+            q.closeAll();
+        }
     }
 
     public List getPairs(Query query, int pageSize) {
@@ -3480,21 +3532,47 @@ public class Shepherd {
     public void beginDBTransaction() {
         // PersistenceManagerFactory pmf = ShepherdPMF.getPMF(localContext);
         try {
-            if (pm == null || pm.isClosed()) {
+            if (pm == null || pm.isClosed())
                 pm = ShepherdPMF.getPMF(localContext).getPersistenceManager();
-                pm.currentTransaction().begin();
-            } else if (!pm.currentTransaction().isActive()) {
-                pm.currentTransaction().begin();
+            if (pm == null) {
+                System.out.println(
+                    "Shepherd.beginDBTransaction(): could not obtain a PersistenceManager");
+                return; // nothing began; do not record a "begin" state for it
             }
+            listenerRegisteredOn = prepareAndBeginTransaction(pm, listenerRegisteredOn);
             ShepherdState.setShepherdState(action + "_" + shepherdID, "begin");
-
-            pm.addInstanceLifecycleListener(new WildbookLifecycleListener(), null);
         } catch (JDOUserException jdoe) {
             jdoe.printStackTrace();
         } catch (NullPointerException npe) {
             npe.printStackTrace();
         }
         // pmf=null;
+    }
+
+    /*
+     * Register the store listener and the indexing Synchronization (once per PersistenceManager),
+     * make sure the deferred-indexing park is in place, and only THEN activate the transaction.
+     * The order is the contract: a store callback can only fire once the transaction is active,
+     * and by then it needs both the listener and a live park already there.
+     *
+     * The Synchronization is what releases parked reindex requests when the transaction completes
+     * -- it is registered on the transaction itself, so commit/rollback/close here need not know
+     * about it (and a raw pm.currentTransaction().commit() is covered too).
+     *
+     * Package-private and static so the ordering can be asserted against a mock PersistenceManager
+     * without standing up a datastore. Returns the pm the registrations now belong to.
+     */
+    static PersistenceManager prepareAndBeginTransaction(PersistenceManager pm,
+        PersistenceManager listenerRegisteredOn) {
+        if (pm == null) return listenerRegisteredOn;
+        if (listenerRegisteredOn != pm) {
+            pm.addInstanceLifecycleListener(new WildbookLifecycleListener(), null);
+            IndexingManager.registerSynchronization(pm);
+            listenerRegisteredOn = pm;
+        }
+        IndexingManager.installPendingBucket(pm);
+        if (!pm.currentTransaction().isActive()) pm.currentTransaction().begin();
+        return listenerRegisteredOn;
     }
 
     public boolean isDBTransactionActive() {
@@ -3569,6 +3647,22 @@ public class Shepherd {
             System.out.println("commitDBTransactionWithStatus: commit failed: " + e);
             e.printStackTrace();
             return false;
+        }
+    }
+
+    /**
+     * Persists the object and commits, or rolls back and throws. The storeNew* methods log a failed
+     * save and carry on; use this when the caller has to know the object was saved.
+     */
+    public void persistAndCommit(Object obj) {
+        beginDBTransaction();
+        try {
+            pm.makePersistent(obj);
+            pm.currentTransaction().commit();
+            ShepherdState.setShepherdState(action + "_" + shepherdID, "commit");
+        } catch (RuntimeException ex) {
+            rollbackDBTransaction();
+            throw ex;
         }
     }
 
@@ -4430,6 +4524,45 @@ public class Shepherd {
         return listy;
     }
 
+    /**
+     * Every relationship that points at the individual, by object or by stored id. The two can
+     * differ on older rows, and getAllRelationshipsForMarkedIndividual only goes by stored id.
+     */
+    public List<Relationship> getAllRelationshipsReferencing(MarkedIndividual indiv) {
+        Query q = pm.newQuery(Relationship.class,
+            "individual1 == indiv || individual2 == indiv || " +
+            "markedIndividualName1 == indivId || markedIndividualName2 == indivId");
+
+        q.declareParameters("org.ecocean.MarkedIndividual indiv, String indivId");
+        try {
+            Collection<?> found = (Collection<?>)q.execute(indiv, indiv.getIndividualID());
+            List<Relationship> rels = new ArrayList<Relationship>();
+            for (Object obj : found) {
+                if (!JDOHelper.isDeleted(obj)) rels.add((Relationship)obj);
+            }
+            return rels;
+        } finally {
+            q.closeAll();
+        }
+    }
+
+    /** Every membership that points at the individual, including any that no social unit lists. */
+    public List<Membership> getAllMembershipsReferencing(MarkedIndividual indiv) {
+        Query q = pm.newQuery(Membership.class, "mi == indiv");
+
+        q.declareParameters("org.ecocean.MarkedIndividual indiv");
+        try {
+            Collection<?> found = (Collection<?>)q.execute(indiv);
+            List<Membership> memberships = new ArrayList<Membership>();
+            for (Object obj : found) {
+                if (!JDOHelper.isDeleted(obj)) memberships.add((Membership)obj);
+            }
+            return memberships;
+        } finally {
+            q.closeAll();
+        }
+    }
+
     public ArrayList<String> getAllSocialUnitsForMarkedIndividual(String indieName) {
         String filter2use =
             "SELECT FROM org.ecocean.social.SocialUnit WHERE members.contains(member) && member.mi.individualID == '"
@@ -4594,39 +4727,28 @@ public class Shepherd {
 
     public Map<String,
         Integer> getTopUsersSubmittingEncountersSinceTimeInDescendingOrder(long startTime) {
-        Map<String, Integer> matchingUsers = new HashMap<String, Integer>();
-        String filter = "submitterID != null && dwcDateAddedLong >= " + startTime;
-        // System.out.println("     My filter is: "+filter);
-        Extent encClass = pm.getExtent(Encounter.class, true);
-        Query q = pm.newQuery(encClass, filter);
-
-        q.setResult("distinct submitterID");
-        Collection c = (Collection)(q.execute());
-        ArrayList<String> allUsers = new ArrayList<String>(c);
-        q.closeAll();
-
-        int numAllUsers = allUsers.size();
-        // System.out.println("     All users: "+numAllUsers);
-        QueryCache qc = QueryCacheFactory.getQueryCache(getContext());
-        for (int i = 0; i < numAllUsers; i++) {
-            String thisUser = allUsers.get(i);
-            if ((!thisUser.trim().equals("")) && (getUser(thisUser) != null)) {
-                if (qc.getQueryByName(("numRecentEncounters_" + thisUser)) != null) {
-                    CachedQuery cq = qc.getQueryByName(("numRecentEncounters_" + thisUser));
-                    matchingUsers.put(thisUser, (cq.executeCountQuery(this)));
-                } else {
-                    String userFilter =
-                        "SELECT FROM org.ecocean.Encounter WHERE submitterID == \"" + thisUser +
-                        "\" && dwcDateAddedLong >= " + startTime;
-                    // update rankings hourly
-                    CachedQuery cq = new CachedQuery(("numRecentEncounters_" + thisUser),
-                        userFilter, 3600000);
-                    qc.addCachedQuery(cq);
-                    matchingUsers.put(thisUser, (cq.executeCountQuery(this)));
+        // One grouped count, ordered in the query. Do not count by loading Encounters: that
+        // also bulk-fetches their annotations (default fetch group), and the old per-user
+        // CachedQuery kept the startTime from when it was first created.
+        Map<String, Integer> matchingUsers = new LinkedHashMap<>();
+        Query q = pm.newQuery(Encounter.class);
+        try {
+            q.setFilter("submitterID != null && dwcDateAddedLong >= :start");
+            q.setResult("submitterID, count(this)");
+            q.setGrouping("submitterID");
+            q.setOrdering("count(this) descending, submitterID ascending");
+            Collection c = (Collection)q.execute(startTime);
+            for (Object o : c) {
+                Object[] row = (Object[])o;
+                String thisUser = (String)row[0];
+                if (!thisUser.trim().isEmpty() && (getUser(thisUser) != null)) {
+                    matchingUsers.put(thisUser, Math.toIntExact(((Number)row[1]).longValue()));
                 }
             }
+        } finally {
+            q.closeAll();
         }
-        return sortByValues(matchingUsers);
+        return matchingUsers;
     }
 
     public Map<String, Integer> getTopSubmittersSinceTimeInDescendingOrder(long startTime,

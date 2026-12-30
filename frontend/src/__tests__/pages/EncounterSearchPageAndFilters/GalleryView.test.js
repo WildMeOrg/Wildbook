@@ -1,7 +1,9 @@
 /* eslint-disable react/display-name */
 import React from "react";
-import { render, screen, fireEvent, act } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
+import GalleryView from "../../../pages/SearchPages/searchResultTabs/GalleryView";
 
 jest.mock("swiper/css", () => ({}), { virtual: true });
 jest.mock("swiper/css/navigation", () => ({}), { virtual: true });
@@ -59,14 +61,27 @@ jest.mock("../../../ThemeColorProvider", () => {
   return ThemeColorContext;
 });
 
-import GalleryView from "../../../pages/SearchPages/searchResultTabs/GalleryView";
-
 function makeStore(overrides = {}) {
   const store = {
     loadingAll: false,
     currentPage: 0,
     pageSize: 2,
     previousPageItems: {},
+
+    start: 0,
+    assetOffset: 0,
+    galleryExhausted: false,
+    setStart: jest.fn(function (n) {
+      this.start = n;
+    }),
+    setAssetOffset: jest.fn(function (n) {
+      this.assetOffset = n;
+    }),
+    setGalleryExhausted: jest.fn(function (v) {
+      this.galleryExhausted = v;
+    }),
+    setGalleryLoading: jest.fn(),
+    setLoadingAll: jest.fn(),
 
     currentPageItems: [],
     setCurrentPageItems: jest.fn(function (items) {
@@ -77,9 +92,16 @@ function makeStore(overrides = {}) {
       this.currentPage = n;
     }),
 
-    setPreviousPageItems: jest.fn(function (page, items) {
-      this.previousPageItems[page] = items;
-    }),
+    setPreviousPageItems: jest.fn(
+      function (page, items, start, assetOffset, galleryExhausted) {
+        this.previousPageItems[page] = {
+          items,
+          start,
+          assetOffset,
+          galleryExhausted,
+        };
+      },
+    ),
 
     resetGallery: jest.fn(),
 
@@ -200,6 +222,38 @@ describe("GalleryView", () => {
   });
 
   test("clicking next caches current page and calls pg when next page not cached", async () => {
+    const items = [
+      { __k: "a1", url: "#", annotations: [] },
+      { __k: "a2", url: "#", annotations: [] },
+    ];
+    const store = makeStore({
+      currentPage: 0,
+      pageSize: 2,
+      start: 5,
+      assetOffset: 1,
+      currentPageItems: items.slice(),
+    });
+    const pg = jest.fn().mockResolvedValue(true);
+
+    renderWithProviders(<GalleryView store={store} pg={pg} />);
+    pg.mockClear();
+    const next = screen.getAllByTestId("main-btn")[1];
+    await userEvent.setup().click(next);
+
+    expect(store.setPreviousPageItems).toHaveBeenCalledWith(
+      0,
+      items,
+      5,
+      1,
+      false,
+    );
+
+    expect(pg).toHaveBeenCalledTimes(1);
+
+    expect(store.setCurrentPage).toHaveBeenCalledWith(1);
+  });
+
+  test("clicking next does not advance the page when pg reports no more results", async () => {
     const store = makeStore({
       currentPage: 0,
       pageSize: 2,
@@ -208,51 +262,47 @@ describe("GalleryView", () => {
         { __k: "a2", url: "#", annotations: [] },
       ],
     });
-    const pg = jest.fn();
+    const pg = jest.fn().mockResolvedValue(false);
 
     renderWithProviders(<GalleryView store={store} pg={pg} />);
     pg.mockClear();
-    const next = screen.getAllByTestId("main-btn")[1];
-    await act(async () => {
-      fireEvent.click(next);
-    });
-
-    expect(store.setPreviousPageItems).toHaveBeenCalledWith(
-      0,
-      store.currentPageItems.slice(),
-    );
+    await userEvent.setup().click(screen.getAllByTestId("main-btn")[1]);
 
     expect(pg).toHaveBeenCalledTimes(1);
-
-    expect(store.setCurrentPage).toHaveBeenCalledWith(1);
+    expect(store.setCurrentPage).not.toHaveBeenCalled();
   });
 
-  test("clicking previous uses cached items when available", () => {
-    const store = makeStore({
-      currentPage: 1,
-      pageSize: 2,
-      currentPageItems: [
-        { __k: "b1", url: "#", annotations: [] },
-        { __k: "b2", url: "#", annotations: [] },
-      ],
-      previousPageItems: {
-        0: [
-          { __k: "a1", url: "#", annotations: [] },
-          { __k: "a2", url: "#", annotations: [] },
-        ],
-      },
-    });
+  test.each([
+    ["previous", 0, 0],
+    ["next", 1, 2],
+  ])(
+    "restores the %s cached page and its search position",
+    (_, buttonIndex, page) => {
+      const cached = {
+        items: [{ __k: "cached", url: "#", annotations: [] }],
+        start: 12,
+        assetOffset: 3,
+        galleryExhausted: true,
+      };
+      const store = makeStore({
+        currentPage: 1,
+        currentPageItems: [{ __k: "current", url: "#", annotations: [] }],
+        previousPageItems: { [page]: cached },
+      });
+      const pg = jest.fn();
+      renderWithProviders(<GalleryView store={store} pg={pg} />);
+      pg.mockClear();
 
-    renderWithProviders(<GalleryView store={store} pg={jest.fn()} />);
+      fireEvent.click(screen.getAllByTestId("main-btn")[buttonIndex]);
 
-    const prev = screen.getAllByTestId("main-btn")[0];
-    fireEvent.click(prev);
-
-    expect(store.setCurrentPageItems).toHaveBeenCalledWith(
-      store.previousPageItems[0].slice(),
-    );
-    expect(store.setCurrentPage).toHaveBeenCalledWith(0);
-  });
+      expect(pg).not.toHaveBeenCalled();
+      expect(store.currentPage).toBe(page);
+      expect(store.currentPageItems).toEqual(cached.items);
+      expect(store.start).toBe(cached.start);
+      expect(store.assetOffset).toBe(cached.assetOffset);
+      expect(store.galleryExhausted).toBe(cached.galleryExhausted);
+    },
+  );
 
   test("renders annotation rectangles and selects annotation on click", () => {
     const asset = {
@@ -295,6 +345,100 @@ describe("GalleryView", () => {
     expect(store.imageModalStore.setSelectedAnnotationId).toHaveBeenCalledWith(
       "ann1",
     );
+  });
+
+  test("shows date, filename and location in a caption strip under the image", () => {
+    const name = "2024-06-01_whale_left_flank_very_long_name.jpg";
+    const store = makeStore({
+      currentPageItems: [
+        {
+          __k: "a1",
+          url: "#",
+          annotations: [],
+          userFilename: name,
+          date: "2000-02-07",
+          locationId: "Western Australia",
+        },
+      ],
+    });
+
+    renderWithProviders(<GalleryView store={store} pg={jest.fn()} />);
+
+    const strip = screen.getByTestId("gallery-caption-0");
+    const imageBox = screen.getByTestId("gallery-image-box-0");
+    // issue #1799: under the image box, not overlaid on it
+    expect(imageBox).toContainElement(screen.getByRole("img"));
+    expect(imageBox).not.toContainElement(strip);
+    expect(strip.parentElement).toBe(screen.getByTestId("gallery-tile-0"));
+    expect(strip.previousElementSibling).toBe(imageBox);
+    expect(strip.style.position).toBe("");
+    expect(strip.style.pointerEvents).toBe("");
+    expect(screen.getByTestId("gallery-caption-0-filename")).toHaveTextContent(
+      name,
+    );
+    expect(screen.getByTestId("gallery-caption-0-filename")).toHaveAttribute(
+      "title",
+      name,
+    );
+    expect(screen.getByTestId("gallery-caption-0-date")).toHaveTextContent(
+      "2000-02-07",
+    );
+    expect(screen.getByTestId("gallery-caption-0-location")).toHaveTextContent(
+      "Western Australia",
+    );
+  });
+
+  test("reserves the thumbnail box before the image loads so the caption keeps its width", () => {
+    const store = makeStore({
+      currentPageItems: [
+        {
+          __k: "a1",
+          url: "#",
+          annotations: [],
+          userFilename: "a.jpg",
+          width: 1000,
+          height: 500,
+        },
+        {
+          __k: "a2",
+          url: "#",
+          annotations: [],
+          userFilename: "b.jpg",
+          width: 100,
+          height: 1000,
+        },
+        { __k: "a3", url: "#", annotations: [], userFilename: "c.jpg" },
+      ],
+    });
+
+    renderWithProviders(<GalleryView store={store} pg={jest.fn()} />);
+
+    // 1000x500 at 200px tall would be 400px wide, capped at 300
+    expect(screen.getByTestId("gallery-image-box-0")).toHaveStyle({
+      width: "300px",
+      height: "200px",
+    });
+    // 100x1000 at 200px tall -> 20px wide
+    expect(screen.getByTestId("gallery-image-box-1")).toHaveStyle({
+      width: "20px",
+      height: "200px",
+    });
+    // no stored size -> square fallback
+    expect(screen.getByTestId("gallery-image-box-2")).toHaveStyle({
+      width: "200px",
+      height: "200px",
+    });
+  });
+
+  test("renders no caption when the asset has no date, filename or location", () => {
+    const store = makeStore({
+      currentPageItems: [{ __k: "a1", url: "#", annotations: [] }],
+    });
+
+    renderWithProviders(<GalleryView store={store} pg={jest.fn()} />);
+
+    expect(screen.getByRole("img")).toBeInTheDocument();
+    expect(screen.queryByTestId("gallery-caption-0")).toBeNull();
   });
 
   test("resets selectedImageIndex to 0 when page items change", () => {

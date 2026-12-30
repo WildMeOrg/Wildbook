@@ -83,6 +83,22 @@ public class ShepherdTest {
         verify(mockPM, times(1)).addInstanceLifecycleListener(any(), isNull());
     }
 
+    @Test public void testRepeatedBeginOnSameShepherdRegistersListenerOnlyOnce() {
+        when(mockTransaction.isActive()).thenReturn(false);
+        Shepherd testShepherd = new Shepherd("testContext");
+        try {
+            testShepherd.beginDBTransaction();
+            testShepherd.beginDBTransaction();
+
+            verify(mockTransaction, times(2)).begin();
+            verify(mockPM, times(1)).addInstanceLifecycleListener(any(), isNull());
+            verify(mockTransaction, times(1)).setSynchronization(
+                any(org.ecocean.IndexingTransactionSynchronization.class));
+        } finally {
+            testShepherd.rollbackAndClose();
+        }
+    }
+
     @Test public void testCommitTransactionWhenActive() {
         when(mockTransaction.isActive()).thenReturn(true);
         Shepherd testShepherd = new Shepherd("testContext");
@@ -163,6 +179,26 @@ public class ShepherdTest {
         });
         verify(mockPM, times(1)).close();
         assertEquals(0, ShepherdState.getAllShepherdStates().size());
+    }
+
+    // getImportTask is findImportTask on the trimmed id, with any failure read as "no task"
+    @Test public void testGetImportTaskUsesFindImportTask() throws Exception {
+        Shepherd testShepherd = spy(new Shepherd("testContext"));
+        org.ecocean.servlet.importer.ImportTask task =
+            new org.ecocean.servlet.importer.ImportTask(null, "abc");
+        doReturn(task).when(testShepherd).findImportTask("abc");
+
+        assertSame(task, testShepherd.getImportTask(" abc "));
+        verify(testShepherd).findImportTask("abc");
+    }
+
+    @Test public void testGetImportTaskReadsFailureAsNull() throws Exception {
+        Shepherd testShepherd = spy(new Shepherd("testContext"));
+        doThrow(new JDODataStoreException("database unavailable")).when(testShepherd).findImportTask(
+            "abc");
+
+        assertNull(testShepherd.getImportTask("abc"));
+        assertNull(testShepherd.getImportTask(null));
     }
 
     @Test public void testSetAction() {

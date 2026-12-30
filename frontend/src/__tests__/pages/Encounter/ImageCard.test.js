@@ -4,6 +4,8 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { IntlProvider } from "react-intl";
 import axios from "axios";
+import ThemeColorContext from "../../../ThemeColorProvider";
+import ImageCard from "../../../pages/Encounter/ImageCard";
 
 jest.mock("mobx-react-lite", () => ({
   observer: (Comp) => Comp,
@@ -56,9 +58,6 @@ jest.mock("../../../components/icons/EyeIcon", () => () => (
   <span data-testid="icon-eye" />
 ));
 
-import ThemeColorContext from "../../../ThemeColorProvider";
-import ImageCard from "../../../pages/Encounter/ImageCard";
-
 const ThemeWrapper = ({ children }) => (
   <ThemeColorContext.Provider
     value={{
@@ -71,6 +70,25 @@ const ThemeWrapper = ({ children }) => (
     {children}
   </ThemeColorContext.Provider>
 );
+
+// jsdom has no layout: stub the measurements the component reads on image load.
+const setDims = (el, width, height) => {
+  Object.defineProperty(el, "clientWidth", {
+    value: width,
+    configurable: true,
+  });
+  Object.defineProperty(el, "clientHeight", {
+    value: height,
+    configurable: true,
+  });
+};
+
+const loadImage = ({ measureBox = true } = {}) => {
+  const img = screen.getByAltText("encounter image");
+  setDims(img, 500, 250);
+  if (measureBox) setDims(img.parentElement, 500, 250);
+  fireEvent.load(img);
+};
 
 const baseEncounterData = {
   id: "E-1",
@@ -182,8 +200,12 @@ describe("ImageCard", () => {
     const store = makeStore();
     renderCard(store);
 
-    const imageBox = screen.getByAltText("encounter image").parentElement;
-    await user.click(imageBox);
+    const image = screen.getByAltText("encounter image");
+    await user.click(image);
+    expect(screen.queryByTestId("image-modal")).not.toBeInTheDocument();
+
+    loadImage();
+    await user.click(image);
 
     expect(screen.getByTestId("image-modal")).toBeInTheDocument();
 
@@ -367,6 +389,8 @@ describe("ImageCard", () => {
 
     renderCard(store);
 
+    loadImage();
+
     const rectDiv = document.querySelector('[id^="rect-"]');
     expect(rectDiv).toBeTruthy();
 
@@ -419,72 +443,69 @@ describe("ImageCard", () => {
     });
 
     // helper that overrides encounterData with the given assets
-    const renderWithAssets = (assets, extra = {}) =>
+    const renderWithAssets = (
+      assets,
+      { importTaskId, selectedImageIndex = 0 } = {},
+    ) =>
       renderCard(
         makeStore({
-          encounterData: { id: "E-1", mediaAssets: assets },
+          encounterData: { id: "E-1", importTaskId, mediaAssets: assets },
           encounterAnnotations: [],
-          ...extra,
+          selectedImageIndex,
         }),
       );
 
     test("no images: banner is not shown", () => {
       renderWithAssets([]);
-      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("DETECTION_IN_PROGRESS"),
+      ).not.toBeInTheDocument();
     });
 
-    test("image with null detectionStatus: banner is shown (needs polling)", () => {
-      renderWithAssets([makeAsset(null)]);
-      expect(screen.getByRole("status")).toBeInTheDocument();
+    test.each([
+      null,
+      undefined,
+      "complete",
+      "complete-mlservice",
+      "error",
+      "pending",
+    ])(
+      "hides the detection banner for status %s on a regular encounter",
+      (status) => {
+        renderWithAssets([makeAsset(status)]);
+        expect(
+          screen.queryByText("DETECTION_IN_PROGRESS"),
+        ).not.toBeInTheDocument();
+      },
+    );
+
+    test("shows the detection banner for a bulk import with a placeholder annotation", () => {
+      renderWithAssets(
+        [{ ...makeAsset(null), annotations: [{ id: "a1", isTrivial: true }] }],
+        { importTaskId: "imp-1" },
+      );
+      expect(screen.getByText("DETECTION_IN_PROGRESS")).toBeInTheDocument();
     });
 
-    test("image with undefined detectionStatus: banner is shown (needs polling)", () => {
-      renderWithAssets([makeAsset(undefined)]);
-      expect(screen.getByRole("status")).toBeInTheDocument();
-    });
-
-    test("non-terminal detectionStatus 'running': banner is shown", () => {
-      renderWithAssets([makeAsset("running")]);
-      expect(screen.getByRole("status")).toBeInTheDocument();
-    });
-
-    test("detectionStatus 'complete': banner is not shown", () => {
-      renderWithAssets([makeAsset("complete")]);
-      expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    });
-
-    test("detectionStatus 'error': banner is not shown", () => {
-      renderWithAssets([makeAsset("error")]);
-      expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    });
-
-    test("detectionStatus 'pending': banner is not shown", () => {
-      renderWithAssets([makeAsset("pending")]);
-      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    test("shows the detection banner for the selected running asset", () => {
+      renderWithAssets([makeAsset("complete"), makeAsset("running")], {
+        selectedImageIndex: 1,
+      });
+      expect(screen.getByText("DETECTION_IN_PROGRESS")).toBeInTheDocument();
     });
 
     test("banner reflects selectedImageIndex: index 0 complete hides banner even when index 1 is running", () => {
       renderWithAssets([makeAsset("complete"), makeAsset("running")], {
         selectedImageIndex: 0,
       });
-      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("DETECTION_IN_PROGRESS"),
+      ).not.toBeInTheDocument();
     });
   });
 });
 
 describe("ImageCard annotation icon placement (#1534)", () => {
-  // jsdom has no layout: stub the measurements the component reads on image load.
-  const setDims = (el, width, height) => {
-    Object.defineProperty(el, "clientWidth", {
-      value: width,
-      configurable: true,
-    });
-    Object.defineProperty(el, "clientHeight", {
-      value: height,
-      configurable: true,
-    });
-  };
-
   const annotationAt = (boundingBox, extra = {}) => ({
     id: "ann-1",
     encounterId: "E-1",
@@ -509,11 +530,7 @@ describe("ImageCard annotation icon placement (#1534)", () => {
     store.imageModal.encounterData = encounterData;
     renderCard(store);
 
-    const img = screen.getByAltText("encounter image");
-    const clipBox = img.parentElement;
-    setDims(img, 500, 250);
-    if (measureBox) setDims(clipBox, 500, 250);
-    fireEvent.load(img);
+    loadImage({ measureBox });
     return store;
   };
 

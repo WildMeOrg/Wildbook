@@ -13,6 +13,10 @@ import BulkImportInstructionsModal from "./BulkImportInstructionsModal";
 import DraftSaveIndicator from "./BulkImportDraftSavedIndicator";
 import useGetBulkImportTask from "../../models/bulkImport/useGetBulkImportTask";
 import { BulkImportUnfinishedTaskModal } from "./BulkImportUnfinishedTaskModal";
+import { useSiteSettings } from "../../SiteSettingsContext";
+import { runInAction } from "mobx";
+import convertToTreeData from "../../utils/converToTreeData";
+import { getAllDescendantValues } from "../../utils/treeSelectionFunction";
 
 const BulkImport = observer(() => {
   const store = React.useMemo(() => new BulkImportStore(), []);
@@ -21,6 +25,64 @@ const BulkImport = observer(() => {
   const { task: unfinishedTask } = useGetBulkImportTask(lastTask);
   const [mountedSteps, setMountedSteps] = useState([0]);
   const [renderMode1, setRenderMode1] = useState();
+  const { data: siteData } = useSiteSettings();
+  const locationData = siteData?.locationData?.locationID;
+
+  // the site's location tree and its IDs, published together when the site's locations
+  // change, before the settings effect below lets a sheet be parsed or resumed (a change
+  // of locations is a change of settings: that effect validates the sheet again)
+  useEffect(() => {
+    const tree = convertToTreeData(locationData);
+    runInAction(() => {
+      store.setValidLocationIDs(getAllDescendantValues({ children: tree }));
+      store.setLocationIDOptions(tree);
+    });
+  }, [store, locationData]);
+
+  // the site's settings, published in one action when they change (never on a render):
+  // the option lists the checks and select cells read, then the field types and group
+  // tables (a grouped CSV row keeps numeric columns as numbers) and the box capability,
+  // which a parse, resume or submit needs. A sheet already there is validated once, after
+  // everything it is checked against is published
+  useEffect(() => {
+    runInAction(() => {
+      store.setValidSubmitterIDs(
+        siteData?.users?.map((user) => user.username) || [],
+      );
+      store.setValidSpecies(
+        (siteData?.siteTaxonomies || []).map(
+          (species) => species.scientificName,
+        ),
+      );
+      store.setValidCountryIDs(siteData?.country || []);
+      store.setValidStates(siteData?.encounterState || []);
+      store.setSynonymFields(siteData?.bulkImportFieldNameSynonyms || []);
+      store.setValidSex(siteData?.sex || ["male", "female"]);
+      store.setValidLifeStages(siteData?.lifeStage || []);
+      store.setValidLivingStatus(siteData?.livingStatus || []);
+      store.setValidBehavior(siteData?.behavior || []);
+      store.setLabeledKeywordAllowedKeys(
+        Object.keys(siteData?.labeledKeywordAllowedValues || {}),
+      );
+      store.setLabeledKeywordAllowedPairs(
+        siteData?.labeledKeywordAllowedValues,
+      );
+      store.setValidViewpoints(siteData?.annotationViewpoint);
+      store.setMatchableClasses(siteData?.bulkImportMatchableClasses);
+      if (siteData) {
+        store.setMinimalFields(siteData.bulkImportMinimalFields || {});
+        store.setGroupTables({
+          aliases: siteData.bulkImportFieldAliases,
+          sameTarget: siteData.bulkImportSameTargetFields,
+          millis: siteData.bulkImportDateMillisFields,
+          calendar: siteData.bulkImportDateCalendarFields,
+          measurementNames: siteData.measurement,
+        });
+        store.setIndexableFields(siteData.bulkImportIndexableFields || []);
+      }
+      if (store.rawData.length > 0) store.revalidate();
+    });
+  }, [store, siteData]);
 
   useEffect(() => {
     if (!mountedSteps.includes(store.activeStep)) {
@@ -37,6 +99,8 @@ const BulkImport = observer(() => {
     }
   }, []);
 
+  // a committed edit changes the grid and the raw cells together (typing stays in the cell
+  // until then); a raw-only change (e.g. a key edit restoring a CSV cell as typed) saves too
   useEffect(() => {
     if (
       store.submissionId &&
@@ -44,7 +108,11 @@ const BulkImport = observer(() => {
     ) {
       store.saveState();
     }
-  }, [store.uploadedImages.length, JSON.stringify(store.spreadsheetData)]);
+  }, [
+    store.uploadedImages.length,
+    JSON.stringify(store.spreadsheetData),
+    JSON.stringify(store.rawData),
+  ]);
 
   return (
     <Container id="bulk-import-page">

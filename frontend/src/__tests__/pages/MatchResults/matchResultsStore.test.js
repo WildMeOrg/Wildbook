@@ -233,6 +233,54 @@ describe("MatchResultsStore — loadData", () => {
     expect(store.viewMode).toBe("individual");
   });
 
+  // #1814: a first load with only image results must not pin the page to
+  // Image Score once individual results arrive on a later poll.
+  test("viewMode returns to 'individual' when a poll brings indiv results", () => {
+    const annotOnly = {
+      annot: [{ annotation: { id: "a1" }, score: 3.0, asset: { id: 1 } }],
+      indiv: [],
+    };
+    store.loadData({
+      matchResultsRoot: makeProspect({
+        statusOverall: "queued",
+        matchResults: {
+          numberCandidates: 50,
+          queryAnnotation: { id: "q1" },
+          prospects: annotOnly,
+        },
+      }),
+    });
+    expect(store.viewMode).toBe("image");
+
+    store.loadData(makeApiResponse({ statusOverall: "completed" }), {
+      preserveSelection: true,
+    });
+    expect(store.viewMode).toBe("individual");
+  });
+
+  test("viewMode is 'individual' when neither tab has results", () => {
+    store.loadData({
+      matchResultsRoot: makeProspect({
+        statusOverall: "completed",
+        matchResults: {
+          numberCandidates: 0,
+          queryAnnotation: { id: "q1" },
+          prospects: { annot: [], indiv: [] },
+        },
+      }),
+    });
+    expect(store.viewMode).toBe("individual");
+  });
+
+  test("a tab the user picked survives a poll while it has results", () => {
+    store.loadData(makeApiResponse({ statusOverall: "queued" }));
+    store.setViewMode("image");
+    store.loadData(makeApiResponse({ statusOverall: "completed" }), {
+      preserveSelection: true,
+    });
+    expect(store.viewMode).toBe("image");
+  });
+
   test("sets hasResults to true and populates raw arrays on valid data", () => {
     store.loadData(makeApiResponse());
     expect(store.hasResults).toBe(true);
@@ -918,9 +966,12 @@ describe("MatchResultsStore — handleCreateNewIndividual", () => {
     expect(axios.patch).toHaveBeenCalledTimes(2);
     const firstOps = axios.patch.mock.calls[0][1];
     const secondOps = axios.patch.mock.calls[1][1];
-    expect(firstOps.find((op) => op.path === "individualId").value).toBe(
-      "Nemo",
-    );
+    // the typed name must be sent as a strict create, not a plain name that
+    // the backend would resolve to an existing individual (issue 1875)
+    expect(firstOps.find((op) => op.path === "individualId").value).toEqual({
+      type: "name",
+      value: "Nemo",
+    });
     // the second encounter must reference the individual by uuid, not name,
     // so parallel creates cannot mint duplicates (issue 1318)
     expect(secondOps.find((op) => op.path === "individualId").value).toBe(
@@ -938,6 +989,29 @@ describe("MatchResultsStore — handleCreateNewIndividual", () => {
       ok: false,
       error: "CREATE_NEW_INDIVIDUAL_FAILED",
     });
+    expect(axios.patch).toHaveBeenCalledTimes(1);
+  });
+
+  test("reports an individual ID that is already in use", async () => {
+    store.setNewIndividualName("Nemo");
+    store.setSelectedMatch(true, "k1", "enc-a", null, null);
+    store.setSelectedMatch(true, "k2", "enc-b", null, null);
+    axios.patch.mockRejectedValueOnce({
+      response: {
+        status: 400,
+        data: {
+          errors: [
+            {
+              code: "DUPLICATE",
+              details: "individual name 'Nemo' is already in use",
+            },
+          ],
+        },
+      },
+    });
+    const result = await store.handleCreateNewIndividual(null);
+    expect(result).toEqual({ ok: false, error: "INDIVIDUAL_ID_IN_USE" });
+    expect(store.matchRequestError).toBe("INDIVIDUAL_ID_IN_USE");
     expect(axios.patch).toHaveBeenCalledTimes(1);
   });
 
