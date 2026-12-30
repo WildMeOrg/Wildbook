@@ -12,14 +12,69 @@ import java.util.List;
 import java.util.Map;
 import org.ecocean.CommonConfiguration;
 import org.ecocean.MarkedIndividual;
+import org.ecocean.User;
 import org.ecocean.media.MediaAsset;
+import org.ecocean.shepherd.core.Shepherd;
 import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 
 class MobilePackJobsTest {
     @TempDir Path directory;
+
+    @Test void rechecksEmailBeforeUploadAndRecordsRegistryConfirmationPrivately() throws Exception {
+        User admin = mock(User.class);
+        when(admin.getId()).thenReturn("account-1");
+        when(admin.getUsername()).thenReturn("admin-login");
+        when(admin.isAdmin(any(Shepherd.class))).thenReturn(true);
+        when(admin.getEmailAddress()).thenReturn("first@example.org");
+        JSONObject job = new JSONObject().put("jobId", java.util.UUID.randomUUID().toString())
+            .put("owner", admin.getUsername()).put("ownerId", admin.getId())
+            .put("exporterEmailHash", MobilePackArchive.Exporter.forAccount(admin.getUsername(), admin.getEmailAddress()).emailHash());
+        MobilePackJobs.confirmedExporter(job, admin);
+        Path archive = directory.resolve("pack.zip");
+        String hash = "a".repeat(64);
+        JSONObject descriptor = new JSONObject().put("archive", new JSONObject().put("sha256", hash));
+        try (MockedConstruction<Shepherd> db = mockConstruction(Shepherd.class,
+                (s, c) -> when(s.getUser("admin-login")).thenReturn(admin));
+            MockedStatic<CommonConfiguration> settings = mockStatic(CommonConfiguration.class);
+            MockedConstruction<MobilePackPublisher> registry = mockConstruction(MobilePackPublisher.class,
+                (p, c) -> when(p.publish(descriptor, archive)).thenReturn(new JSONObject().put("code", "ABCD2345")))) {
+            settings.when(() -> CommonConfiguration.getProperty("mobilePackWorkDir", "test")).thenReturn(directory.toString());
+            when(admin.getEmailAddress()).thenReturn("changed@example.org");
+            assertThrows(IllegalArgumentException.class, () ->
+                MobilePackJobs.publishRelease("test", job, descriptor, archive, List.of()));
+            assertTrue(registry.constructed().isEmpty());
+            assertFalse(job.has("publicationConfirmedAt"));
+
+            when(admin.getEmailAddress()).thenReturn("first@example.org");
+            MobilePackJobs.publishRelease("test", job, descriptor, archive, List.of());
+            assertEquals(hash, job.getString("archiveSha256"));
+            assertEquals("ABCD2345", job.getJSONObject("publication").getString("code"));
+            assertNotNull(java.time.Instant.parse(job.getString("publicationConfirmedAt")));
+            assertFalse(job.toString().contains("@"));
+        }
+    }
+
+    @Test void publicationRequiresTheSameAccountAndExplicitlyConfirmedEmail() {
+        User admin = mock(User.class);
+        String email = "original@example.org";
+        when(admin.getUsername()).thenReturn("admin-login");
+        when(admin.getId()).thenReturn("account-1");
+        when(admin.getEmailAddress()).thenReturn(email);
+        JSONObject job = new JSONObject().put("owner", admin.getUsername()).put("ownerId", admin.getId());
+        assertThrows(IllegalArgumentException.class, () -> MobilePackJobs.confirmedExporter(job, admin));
+        job.put("exporterEmailHash", MobilePackArchive.Exporter.forAccount(admin.getUsername(), email).emailHash());
+        assertEquals(email, MobilePackJobs.confirmedExporter(job, admin).email);
+        when(admin.getEmailAddress()).thenReturn("changed@example.org");
+        Exception ex = assertThrows(IllegalArgumentException.class, () -> MobilePackJobs.confirmedExporter(job, admin));
+        assertFalse(ex.getMessage().contains("@"));
+        when(admin.getEmailAddress()).thenReturn(email);
+        when(admin.getId()).thenReturn("reassigned");
+        assertThrows(IllegalArgumentException.class, () -> MobilePackJobs.confirmedExporter(job, admin));
+    }
 
     @Test void repeatedAnnotationsShareTheMarkedIndividualsRecordedSex() throws Exception {
         MarkedIndividual identity = mock(MarkedIndividual.class);

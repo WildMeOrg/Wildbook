@@ -189,6 +189,7 @@ public final class MobilePackJobs {
     private static void build(String context, JSONObject job, Path work) throws Exception {
         Shepherd shepherd = new Shepherd(context);
         List<MobilePackArchive.Individual> individuals;
+        MobilePackArchive.Exporter exporter;
         MobilePackConfiguration profile;
         List<String> encounterIds = new ArrayList<>();
         List<PhotoTask> photos = new ArrayList<>();
@@ -196,6 +197,7 @@ public final class MobilePackJobs {
         try {
             User owner = shepherd.getUser(job.getString("owner"));
             if (owner == null || !owner.isAdmin(shepherd)) throw new IllegalArgumentException("Publication requires an administrator");
+            exporter = confirmedExporter(job, owner);
             JSONObject stored = OpenSearch.queryLoad(job.getString("searchQueryId"), shepherd);
             if (stored == null || stored.optJSONObject("query") == null || !"encounter".equals(stored.optString("indexName")))
                 throw new IllegalArgumentException("An Encounter Search is required");
@@ -272,7 +274,8 @@ public final class MobilePackJobs {
         // Image decoding never holds a database connection or persistent objects.
         for (PhotoTask photo : photos) referencePhoto(photo);
         Path archive = work.resolve("pack.zip");
-        JSONObject manifest = MobilePackArchive.write(archive, profile, job.getString("displayName"), job.getString("instanceUrl"), individuals, onnx, config);
+        JSONObject manifest = MobilePackArchive.write(archive, profile, job.getString("displayName"),
+            job.getString("instanceUrl"), exporter, individuals, onnx, config);
         JSONObject descriptor = new JSONObject().put("schemaVersion", 1).put("packId", job.getString("packId"))
             .put("version", job.getString("jobId")).put("displayName", job.getString("displayName"))
             .put("species", profile.species()).put("featureClass", profile.featureClass())
@@ -282,7 +285,12 @@ public final class MobilePackJobs {
             .put("embeddingModel", profile.model());
         if (job.has("expectedCode") || job.has("expectedRevision"))
             descriptor.put("expectedCode", job.getString("expectedCode")).put("expectedRevision", job.getLong("expectedRevision"));
-        // Reload the current user before publication; loss of the publishing role aborts the job.
+        publishRelease(context, job, descriptor, archive, encounterIds);
+    }
+
+    static void publishRelease(String context, JSONObject job, JSONObject descriptor, Path archive,
+        List<String> encounterIds) throws Exception {
+        // Check the publishing administrator and confirmed address again after building the ZIP.
         Shepherd recheck = new Shepherd(context);
         recheck.beginDBTransaction();
         try {
@@ -290,9 +298,23 @@ public final class MobilePackJobs {
             if (owner == null || !owner.isAdmin(recheck)) throw new IllegalArgumentException("Publication permission changed");
             for (String encounterId : encounterIds)
                 if (recheck.getEncounter(encounterId) == null) throw new IllegalArgumentException("Search records changed; export again");
+            confirmedExporter(job, owner);
         } finally { recheck.rollbackAndClose(); }
-        job.put("status", "publishing"); save(context, job.getString("jobId"), job);
+        job.put("status", "publishing").put("archiveSha256", descriptor.getJSONObject("archive").getString("sha256"));
+        save(context, job.getString("jobId"), job);
         job.put("publication", new MobilePackPublisher(context).publish(descriptor, archive));
+        job.put("publicationConfirmedAt", java.time.Instant.now().toString());
+    }
+
+    static MobilePackArchive.Exporter confirmedExporter(JSONObject job, User owner) {
+        MobilePackArchive.Exporter exporter = MobilePackArchive.Exporter.forAccount(
+            owner.getUsername(), owner.getEmailAddress());
+        // Legacy jobs did not authorize disclosure. A changed address needs fresh consent too.
+        if (exporter == null || !job.getString("owner").equals(owner.getUsername()) ||
+            owner.getId() == null || !owner.getId().equals(job.opt("ownerId")) ||
+            !exporter.emailHash().equals(job.optString("exporterEmailHash")))
+            throw new IllegalArgumentException("Review your account email and confirm a new export.");
+        return exporter;
     }
 
     static MobilePackArchive.Individual groupIndividual(Map<String, MobilePackArchive.Individual> groups,

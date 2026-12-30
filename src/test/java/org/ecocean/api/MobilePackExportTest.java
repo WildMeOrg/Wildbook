@@ -13,6 +13,7 @@ import org.ecocean.CommonConfiguration;
 import org.ecocean.IAJsonProperties;
 import org.ecocean.Taxonomy;
 import org.ecocean.User;
+import org.ecocean.export.MobilePackArchive.Exporter;
 import org.ecocean.export.MobilePackArchiveTest;
 import org.ecocean.export.MobilePackJobs;
 import org.ecocean.export.MobilePackPublisher;
@@ -102,13 +103,19 @@ class MobilePackExportTest {
             String id = "0".repeat(36);
             when(request.getParameter("jobId")).thenReturn(id);
             JSONObject job = new JSONObject().put("status", "failed").put("packId", "pk-one")
-                .put("owner", "owner").put("failedArtifact", "detectorModel").put("searchQueryId", "private");
+                .put("owner", "owner").put("failedArtifact", "detectorModel").put("searchQueryId", "private")
+                .put("ownerId", "user-1").put("exporterEmailHash", "private-hash");
             jobs.when(() -> MobilePackJobs.read("context0", id)).thenReturn(job);
             when(user.getUsername()).thenReturn("another-admin");
             api.doGet(request, response);
             verify(response, times(2)).sendError(403);
             assertEquals("", out.toString());
             when(user.getUsername()).thenReturn("owner");
+            when(user.getId()).thenReturn("replacement-user");
+            api.doGet(request, response);
+            verify(response, times(3)).sendError(403);
+            when(user.getId()).thenReturn("user-1");
+            when(user.getEmailAddress()).thenReturn("private@example.org");
             api.doGet(request, response);
             assertEquals("detectorModel", new JSONObject(out.toString()).getString("failedArtifact"));
             assertFalse(out.toString().contains("private"));
@@ -167,6 +174,10 @@ class MobilePackExportTest {
         when(in.readNBytes(4097)).thenReturn(body.toString().getBytes(StandardCharsets.UTF_8));
         User user = mock(User.class);
         when(user.isAdmin(any(Shepherd.class))).thenReturn(true);
+        when(user.getUsername()).thenReturn("admin-login");
+        when(user.getId()).thenReturn("user-1");
+        String email = "Researcher+packs@example.org";
+        when(user.getEmailAddress()).thenReturn(" " + email + " ");
         try (MockedStatic<ServletUtilities> util = mockStatic(ServletUtilities.class);
             MockedStatic<MobilePackJobs> jobs = mockStatic(MobilePackJobs.class);
             MockedStatic<CommonConfiguration> props = mockStatic(CommonConfiguration.class);
@@ -189,27 +200,56 @@ class MobilePackExportTest {
             jobs.verify(() -> MobilePackJobs.submit(anyString(), any()), never());
             assertTrue(out.toString().contains("mobileDetector.configUrl"));
             assertFalse(new JSONObject(out.toString()).has("jobId"));
+            assertFalse(out.toString().contains(email));
 
             out.getBuffer().setLength(0);
+            new MobilePackExport().doGet(request, response);
+            assertEquals(email, new JSONObject(out.toString()).getString("exporterEmail"));
+            assertFalse(out.toString().contains("admin-login"));
+
             body.put("taxonomy", "Giraffa giraffa giraffa").put("featureClass", "giraffe_whole");
+            // Old clients and callers substituting someone else's address cannot publish.
+            for (String address : new String[] { null, "other@example.org" }) {
+                out.getBuffer().setLength(0);
+                body.put("confirmedExporterEmail", address);
+                when(in.readNBytes(4097)).thenReturn(body.toString().getBytes(StandardCharsets.UTF_8));
+                new MobilePackExport().doPost(request, response);
+                assertEquals("confirmExporterEmail", new JSONObject(out.toString()).getString("error"));
+                assertFalse(out.toString().contains(email));
+            }
+            verify(response, times(2)).setStatus(409);
+            jobs.verify(() -> MobilePackJobs.submit(anyString(), any()), never());
+            out.getBuffer().setLength(0);
+            body.put("confirmedExporterEmail", email).put("exportedBy", "ignored@example.org")
+                .put("publishedAt", "2000-01-01T00:00:00Z");
             when(in.readNBytes(4097)).thenReturn(body.toString().getBytes(StandardCharsets.UTF_8));
             jobs.when(() -> MobilePackJobs.submit(eq("context0"), any())).thenReturn("job-id");
             new MobilePackExport().doPost(request, response);
             verify(response).setStatus(202);
             assertEquals("job-id", new JSONObject(out.toString()).getString("jobId"));
+            String hash = Exporter.forAccount("admin-login", email).emailHash();
+            jobs.verify(() -> MobilePackJobs.submit(eq("context0"), argThat(job ->
+                hash.equals(job.optString("exporterEmailHash")) && "user-1".equals(job.optString("ownerId")) &&
+                !job.toString().contains("@") && !job.has("publishedAt"))));
 
             // A bare or mistyped ID must not fall through to a fresh registration.
             body.put("packId", "pk-one");
             when(in.readNBytes(4097)).thenReturn(body.toString().getBytes(StandardCharsets.UTF_8));
             new MobilePackExport().doPost(request, response);
             verify(response).sendError(400);
+            // An updated ZIP belongs to the admin publishing that release.
+            when(user.getUsername()).thenReturn("second-admin");
+            when(user.getId()).thenReturn("user-2");
+            when(user.getEmailAddress()).thenReturn("second@example.org");
+            body.put("confirmedExporterEmail", "second@example.org");
             body.put("expectedCode", "ABCD2345").put("expectedRevision", 2);
             when(in.readNBytes(4097)).thenReturn(body.toString().getBytes(StandardCharsets.UTF_8));
             new MobilePackExport().doPost(request, response);
             verify(response, times(2)).setStatus(202);
             jobs.verify(() -> MobilePackJobs.submit(eq("context0"), argThat(job ->
                 "pk-one".equals(job.optString("packId")) && "ABCD2345".equals(job.optString("expectedCode")) &&
-                job.optLong("expectedRevision") == 2)));
+                job.optLong("expectedRevision") == 2 && "user-2".equals(job.optString("ownerId")) &&
+                Exporter.forAccount("second-admin", "second@example.org").emailHash().equals(job.optString("exporterEmailHash")))));
         }
     }
 }

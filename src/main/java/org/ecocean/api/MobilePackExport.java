@@ -7,6 +7,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import javax.servlet.http.*;
 import org.ecocean.*;
+import org.ecocean.export.MobilePackArchive.Exporter;
 import org.ecocean.export.MobilePackJobs;
 import org.ecocean.export.MobilePackConfiguration;
 import org.ecocean.export.MobilePackPublisher;
@@ -27,12 +28,16 @@ public class MobilePackExport extends ApiBase {
         }
         String context = ServletUtilities.getContext(request);
         String owner;
+        String ownerId;
+        Exporter exporter;
         Shepherd shepherd = new Shepherd(context);
         shepherd.beginDBTransaction();
         try {
             User user = shepherd.getUser(request);
             if (user == null || !user.isAdmin(shepherd)) { response.sendError(403); return; }
             owner = user.getUsername();
+            ownerId = user.getId();
+            exporter = Exporter.forAccount(owner, user.getEmailAddress());
         } finally { shepherd.rollbackAndClose(); }
         // Do not hold a database transaction while querying the registry.
         try {
@@ -67,9 +72,17 @@ public class MobilePackExport extends ApiBase {
                 response.getWriter().write(configuration.toString());
                 return;
             }
+            if (ownerId == null || ownerId.isBlank()) { response.sendError(403); return; }
+            // The client confirms the address it displayed. Only the account supplies the public value.
+            if (exporter == null || !exporter.email.equals(body.opt("confirmedExporterEmail"))) {
+                response.setStatus(409);
+                response.getWriter().write("{\"error\":\"confirmExporterEmail\"}");
+                return;
+            }
             String instance = CommonConfiguration.getProperty("mobilePackInstanceUrl", context);
             MobilePackConfiguration.https(instance);
             JSONObject job = new JSONObject().put("owner", owner).put("searchQueryId", query)
+                .put("ownerId", ownerId).put("exporterEmailHash", exporter.emailHash())
                 .put("taxonomy", taxonomy).put("featureClass", feature).put("displayName", display)
                 .put("packId", packId).put("instanceUrl", instance);
             if (update) job.put("expectedCode", body.getString("expectedCode"))
@@ -169,12 +182,18 @@ public class MobilePackExport extends ApiBase {
                 return;
             }
             if (id == null) {
-                response.getWriter().write(configuration(context).toString());
+                JSONObject choices = configuration(context);
+                Exporter exporter = Exporter.forAccount(user.getUsername(), user.getEmailAddress());
+                if (choices.getBoolean("enabled") && exporter != null) choices.put("exporterEmail", exporter.email);
+                response.getWriter().write(choices.toString());
                 return;
             }
             if (!id.matches("[a-f0-9-]{36}")) { response.sendError(400); return; }
             JSONObject job = MobilePackJobs.read(context, id);
-            if (!user.getUsername().equals(job.getString("owner"))) { response.sendError(403); return; }
+            if (!user.getUsername().equals(job.getString("owner")) ||
+                (job.has("ownerId") && !job.getString("ownerId").equals(user.getId()))) {
+                response.sendError(403); return;
+            }
             JSONObject status = new JSONObject().put("jobId", id).put("packId", job.getString("packId"))
                 .put("status", job.getString("status")).put("skippedCount", job.optInt("skippedCount"));
             if (job.has("message")) status.put("message", job.getString("message"));

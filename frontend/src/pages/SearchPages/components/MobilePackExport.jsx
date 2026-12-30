@@ -190,7 +190,7 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
   const [profileIndex, setProfileIndex] = useState("");
   const [updating, setUpdating] = useState(false);
   const [target, setTarget] = useState(null);
-  const [confirmed, setConfirmed] = useState(false);
+  const [confirmedEmail, setConfirmedEmail] = useState("");
   const [job, setJob] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -242,11 +242,16 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
     </Card.Body></Card>;
   }
   const publishing = busy || Boolean(job && !["ready", "failed"].includes(job.status));
+  const email = configuration.exporterEmail;
+  const confirmation = email && intl.formatMessage({ id: "MOBILE_PACK_PUBLIC_CONFIRM" }, { email });
+  // An older translation without the address must not authorize disclosure.
+  const canConfirm = Boolean(email && confirmation.includes(email));
+  const confirmed = canConfirm && confirmedEmail === email;
   // The selected profile is sent as taxonomy + feature class so the worker can refuse a mismatched search.
   const profile = profileIndex === "" ? null : configuration.profiles[Number(profileIndex)];
   const chooseProfile = (index) => {
     setProfileIndex(index);
-    setConfirmed(false);
+    setConfirmedEmail("");
     setJob(null);
     setError("");
   };
@@ -264,18 +269,28 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
     (!updating || (target && compatible(profile, target)));
   const publish = async () => {
     if (!readyToPublish) return;
-    setBusy(true); setError(""); setJob(null); setConfirmed(false);
+    setBusy(true); setError(""); setJob(null); setConfirmedEmail("");
     try {
       const response = await request({
         searchQueryId, displayName, taxonomy: profile.taxonomy, featureClass: profile.featureClass, confirmPublic: confirmed,
+        confirmedExporterEmail: confirmedEmail,
         ...(updating ? { packId: target.packId, expectedCode: target.code, expectedRevision: target.revision } : {}),
       });
       if (accessDenied(response)) {
         setConfiguration(null);
         return;
       }
-      if (response.status === 422 || response.status === 503) {
-        const updated = await response.json();
+      if ([409, 422, 503].includes(response.status)) {
+        let updated = await response.json();
+        if (updated.error === "confirmExporterEmail") {
+          // Only the signed-in admin's settings response contains the current address.
+          const settings = await fetch("/api/v3/mobile-packs", { cache: "no-store" });
+          if (accessDenied(settings)) { setConfiguration(null); return; }
+          if (!settings.ok) throw new Error("settings unavailable");
+          updated = await settings.json();
+        } else if (updated.enabled) {
+          updated = { ...updated, exporterEmail: email };
+        }
         if (typeof updated.enabled === "boolean") {
           setTarget(null);
           chooseProfile("");
@@ -367,9 +382,15 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
             {profile && <div className="d-lg-none text-break mt-1">{profile.label}</div>}
             <ProfileHelp configuration={configuration} />
           </Form.Group>
-          <Form.Check id="mobile-pack-confirm" className="mb-3" checked={confirmed}
-            onChange={(event) => setConfirmed(event.target.checked)} disabled={publishing}
-            label={intl.formatMessage({ id: "MOBILE_PACK_PUBLIC_CONFIRM" })} />
+          {canConfirm ? (
+            <Form.Check id="mobile-pack-confirm" className="mb-3 text-break" checked={confirmed}
+              onChange={(event) => setConfirmedEmail(event.target.checked ? email : "")}
+              disabled={publishing} label={confirmation} />
+          ) : (
+            <Alert variant="warning">
+              <FormattedMessage id={email ? "MOBILE_PACK_CHANGED" : "MOBILE_PACK_EMAIL_REQUIRED"} />
+            </Alert>
+          )}
           <Button onClick={publish} disabled={!readyToPublish}>
             {publishing && <Spinner size="sm" className="me-2" />}
             <FormattedMessage id={updating ? "MOBILE_PACK_UPDATE" : "MOBILE_PACK_PUBLISH"} />

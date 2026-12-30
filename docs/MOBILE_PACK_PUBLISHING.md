@@ -132,12 +132,26 @@ The model release owner must validate ONNX runtime compatibility, stretch-resize
 3. Confirm public release and publish. The API queues a supervised background export and the dialog polls owner-only status. Each publication requires a new confirmation. The result shows the mobile code, link and QR. Expand **Pack ID** for the internal identifier.
 4. The worker reloads the user and sanitized saved search, scans an isolated OpenSearch snapshot, reuses existing join-table-aware individual mapping, and selects cached embeddings by explicit method/version.
 5. Unidentified records, annotations without compatible embeddings, and index hits whose encounter no longer exists are skipped and counted. Other feature classes are intentionally excluded. No ML inference is triggered. Maximum scope: 1,000 encounters and 5,000 embedding vectors; narrow larger searches.
-6. The ZIP contains raw float32 little-endian embeddings, a contiguous individual index, up to two resized reference JPEGs per individual, the detector, and configuration. Reference assets are read through the asset store (remote stores are cached locally first) and must decode to no more than 40 megapixels; crops are taken in the EXIF-upright frame and honour rotated boxes (theta). Public individual IDs are stable SHA-256-derived source-scoped identifiers. Private query/user details and EXIF are not included.
+6. The ZIP contains raw float32 little-endian embeddings, a contiguous individual index, up to two resized reference JPEGs per individual, the detector and its configuration. Wildbook caches remote photos locally. Reference assets must decode to no more than 40 megapixels. Wildbook crops the upright image using the annotation’s rotation. A missing or unusable bounding box can put the whole frame in the pack. The longest edge is at most 640 pixels. Public individual IDs are stable SHA-256-derived source-scoped identifiers. The exporter omits the search query and photo EXIF metadata.
 7. The exporter checks that the released embedding model is reachable at its download URL with the configured size, rechecks publication privileges, uploads directly with a scoped SAS, and finalizes the release. A registry conflict (a newer release became current), a rejected token/instance URL, rejected metadata, or a missing uploaded archive/released model (registry 422) is reported verbatim in the job status. The dialog shows the code, URL and QR.
 
 Search membership is captured during the background run, not when the button was clicked. Mixed species fail. Existing missing-embedding workflows can be used before exporting again. The skipped count combines missing known identities, missing compatible annotation embeddings, and index hits whose encounter has since been removed; it is not a count of all excluded search hits.
 
 Each entry in the `individuals` array of `embeddings/index.json` includes the animal’s recorded `sex`. Wildbook uses the individual record without inferring sex from encounters. It ignores case and surrounding whitespace in `male` and `female` and writes `unknown` for missing or unrecognized values. To add this field to an existing pack, publish an update and download it on the phone.
+
+### Public attribution
+
+Each new ZIP records the account email of the administrator who exported that version. The administrator consents to disclosure. Wildbook does not verify ownership of the mailbox during export.
+
+| Field in `manifest.json` | Meaning |
+| --- | --- |
+| `exportedBy` | The account email the administrator agreed to publish. The exporter never substitutes the login name. |
+| `exportDate` | The UTC time Wildbook began writing the ZIP. |
+| `publishedAt` | The UTC time Wildbook sealed this version for publication. Upload and registry confirmation follow. |
+
+Both timestamps use ISO 8601. The registry needs the SHA-256 of the complete ZIP before accepting an upload. Wildbook saves the archive hash in the private job record and adds `publicationConfirmedAt` when it receives a successful registry response. A missing confirmation can also mean the response was lost.
+
+Anyone who downloads the pack can read the address. Use a public contact address that does not reveal your login. Wildbook blocks publication if the account email is invalid, missing or equal to the username. It checks the confirmed address and account again before upload. Older queued jobs without consent must be resubmitted. Each update identifies the administrator publishing the new version. Previously downloaded copies retain their original contents.
 
 ### Update a pack
 
@@ -149,9 +163,9 @@ The file queue is at-most-once. Startup republishes queued jobs and marks previo
 
 ## API
 
-- `GET /api/v3/mobile-packs` returns `enabled` and, for admins, either `setupIssues` or selectable `profiles` (`taxonomy`, `species`, `featureClass`, `label`), `unavailableProfiles` (`label`, `fields`) and `missingTaxonomies`. An enabled publisher may have no selectable profiles.
+- `GET /api/v3/mobile-packs` returns `enabled` and, for admins, either `setupIssues` or selectable `profiles` (`taxonomy`, `species`, `featureClass`, `label`), `unavailableProfiles` (`label`, `fields`) and `missingTaxonomies`. An enabled publisher may have no selectable profiles. When enabled, the response includes the signed-in administrator’s own `exporterEmail` if it can be published.
 - `POST /api/v3/mobile-packs` requires a signed-in administrator and `X-Requested-With: XMLHttpRequest`. With `{action:"lookup", prefix}` it returns `{packs}` containing up to ten matching published pack summaries from the configured publisher and instance. This read-only request never queues an export or returns private job details.
-- To publish, POST `{searchQueryId, taxonomy, featureClass, displayName, confirmPublic:true}` to the same endpoint. Updates also require `packId`, `expectedCode` and `expectedRevision` from the same match. A bare ID is refused. A successful submission returns 202 with job and pack IDs. If the profile is unavailable (422) or site setup is incomplete (503), it returns the current configuration without queuing a job.
+- To publish, POST `{searchQueryId, taxonomy, featureClass, displayName, confirmPublic:true, confirmedExporterEmail}` to the same endpoint. Show the current account email and obtain consent before submitting the exact address. An absent, changed or invalid email returns 409 with `error: "confirmExporterEmail"`. Reload settings and ask for fresh consent. Updates also require `packId`, `expectedCode` and `expectedRevision` from the same match. A bare ID is refused. A successful submission returns 202 with job and pack IDs. If the profile is unavailable (422) or site setup is incomplete (503), the response contains the current site configuration and no job is queued.
 - `GET /api/v3/mobile-packs?jobId=...` returns status only to the job owner while they are still an administrator. Model and detector failures include a `failedArtifact` identifier for translation. No ZIP or filesystem paths are returned.
 
 Reuses `QueueUtil`, `OpenSearch.DocValuesSnapshot`, `EncounterExport.buildEncounterIndividualMap`, and `Annotation.getEmbeddingByMethod`. ml-service is unchanged.

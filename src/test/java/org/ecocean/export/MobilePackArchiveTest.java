@@ -3,6 +3,7 @@ package org.ecocean.export;
 import static org.junit.jupiter.api.Assertions.*;
 import java.nio.*;
 import java.nio.file.*;
+import java.time.Instant;
 import java.util.*;
 import java.util.zip.*;
 import org.json.*;
@@ -11,6 +12,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 public class MobilePackArchiveTest {
     @TempDir Path directory;
+    private static final String LOGIN = "private-admin-login";
+    private static final String EMAIL = "Researcher+packs@example.org";
+    private static final MobilePackArchive.Exporter EXPORTER = MobilePackArchive.Exporter.forAccount(LOGIN, " " + EMAIL + " ");
     public static JSONObject profile() {
         JSONObject artifact = new JSONObject().put("downloadUrl", "https://assets.example.org/model.onnx")
             .put("sha256", "a".repeat(64)).put("sizeBytes", 100);
@@ -81,8 +85,9 @@ public class MobilePackArchiveTest {
             individuals.add(individual);
         }
         Path output = directory.resolve("pack.zip");
+        Instant start = Instant.now();
         MobilePackArchive.write(output, new MobilePackConfiguration(profile()), "Example",
-            "https://wildbook.example.org", individuals, detector, config());
+            "https://wildbook.example.org", EXPORTER, individuals, detector, config());
         try (ZipFile zip = new ZipFile(output.toFile())) {
             byte[] binary = zip.getInputStream(zip.getEntry("embeddings/embeddings.bin")).readAllBytes();
             assertEquals(3 * 2152 * 4, binary.length);
@@ -100,9 +105,29 @@ public class MobilePackArchiveTest {
             }
             JSONObject manifest = new JSONObject(new String(zip.getInputStream(zip.getEntry("manifest.json")).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
             assertEquals("a".repeat(64), manifest.getJSONObject("embeddingModel").getString("sha256"));
-            assertFalse(manifest.has("exportedBy")); assertFalse(manifest.has("searchQuery"));
+            assertEquals(EMAIL, manifest.getString("exportedBy"));
+            Instant export = Instant.parse(manifest.getString("exportDate"));
+            Instant published = Instant.parse(manifest.getString("publishedAt"));
+            assertFalse(export.isBefore(start));
+            assertFalse(published.isBefore(export));
+            assertFalse(published.isAfter(Instant.now()));
+            assertTrue(manifest.getString("publishedAt").endsWith("Z"));
+            assertFalse(manifest.toString().contains(LOGIN));
+            assertFalse(manifest.has("searchQuery"));
+            assertFalse(index.toString().contains(EMAIL));
+            assertFalse(index.toString().contains(LOGIN));
             assertNotNull(zip.getEntry("reference_photos/animal-0/ref_0.jpg"));
         }
+    }
+
+    @Test void onlyADistinctSingleAccountEmailCanBePublished() {
+        assertNull(MobilePackArchive.Exporter.forAccount(null, EMAIL));
+        assertNull(MobilePackArchive.Exporter.forAccount(EMAIL.toUpperCase(Locale.ROOT), " " + EMAIL));
+        for (String address : Arrays.asList(null, "  ", LOGIN, "Name <me@example.org>", "a@b", "a..b@example.org",
+            "me@example.org,other@example.org", "me\n@example.org", "x".repeat(65) + "@example.org")) {
+            assertNull(MobilePackArchive.Exporter.forAccount(LOGIN, address));
+        }
+        assertEquals(EMAIL, EXPORTER.email);
     }
 
     @Test void missingOrUnrecognizedSexIsUnknown() {
@@ -122,7 +147,7 @@ public class MobilePackArchiveTest {
 
     @Test void rejectsEmptyPacks() throws Exception {
         assertThrows(IllegalArgumentException.class, () -> MobilePackArchive.write(directory.resolve("empty.zip"),
-            new MobilePackConfiguration(profile()), "Example", "https://wildbook.example.org", Collections.emptyList(),
+            new MobilePackConfiguration(profile()), "Example", "https://wildbook.example.org", EXPORTER, Collections.emptyList(),
             directory.resolve("model"), directory.resolve("config")));
     }
 

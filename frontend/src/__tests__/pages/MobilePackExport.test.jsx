@@ -12,7 +12,9 @@ const dialog = (open = true, searchQueryId = "saved-search") => (
   </IntlProvider>
 );
 const renderExport = () => render(dialog());
-const acknowledgement = () => screen.getByRole("checkbox", { name: messages.MOBILE_PACK_PUBLIC_CONFIRM });
+const exporterEmail = "publisher+packs@example.org";
+const acknowledgement = (email = exporterEmail) =>
+  screen.getByRole("checkbox", { name: messages.MOBILE_PACK_PUBLIC_CONFIRM.replace("{email}", email) });
 const packSection = () => screen.getByRole("region", { name: messages.MOBILE_PACKS });
 const packLink = () => screen.getByRole("link", { name: messages.MOBILE_PACKS });
 
@@ -24,7 +26,7 @@ function expectNoPackSection() {
 }
 
 const response = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
-const configuration = { enabled: true, profiles: [{ taxonomy: "Equus caballus", species: "horse", featureClass: "horse+face", label: "Equus caballus — horse+face" }] };
+const configuration = { enabled: true, exporterEmail, profiles: [{ taxonomy: "Equus caballus", species: "horse", featureClass: "horse+face", label: "Equus caballus — horse+face" }] };
 const incomplete = { label: "Equus grevyi — zebra", fields: ["mobileDetector.configUrl"] };
 
 const published = { displayName: "Local horses", species: "horse", featureClass: "horse+face",
@@ -175,7 +177,44 @@ it("requires an explicit public-release acknowledgement and sends the saved sear
   const [, options] = global.fetch.mock.calls[1];
   expect(options.headers["X-Requested-With"]).toBe("XMLHttpRequest");
   expect(JSON.parse(options.body)).toEqual({ searchQueryId: "saved-search", displayName: "Example horses",
-    taxonomy: "Equus caballus", featureClass: "horse+face", confirmPublic: true });
+    taxonomy: "Equus caballus", featureClass: "horse+face", confirmPublic: true, confirmedExporterEmail: exporterEmail });
+});
+
+it("disables publishing when the account has no publishable address", async () => {
+  global.fetch = jest.fn(() => response({ ...configuration, exporterEmail: undefined }));
+  renderExport();
+  expect(await screen.findByText(messages.MOBILE_PACK_EMAIL_REQUIRED)).toBeVisible();
+  fireEvent.change(screen.getByLabelText(messages.MOBILE_PACK_NAME), { target: { value: "Horses" } });
+  fireEvent.change(screen.getByLabelText(messages.MOBILE_PACK_PIPELINE), { target: { value: "0" } });
+  expect(screen.getByRole("button", { name: messages.MOBILE_PACK_PUBLISH })).toBeDisabled();
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+});
+
+it("requires new consent if the signed-in account email changes", async () => {
+  const nextEmail = "next@example.org";
+  global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
+    .mockImplementationOnce(() => response({ error: "confirmExporterEmail" }, 409))
+    .mockImplementationOnce(() => response({ ...configuration, exporterEmail: nextEmail }));
+  renderExport();
+  await publish();
+  expect(await screen.findByText(messages.MOBILE_PACK_CHANGED)).toBeVisible();
+  expect(acknowledgement(nextEmail)).not.toBeChecked();
+  expect(screen.getByRole("button", { name: messages.MOBILE_PACK_PUBLISH })).toBeDisabled();
+  expect(screen.queryByText(exporterEmail, { exact: false })).toBeNull();
+});
+
+it.each(["de", "en", "es", "fr", "it"])("includes the account email in the %s consent text", (locale) => {
+  const translation = require(`../../locale/${locale}.json`);
+  expect(translation.MOBILE_PACK_PUBLIC_CONFIRM).toContain("{email}");
+});
+
+it("cannot publish using a stale translation that omits the address", async () => {
+  global.fetch = jest.fn(() => response(configuration));
+  render(<IntlProvider locale="en" messages={{ ...messages, MOBILE_PACK_PUBLIC_CONFIRM: "I agree." }}>
+    <ExportDialog open setOpen={() => {}} searchQueryId="saved-search" />
+  </IntlProvider>);
+  expect(await screen.findByText(messages.MOBILE_PACK_CHANGED)).toBeVisible();
+  expect(screen.getByRole("button", { name: messages.MOBILE_PACK_PUBLISH })).toBeDisabled();
 });
 
 it.each(["", "ab", " abcd-2345 ", "pk-test", "pk-test_123"])(
@@ -201,7 +240,7 @@ it.each(["", "ab", " abcd-2345 ", "pk-test", "pk-test_123"])(
     await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(3));
     expect(JSON.parse(global.fetch.mock.calls[2][1].body)).toMatchObject({
       packId: published.packId, expectedCode: published.code, expectedRevision: published.revision,
-      confirmPublic: true, searchQueryId: "saved-search", taxonomy: "Equus caballus",
+      confirmPublic: true, confirmedExporterEmail: exporterEmail, searchQueryId: "saved-search", taxonomy: "Equus caballus",
     });
   }
 );

@@ -4,12 +4,35 @@ import java.io.*;
 import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.time.Instant;
 import java.util.*;
 import java.util.zip.*;
+import org.apache.commons.codec.digest.DigestUtils;
+import org.ecocean.Util;
 import org.json.*;
 
 /** Streams the existing mobile v1 ZIP format; contains no database or cloud dependencies. */
 public final class MobilePackArchive {
+    /** The only account detail allowed in a public archive. */
+    public static final class Exporter {
+        public final String email;
+
+        private Exporter(String email) { this.email = email; }
+
+        public static Exporter forAccount(String username, String accountEmail) {
+            if (username == null || username.isBlank() || accountEmail == null) return null;
+            String email = accountEmail.strip();
+            if (email.equalsIgnoreCase(username.strip()) || email.length() > 254 ||
+                !Util.isValidEmailAddress(email)) return null;
+            int at = email.indexOf('@');
+            if (at < 1 || at > 64 || email.startsWith(".") || email.contains("..") ||
+                email.charAt(at - 1) == '.' || email.indexOf('.', at) < 0) return null;
+            return new Exporter(email);
+        }
+
+        public String emailHash() { return DigestUtils.sha256Hex(email); }
+    }
+
     public static final class Individual {
         public final String id;
         public final String name;
@@ -29,7 +52,8 @@ public final class MobilePackArchive {
     }
 
     public static JSONObject write(Path output, MobilePackConfiguration profile, String displayName,
-        String instanceUrl, List<Individual> individuals, Path detector, Path detectorConfig) throws Exception {
+        String instanceUrl, Exporter exporter, List<Individual> individuals, Path detector, Path detectorConfig) throws Exception {
+        if (exporter == null) throw new IllegalArgumentException("A confirmed exporter email is required");
         if (individuals.isEmpty()) throw new IllegalArgumentException("No compatible identified annotations");
         JSONObject config = new JSONObject(Files.readString(detectorConfig));
         MobilePackArtifacts.validateDetector(config);
@@ -71,12 +95,12 @@ public final class MobilePackArchive {
             JSONObject manifest = new JSONObject().put("formatVersion", "1.0")
                 .put("species", profile.species()).put("featureClass", profile.featureClass())
                 .put("displayName", displayName).put("wildbookInstanceUrl", instanceUrl)
-                .put("exportDate", java.time.Instant.now().toString()).put("individualCount", individuals.size())
+                .put("exportDate", Instant.now().toString()).put("exportedBy", exporter.email)
+                .put("individualCount", individuals.size())
                 .put("embeddingCount", offset).put("embeddingDim", 2152).put("embeddingModel", model)
                 .put("detectorModel", new JSONObject().put("filename", "detector.onnx").put("configFile", "config/detector.json"))
                 .put("checksums", checksums);
             try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(output))) {
-                json(zip, "manifest.json", manifest);
                 json(zip, "embeddings/index.json", new JSONObject().put("formatVersion", "1.0")
                     .put("generatedWith", model.getString("name")).put("individuals", index));
                 file(zip, "embeddings/embeddings.bin", binary);
@@ -86,6 +110,9 @@ public final class MobilePackArchive {
                     for (int n = 0; n < individual.photos.size(); n++)
                         file(zip, "reference_photos/" + individual.id + "/ref_" + n + ".jpg", individual.photos.get(n));
                 }
+                // Assign the release time as the ZIP is sealed. The registry requires its hash before upload.
+                manifest.put("publishedAt", Instant.now().toString());
+                json(zip, "manifest.json", manifest);
             }
             return manifest;
         } finally { Files.deleteIfExists(binary); }
