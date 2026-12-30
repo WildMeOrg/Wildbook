@@ -399,7 +399,25 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
       )}
       {notice}
       {job?.status === "failed" && <Alert variant="danger" className="mt-2 text-break">
-        {artifactMessages[job.failedArtifact]
+        {job.missingReferences?.length ? (
+          <>
+            <FormattedMessage id="MOBILE_PACK_MISSING_REFERENCES" />
+            <ul className="mt-2 mb-0 ps-4 overflow-auto" style={{ maxHeight: "12rem" }}>
+              {job.missingReferences.map(({ individualId, displayName }) => (
+                <li className="py-1" key={individualId}>
+                  <a className="alert-link d-block text-decoration-none"
+                    href={`/individuals.jsp?id=${encodeURIComponent(individualId)}`}
+                    target="_blank" rel="noreferrer">
+                    <span className="text-decoration-underline">{displayName || individualId}</span>
+                    {displayName && displayName !== individualId && (
+                      <span className="d-block small font-monospace fw-normal">{individualId}</span>
+                    )}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : artifactMessages[job.failedArtifact]
           ? <FormattedMessage id={artifactMessages[job.failedArtifact]} />
           : job.message || <FormattedMessage id="MOBILE_PACK_ERROR" />}
       </Alert>}

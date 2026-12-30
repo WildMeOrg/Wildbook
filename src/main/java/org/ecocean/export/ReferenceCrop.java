@@ -3,7 +3,9 @@ package org.ecocean.export;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.awt.Shape;
 import java.awt.geom.AffineTransform;
+import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 
 /**
@@ -14,6 +16,8 @@ import java.awt.image.BufferedImage;
  * window. Contains no database or asset-store dependencies.
  */
 public final class ReferenceCrop {
+    static final long MAX_PACK_PIXELS = 40_000_000L;
+
     private ReferenceCrop() {}
 
     /** Rotates a decoded raster to the upright frame; null or non-quadrant rotation info returns it unchanged. */
@@ -49,7 +53,63 @@ public final class ReferenceCrop {
      */
     public static BufferedImage crop(BufferedImage raster, String rotationInfo, int[] bbox, double theta) {
         BufferedImage image = upright(raster, rotationInfo);
-        if (bbox == null || bbox.length != 4 || bbox[2] <= 0 || bbox[3] <= 0) return image;
+        BufferedImage crop = cropBox(image, bbox, theta);
+        return crop == null ? image : crop;
+    }
+
+    /** A public reference must have explicit geometry. Only a unity feature selects WHOLE_IMAGE. */
+    static final class PackBox {
+        static final PackBox WHOLE_IMAGE = new PackBox(null, 0, true);
+        private final int[] pixels;
+        private final double theta;
+        private final boolean integral;
+
+        private PackBox(int[] pixels, double theta, boolean integral) {
+            this.pixels = pixels;
+            this.theta = theta;
+            this.integral = integral;
+        }
+
+        static PackBox from(double[] values, double theta) {
+            if (values == null || values.length != 4 || !Double.isFinite(theta)) return null;
+            int[] pixels = new int[4];
+            boolean integral = true;
+            for (int i = 0; i < pixels.length; i++) {
+                double value = values[i];
+                if (!Double.isFinite(value) || value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) return null;
+                pixels[i] = (int)value;
+                if (value != pixels[i]) integral = false;
+            }
+            if (pixels[2] < 1 || pixels[3] < 1 || (long)pixels[2] * pixels[3] > MAX_PACK_PIXELS) return null;
+            return new PackBox(pixels, theta, integral);
+        }
+
+        boolean usable(int rawWidth, int rawHeight, String rotationInfo) {
+            if (rawWidth < 1 || rawHeight < 1 || (long)rawWidth * rawHeight > MAX_PACK_PIXELS) return false;
+            if (this == WHOLE_IMAGE) return true;
+            boolean rotated = rotationInfo != null && (rotationInfo.contains("90") || rotationInfo.contains("270"));
+            int width = rotated ? rawHeight : rawWidth;
+            int height = rotated ? rawWidth : rawHeight;
+            Rectangle2D box = new Rectangle2D.Double(pixels[0], pixels[1], pixels[2], pixels[3]);
+            if (integral && pixels[0] == 0 && pixels[1] == 0 && pixels[2] == width && pixels[3] == height) return true;
+            // Invert the drawing rotation. Check pixel centres so a subpixel overhang cannot mask full coverage.
+            Shape region = theta == 0 ? box : AffineTransform.getRotateInstance(theta,
+                box.getCenterX(), box.getCenterY()).createTransformedShape(box);
+            double insetX = width > 1 ? 0.5 : 0;
+            double insetY = height > 1 ? 0.5 : 0;
+            Rectangle2D centres = new Rectangle2D.Double(insetX, insetY, width - 2 * insetX, height - 2 * insetY);
+            return region.intersects(centres) && !region.contains(centres);
+        }
+
+        BufferedImage crop(BufferedImage raster, String rotationInfo) {
+            if (!usable(raster.getWidth(), raster.getHeight(), rotationInfo)) return null;
+            BufferedImage image = upright(raster, rotationInfo);
+            return this == WHOLE_IMAGE ? image : cropBox(image, pixels, theta);
+        }
+    }
+
+    private static BufferedImage cropBox(BufferedImage image, int[] bbox, double theta) {
+        if (bbox == null || bbox.length != 4 || bbox[2] <= 0 || bbox[3] <= 0) return null;
         int width = bbox[2];
         int height = bbox[3];
         if (theta == 0.0) {
@@ -57,7 +117,7 @@ public final class ReferenceCrop {
             int y = Math.max(0, bbox[1]);
             int clampedWidth = Math.min(bbox[0] + width, image.getWidth()) - x;
             int clampedHeight = Math.min(bbox[1] + height, image.getHeight()) - y;
-            if (clampedWidth <= 0 || clampedHeight <= 0) return image;
+            if (clampedWidth <= 0 || clampedHeight <= 0) return null;
             return image.getSubimage(x, y, clampedWidth, clampedHeight);
         }
         // cv2's positive angle is counter-clockwise while AWT's is clockwise, hence -theta. Drawing the

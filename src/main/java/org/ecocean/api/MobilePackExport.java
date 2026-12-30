@@ -198,6 +198,7 @@ public class MobilePackExport extends ApiBase {
                 .put("status", job.getString("status")).put("skippedCount", job.optInt("skippedCount"));
             if (job.has("message")) status.put("message", job.getString("message"));
             if (job.has("failedArtifact")) status.put("failedArtifact", job.getString("failedArtifact"));
+            if (job.has("missingReferences")) status.put("missingReferences", job.getJSONArray("missingReferences"));
             if (job.has("publication")) status.put("publication", job.getJSONObject("publication"));
             response.getWriter().write(status.toString());
         } catch (java.nio.file.NoSuchFileException ex) { response.sendError(404); }

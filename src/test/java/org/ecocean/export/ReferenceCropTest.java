@@ -93,6 +93,45 @@ class ReferenceCropTest {
         assertEquals(40, ReferenceCrop.crop(raster(), null, new int[] {0, 0, 0, 5}, 0).getWidth());
     }
 
+    private static BufferedImage packCrop(BufferedImage image, String orientation, double[] coords, double theta) {
+        ReferenceCrop.PackBox box = ReferenceCrop.PackBox.from(coords, theta);
+        return box == null ? null : box.crop(image, orientation);
+    }
+
+    @Test void publicPacksRejectInvalidBoxesAndAccidentalWholeFrames() {
+        BufferedImage source = raster();
+        for (double[] box : new double[][] { null, {0, 0}, {0, 0, 0, 5}, {0, 0, 5, -1},
+            {40, 0, 4, 4}, {-5, 3, 5, 2}, {0, 25, 1, 2}, {-5, -5, 60, 40},
+            {Integer.MAX_VALUE, 0, 2, 5}, {-0.5, 0, 40.5, 20} }) {
+            assertNull(packCrop(source, null, box, 0), java.util.Arrays.toString(box));
+        }
+        double[] box = {0, 0, 4, 4};
+        assertNull(packCrop(source, null, box, Double.NaN));
+        assertNull(packCrop(source, null, box, Double.POSITIVE_INFINITY));
+        assertNull(packCrop(source, null, new double[] {0, 0, 100_000, 100_000}, 0.1));
+        assertNull(packCrop(source, null, new double[] {50, 50, 4, 4}, 0.1));
+        assertNull(packCrop(source, null, new double[] {-10, 0, 60, 20}, 0.0001));
+        assertNull(packCrop(source, null, new double[] {-10, -10, 60, 40}, 0.1));
+        assertFalse(ReferenceCrop.PackBox.WHOLE_IMAGE.usable(8_001, 5_000, null));
+        // The axis-aligned box touches the image, but the rotated window misses it.
+        assertNull(packCrop(source, null, new double[] {37, 8, 16, 2}, Math.PI / 2));
+    }
+
+    @Test void publicPacksKeepExplicitFullFramesAndValidClippedAndRotatedCrops() {
+        BufferedImage source = raster();
+        BufferedImage whole = packCrop(source, "Rotate 90 CW", new double[] {0, 0, 20, 40}, 0);
+        assertEquals(20, whole.getWidth());
+        assertEquals(40, whole.getHeight());
+        BufferedImage crop = packCrop(source, "Rotate 90 CW", new double[] {14, 30, 4, 4}, 0);
+        assertEquals(1.0, fraction(crop, RED));
+        assertNull(packCrop(source, "Rotate 90 CW", new double[] {30, 2, 4, 4}, 0));
+        crop = packCrop(source, null, new double[] {35, 15, 10, 10}, 0);
+        assertEquals(5, crop.getWidth());
+        assertEquals(5, crop.getHeight());
+        crop = packCrop(source, null, new double[] {30, 2, 4, 4}, Math.PI / 2);
+        assertEquals(1.0, fraction(crop, RED));
+    }
+
     @Test void fitNeverUpscales() {
         BufferedImage small = ReferenceCrop.fit(new BufferedImage(20, 40, BufferedImage.TYPE_INT_ARGB), 640);
         assertEquals(20, small.getWidth());

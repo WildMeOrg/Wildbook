@@ -104,6 +104,7 @@ class MobilePackExportTest {
             when(request.getParameter("jobId")).thenReturn(id);
             JSONObject job = new JSONObject().put("status", "failed").put("packId", "pk-one")
                 .put("owner", "owner").put("failedArtifact", "detectorModel").put("searchQueryId", "private")
+                .put("missingReferences", new JSONArray().put(new JSONObject().put("individualId", "animal-1")))
                 .put("ownerId", "user-1").put("exporterEmailHash", "private-hash");
             jobs.when(() -> MobilePackJobs.read("context0", id)).thenReturn(job);
             when(user.getUsername()).thenReturn("another-admin");
@@ -118,6 +119,8 @@ class MobilePackExportTest {
             when(user.getEmailAddress()).thenReturn("private@example.org");
             api.doGet(request, response);
             assertEquals("detectorModel", new JSONObject(out.toString()).getString("failedArtifact"));
+            assertEquals("animal-1", new JSONObject(out.toString()).getJSONArray("missingReferences")
+                .getJSONObject(0).getString("individualId"));
             assertFalse(out.toString().contains("private"));
         }
     }

@@ -1,11 +1,9 @@
 package org.ecocean.export;
 
-import java.awt.image.BufferedImage;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.List;
-import javax.imageio.ImageIO;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.ecocean.*;
 import org.ecocean.media.MediaAsset;
@@ -51,29 +49,13 @@ public final class MobilePackJobs {
         }
     }
 
-    private static final class PhotoTask {
-        final Path source, output;
-        final int[] box;
-        final String rotationInfo;
-        final double theta;
-        PhotoTask(Annotation annotation, Path output) throws Exception {
-            MediaAsset asset = annotation.getMediaAsset();
-            this.source = localFile(asset);
-            this.output = output;
-            int[] bbox = annotation.getBbox();
-            this.box = bbox == null ? null : bbox.clone();
-            // Stored boxes are upright-frame pixels on EXIF-rotated assets; theta describes a rotated box.
-            this.rotationInfo = asset.getRotationInfo();
-            this.theta = annotation.getTheta();
-        }
-    }
-
     /** The asset's bytes on local disk, fetched through the asset store when localPath() names a file not present yet. */
     static Path localFile(MediaAsset asset) throws Exception {
         if (asset == null) throw new IllegalArgumentException("Reference photos must be available locally for export");
         Path local = asset.localPath();
         if (local == null || !Files.isRegularFile(local)) {
-            asset.cacheLocal(); // URL-backed stores name a /tmp file before it has been fetched
+            // URL-backed stores can name a /tmp file before it has been fetched.
+            if (!asset.cacheLocal()) throw new IllegalArgumentException("Reference photo could not be fetched");
             local = asset.localPath();
         }
         if (local == null || !Files.isRegularFile(local))
@@ -187,12 +169,11 @@ public final class MobilePackJobs {
     }
 
     private static void build(String context, JSONObject job, Path work) throws Exception {
+        Gallery gallery = new Gallery(job.getString("instanceUrl"));
         Shepherd shepherd = new Shepherd(context);
-        List<MobilePackArchive.Individual> individuals;
         MobilePackArchive.Exporter exporter;
         MobilePackConfiguration profile;
         List<String> encounterIds = new ArrayList<>();
-        List<PhotoTask> photos = new ArrayList<>();
         shepherd.beginDBTransaction();
         try {
             User owner = shepherd.getUser(job.getString("owner"));
@@ -235,7 +216,6 @@ public final class MobilePackJobs {
                 throw new IllegalArgumentException("The search species does not match the selected mobile pipeline");
             profile = IAJsonProperties.iaConfig().getMobilePackConfiguration(first.getTaxonomy(shepherd), job.getString("featureClass"));
             Map<String, MarkedIndividual> identities = EncounterExport.buildEncounterIndividualMap(shepherd, encounters);
-            Map<String, MobilePackArchive.Individual> groups = new LinkedHashMap<>();
             Set<String> annotationIds = new HashSet<>();
             int skipped = 0;
             int vectors = 0;
@@ -252,16 +232,9 @@ public final class MobilePackJobs {
                     if (vector == null || vector.length != model.getInt("embeddingDim"))
                         throw new IllegalArgumentException("An embedding does not match the configured mobile dimensions");
                     if (++vectors > MAX_EMBEDDINGS) throw new IllegalArgumentException("Narrow the search to fewer embeddings");
-                    MobilePackArchive.Individual individual = groupIndividual(groups, job.getString("instanceUrl"), identity);
-                    individual.embeddings.add(vector);
-                    if (individual.photos.size() < 2) {
-                        Path photo = work.resolve(individual.id + "-" + individual.photos.size() + ".jpg");
-                        photos.add(new PhotoTask(annotation, photo));
-                        individual.photos.add(photo);
-                    }
+                    gallery.add(identity, annotation, vector);
                 }
             }
-            individuals = new ArrayList<>(groups.values());
             job.put("skippedCount", skipped + stale[0]);
         } finally { shepherd.rollbackAndClose(); }
         // Fail before decoding or uploading anything if the released model is not where the profile says.
@@ -272,7 +245,7 @@ public final class MobilePackJobs {
         Path config = MobilePackArtifacts.detectorConfig(cache, detector);
         Path onnx = MobilePackArtifacts.detectorModel(cache, detector);
         // Image decoding never holds a database connection or persistent objects.
-        for (PhotoTask photo : photos) referencePhoto(photo);
+        List<MobilePackArchive.Individual> individuals = gallery.withReferences(context, work, job);
         Path archive = work.resolve("pack.zip");
         JSONObject manifest = MobilePackArchive.write(archive, profile, job.getString("displayName"),
             job.getString("instanceUrl"), exporter, individuals, onnx, config);
@@ -317,35 +290,45 @@ public final class MobilePackJobs {
         return exporter;
     }
 
+    static final class Gallery {
+        private final String instance;
+        private final Map<String, MobilePackArchive.Individual> groups = new LinkedHashMap<>();
+        private final List<MobilePackPhoto> photos = new ArrayList<>();
+
+        Gallery(String instance) { this.instance = instance; }
+
+        void add(MarkedIndividual identity, Annotation annotation, float[] vector) {
+            MobilePackArchive.Individual individual = groupIndividual(groups, instance, identity);
+            individual.embeddings.add(vector);
+            MobilePackPhoto candidate = MobilePackPhoto.from(individual, annotation);
+            if (candidate != null) photos.add(candidate);
+        }
+
+        List<MobilePackArchive.Individual> withReferences(String context, Path work, JSONObject job) throws Exception {
+            Set<Path> unreadable = new HashSet<>();
+            for (MobilePackPhoto photo : photos) photo.addReference(context, work, unreadable);
+            // The source IDs are only for the publishing admin's job status.
+            JSONArray missing = new JSONArray();
+            groups.forEach((id, individual) -> {
+                if (individual.photos.isEmpty())
+                    missing.put(new JSONObject().put("individualId", id).put("displayName", individual.name));
+            });
+            if (!missing.isEmpty()) {
+                job.put("missingReferences", missing);
+                throw new IllegalArgumentException("Publication stopped. Each individual needs a usable reference photo.");
+            }
+            return new ArrayList<>(groups.values());
+        }
+    }
+
     static MobilePackArchive.Individual groupIndividual(Map<String, MobilePackArchive.Individual> groups,
-        String instance, MarkedIndividual identity) throws Exception {
-        // Capture individual metadata once, while the database transaction is open.
-        return groups.computeIfAbsent(scopedIdentity(instance, identity.getId()),
-            key -> new MobilePackArchive.Individual(key, identity.getDisplayName(), identity.getSex()));
+        String instance, MarkedIndividual identity) {
+        return groups.computeIfAbsent(identity.getId(),
+            id -> new MobilePackArchive.Individual(scopedIdentity(instance, id), identity.getDisplayName(), identity.getSex()));
     }
 
     // Stable across releases of this source. Prevents cross-instance bare-ID collisions.
-    public static String scopedIdentity(String instance, String source) throws Exception {
+    public static String scopedIdentity(String instance, String source) {
         return "wb-" + DigestUtils.sha256Hex(instance + "\n" + source);
-    }
-
-    private static void referencePhoto(PhotoTask photo) throws Exception {
-        BufferedImage image;
-        try (javax.imageio.stream.ImageInputStream input = ImageIO.createImageInputStream(photo.source.toFile())) {
-            if (input == null) throw new IllegalArgumentException("Reference photo is unavailable");
-            Iterator<javax.imageio.ImageReader> readers = ImageIO.getImageReaders(input);
-            if (!readers.hasNext()) throw new IllegalArgumentException("Unsupported reference image");
-            javax.imageio.ImageReader reader = readers.next();
-            try {
-                reader.setInput(input);
-                if ((long)reader.getWidth(0) * reader.getHeight(0) > 40000000L)
-                    throw new IllegalArgumentException("Reference image exceeds 40 megapixels");
-                image = reader.read(0);
-            } finally { reader.dispose(); }
-        }
-        if (image == null) throw new IllegalArgumentException("Reference photo is not a supported image");
-        BufferedImage thumbnail = ReferenceCrop.fit(
-            ReferenceCrop.crop(image, photo.rotationInfo, photo.box, photo.theta), 640);
-        if (!ImageIO.write(thumbnail, "jpg", photo.output.toFile())) throw new IOException("Could not encode reference photo");
     }
 }

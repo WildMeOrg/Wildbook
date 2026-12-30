@@ -412,6 +412,24 @@ it.each([
   expect(screen.queryByRole("img")).toBeNull();
 });
 
+it("links the exporter to each animal needing a reference before retrying", async () => {
+  global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
+    .mockImplementationOnce(() => response({ jobId: "job-one", packId: "pk-one" }))
+    .mockImplementationOnce(() => response({ jobId: "job-one", status: "failed",
+      missingReferences: [
+        { individualId: "A&#1", displayName: "Pinchy" },
+        { individualId: "B", displayName: "B" },
+      ], message: "private detail" }));
+  renderExport();
+  await publish();
+  expect(await screen.findByText(messages.MOBILE_PACK_MISSING_REFERENCES, {}, { timeout: 3000 })).toBeVisible();
+  expect(screen.getByRole("link", { name: /Pinchy\s*A&#1/ })).toHaveAttribute("href", "/individuals.jsp?id=A%26%231");
+  expect(screen.getByRole("link", { name: "B" })).toHaveAttribute("href", "/individuals.jsp?id=B");
+  expect(screen.queryByText("private detail")).toBeNull();
+  expect(screen.queryByRole("img")).toBeNull();
+  expect(acknowledgement()).not.toBeChecked();
+});
+
 it("contains a rejected configuration request", async () => {
   global.fetch = jest.fn().mockRejectedValue(new Error("offline"));
   renderExport();
