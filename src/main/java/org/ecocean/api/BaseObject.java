@@ -20,6 +20,7 @@ import org.json.JSONObject;
 import org.ecocean.api.bulk.BulkValidatorException;
 import org.ecocean.Annotation;
 import org.ecocean.Base;
+import org.ecocean.CommonConfiguration;
 import org.ecocean.Encounter;
 import org.ecocean.media.AssetStore;
 import org.ecocean.media.MediaAsset;
@@ -28,6 +29,7 @@ import org.ecocean.MarkedIndividual;
 import org.ecocean.Occurrence;
 import org.ecocean.OpenSearch;
 import org.ecocean.resumableupload.UploadServlet;
+import org.ecocean.servlet.IndividualAddEncounter;
 import org.ecocean.servlet.ReCAPTCHA;
 import org.ecocean.servlet.ServletUtilities;
 import org.ecocean.shepherd.core.Shepherd;
@@ -293,6 +295,7 @@ public class BaseObject extends ApiBase {
         myShepherd.beginDBTransaction();
 
         Base obj = null;
+        String previousIndividualId = null;
         try {
             User currentUser = myShepherd.getUser(request);
             obj = null;
@@ -304,6 +307,8 @@ public class BaseObject extends ApiBase {
                 rtn.put("statusCode", 401);
                 rtn.put("error", "access denied");
             } else {
+                if (obj instanceof Encounter)
+                    previousIndividualId = individualId((Encounter)obj);
                 rtn = obj.processPatch(payloadArray, currentUser, myShepherd);
                 rtn.put("statusCode", 200);
                 rtn.put("success", true);
@@ -336,11 +341,52 @@ public class BaseObject extends ApiBase {
                 // this has to be done *after* db transaction closed, so background
                 // stuff can be done (e.g. IA pipeline)
                 if (obj != null) Util.merge(rtn, obj.afterPatchTransaction(context));
+                if ((obj instanceof Encounter) && patchesIndividual(payloadArray))
+                    sendIndividualEmails(request, args[1], previousIndividualId, context);
             } else {
                 myShepherd.rollbackAndClose();
             }
         }
         return rtn;
+    }
+
+    private static String individualId(Encounter enc) {
+        return (enc.getIndividual() == null) ? null : enc.getIndividual().getId();
+    }
+
+    private static boolean patchesIndividual(JSONArray payloadArray) {
+        for (int i = 0; i < payloadArray.length(); i++) {
+            JSONObject op = payloadArray.optJSONObject(i);
+            if ((op != null) && "individualId".equals(op.optString("path", null))) return true;
+        }
+        return false;
+    }
+
+    // tells the people on the encounter (and on the individual's other encounters) that it was
+    // identified. the patch is already saved, so a failure here is only logged. uses its own
+    // shepherd, as the one of the patch is closed by now
+    private void sendIndividualEmails(HttpServletRequest request, String encounterId,
+        String previousIndividualId, String context) {
+        Shepherd myShepherd = new Shepherd(context);
+
+        myShepherd.setAction("api.BaseObject.sendIndividualEmails");
+        myShepherd.beginDBTransaction();
+        try {
+            if (!CommonConfiguration.sendEmailNotifications(context)) return;
+            Encounter enc = myShepherd.getEncounter(encounterId);
+            if ((enc == null) || (enc.getIndividual() == null)) return;
+            MarkedIndividual indiv = enc.getIndividual();
+            if (indiv.getId().equals(previousIndividualId)) return;
+            boolean isNew = (indiv.getNumEncounters() == 1);
+            IndividualAddEncounter.sendEmails(request, indiv, isNew, enc, context,
+                ServletUtilities.getLanguageCode(request));
+        } catch (Exception ex) {
+            System.out.println("sendIndividualEmails() failed on encounter " + encounterId + ": " +
+                ex);
+            ex.printStackTrace();
+        } finally {
+            myShepherd.rollbackAndClose();
+        }
     }
 
     private Map<File, MediaAsset> makeMediaAssets(String encounterId, List<File> files,

@@ -36,8 +36,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * Bulk-import boxes PR B, task 6 (spec 4.3), on a REAL Shepherd: the importer's normal path
- * persists each boxed slot's feature, annotation and encounter links, storeNewEncounter reports
- * every encounter's id (never "fail"), and a reloaded ImportTask over those encounters yields the
+ * persists each boxed slot's feature, annotation and encounter links, every encounter is
+ * saved once, and a reloaded ImportTask over those encounters yields the
  * extraction-mode envelope PR A hands off, holding exactly the box ids.
  */
 @Testcontainers
@@ -65,12 +65,12 @@ class BulkImporterBoxedDbTest extends IdentificationDbTestSupport {
     @Test void boxedAnnotationsPersistWithTheirFeaturesAndEncountersAndReachTheHandoff() throws Exception {
         String importId = nextImportId();
         Shepherd sh = spy(open("boxed-import"));
-        List<String> storeResults = new ArrayList<String>();
+        List<String> savedEncIds = new ArrayList<String>();
         doAnswer(inv -> {
-            Object r = inv.callRealMethod();
-            storeResults.add(((Encounter)inv.getArgument(0)).getId() + "=" + r);
-            return r;
-        }).when(sh).storeNewEncounter(any(Encounter.class), anyString());
+            inv.callRealMethod();
+            if (inv.getArgument(0) instanceof Encounter) savedEncIds.add(((Encounter)inv.getArgument(0)).getId());
+            return null;
+        }).when(sh).persistAndCommit(any());
         List<String> encIds = new ArrayList<String>();
         Set<String> expectedBoxIds = new HashSet<String>();
         Map<String, Set<String> > boxesByEncounter = new HashMap<String, Set<String> >();
@@ -93,7 +93,7 @@ class BulkImporterBoxedDbTest extends IdentificationDbTestSupport {
             try (MockedStatic<MediaAsset> media = mockStatic(MediaAsset.class, CALLS_REAL_METHODS)) {
                 media.when(() -> MediaAsset.updateStandardChildrenBackground(anyString(), any(List.class), any(Runnable.class))).thenAnswer(inv -> null);
                 BulkImporter imp = new BulkImporter(importId, rows, maMap, null, sh);
-                imp.createImport();   // the normal persistence path: storeNewEncounter, storeNewOccurrence, MediaAssetFactory.save
+                imp.createImport();   // the normal persistence path: persistAndCommit, MediaAssetFactory.save
                 for (Encounter enc : imp.getEncounters()) {
                     encIds.add(enc.getId());
                     expectedBoxIds.addAll(boxIds(enc));
@@ -115,11 +115,7 @@ class BulkImporterBoxedDbTest extends IdentificationDbTestSupport {
         assertEquals(2, expectedBoxIds.size());
         assertEquals(Set.of(1, 2), new HashSet<Integer>(annotationsByEncounter.values()), "one encounter holds a box, the other a box and the trivial b.jpg");
         assertEquals(2, geometryByBox.size());
-        assertEquals(2, storeResults.size(), storeResults.toString());
-        for (String r : storeResults) {
-            String[] parts = r.split("=");
-            assertEquals(parts[0], parts[1], "storeNewEncounter returned the encounter id, not \"fail\": " + r);
-        }
+        assertEquals(encIds, savedEncIds, "each encounter is saved once");
 
         Shepherd check = open("check");
         try {
