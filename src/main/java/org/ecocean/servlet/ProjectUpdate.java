@@ -89,10 +89,9 @@ public class ProjectUpdate extends HttpServlet {
                             if (canAddEncounters) {
                                 JSONArray encountersToRemoveJSONArr = projectJSON.optJSONArray(
                                     "encountersToRemove");
-                                encountersToRemoveJSONArr = canUpdate ? onlyProjectEncounters(
-                                    encountersToRemoveJSONArr, project, myShepherd) :
-                                    removeUnauthorizedEncounters(encountersToRemoveJSONArr,
-                                    myShepherd, request);
+                                if (!canUpdate)
+                                    encountersToRemoveJSONArr = removeUnauthorizedEncounters(
+                                        encountersToRemoveJSONArr, myShepherd, request);
                                 if (encountersToRemoveJSONArr != null &&
                                     encountersToRemoveJSONArr.length() > 0) {
                                     System.out.println(
@@ -267,19 +266,6 @@ public class ProjectUpdate extends HttpServlet {
         return filteredResults;
     }
 
-    private JSONArray onlyProjectEncounters(JSONArray encounterIds, Project project,
-        Shepherd myShepherd) {
-        JSONArray filteredResults = new JSONArray();
-
-        if ((encounterIds == null) || (project.getEncounters() == null)) return filteredResults;
-        for (int i = 0; i < encounterIds.length(); i++) {
-            Encounter enc = myShepherd.getEncounter(encounterIds.getString(i));
-            if ((enc != null) && project.getEncounters().contains(enc))
-                filteredResults.put(encounterIds.getString(i));
-        }
-        return filteredResults;
-    }
-
     private void addOrRemoveEncountersFromProject(Project project, Shepherd myShepherd,
         JSONArray encountersToAddJSONArr, String action, JSONObject res,
         HttpServletRequest request) {
@@ -302,7 +288,7 @@ public class ProjectUpdate extends HttpServlet {
                         project.addEncounter(enc);
                         myShepherd.updateDBTransaction();
                         additionCounter++;
-                    } else if ("remove".equals(action)) {
+                    } else if ("remove".equals(action) && project.getEncounters().contains(enc)) {
                         String comment = "<p><em>" + myShepherd.getUsername(request) + " on " +
                             (new java.util.Date()).toString() + "</em><br>" +
                             "removed this encounter from Project " +

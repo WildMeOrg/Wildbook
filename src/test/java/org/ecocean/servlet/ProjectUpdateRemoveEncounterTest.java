@@ -91,6 +91,13 @@ class ProjectUpdateRemoveEncounterTest {
         assertTrue(inProject.getRComments().contains("removed this encounter from Project"));
     }
 
+    @Test void anEncounterSentTwiceIsRemovedOnce() throws Exception {
+        remove(owner, false, "in-project\",\"in-project");
+        assertTrue(project.getEncounters().isEmpty());
+        assertEquals(2, inProject.getRComments().split("removed this encounter", -1).length,
+            "one comment");
+    }
+
     @Test void theOwnerCannotTouchAnEncounterOutsideTheProject() throws Exception {
         remove(owner, false, "elsewhere");
         assertEquals(List.of(inProject), project.getEncounters());
