@@ -960,7 +960,7 @@
   "MOBILE_PACK_REFINE": "Sono visualizzati 10 risultati. Digita altri caratteri del codice o dell’ID per restringere la ricerca.",
   "MOBILE_PACK_REPLACE": "I risultati di questa ricerca sostituiranno la galleria di {name}. Il codice {code} e il link QR resteranno invariati.",
   "MOBILE_PACK_LOOKUP_PROFILE": "Il sito non ha un profilo compatibile con {species} ({feature}). Scegli un altro pacchetto o ripristina il profilo.",
-  "MOBILE_PACK_PUBLIC_CONFIRM": "Sono autorizzato a pubblicare queste identità e foto, inclusi i dati privati o non approvati di questa ricerca.",
+  "MOBILE_PACK_PUBLIC_CONFIRM": "Ho l’autorizzazione a rendere pubblici l’identità, il sesso e le foto di ogni animale, anche quando provengono da dati privati o non approvati di questa ricerca.",
   "MOBILE_PACK_PUBLISH": "Pubblica pacchetto",
   "MOBILE_PACK_ERROR": "Pubblicazione o verifica dello stato non riuscita. Controlla la configurazione e riprova.",
   "MOBILE_PACK_UPDATE": "Pubblica aggiornamento",

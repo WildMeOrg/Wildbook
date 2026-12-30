@@ -13,12 +13,18 @@ public final class MobilePackArchive {
     public static final class Individual {
         public final String id;
         public final String name;
+        public final String sex;
         public final List<float[]> embeddings = new ArrayList<>();
         public final List<Path> photos = new ArrayList<>();
         public Individual(String id, String name) {
+            this(id, name, null);
+        }
+        public Individual(String id, String name, String sex) {
             if (!id.matches("[a-zA-Z0-9_-]{1,100}")) throw new IllegalArgumentException("Unsafe identity");
             this.id = id;
             this.name = name == null ? id : name;
+            String value = sex == null ? "" : sex.strip().toLowerCase(Locale.ROOT);
+            this.sex = ("male".equals(value) || "female".equals(value)) ? value : "unknown";
         }
     }
 
@@ -42,6 +48,7 @@ public final class MobilePackArchive {
                     JSONArray photos = new JSONArray();
                     for (int n = 0; n < individual.photos.size(); n++) photos.put("ref_" + n + ".jpg");
                     index.put(new JSONObject().put("id", individual.id).put("name", individual.name)
+                        .put("sex", individual.sex)
                         .put("embeddingOffset", offset).put("embeddingCount", individual.embeddings.size())
                         .put("referencePhotos", photos));
                     for (float[] vector : individual.embeddings) {

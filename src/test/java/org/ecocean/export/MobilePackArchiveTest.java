@@ -72,8 +72,9 @@ public class MobilePackArchiveTest {
     @Test void archiveUsesLittleEndianVectorsAndExactOffsetsAndPinnedDependencies() throws Exception {
         Path detector = Files.write(directory.resolve("detector.onnx"), new byte[] {1, 2, 3});
         List<MobilePackArchive.Individual> individuals = new ArrayList<>();
-        for (int i = 0; i < 2; i++) {
-            MobilePackArchive.Individual individual = new MobilePackArchive.Individual("animal-" + i, "Example");
+        String[] recordedSex = {" MaLe ", "FEMALE", null};
+        for (int i = 0; i < recordedSex.length; i++) {
+            MobilePackArchive.Individual individual = new MobilePackArchive.Individual("animal-" + i, "Example", recordedSex[i]);
             float[] vector = new float[2152]; vector[0] = i + 1.25f;
             individual.embeddings.add(vector);
             individual.photos.add(Files.write(directory.resolve("photo-" + i), new byte[] {4, 5}));
@@ -84,15 +85,30 @@ public class MobilePackArchiveTest {
             "https://wildbook.example.org", individuals, detector, config());
         try (ZipFile zip = new ZipFile(output.toFile())) {
             byte[] binary = zip.getInputStream(zip.getEntry("embeddings/embeddings.bin")).readAllBytes();
-            assertEquals(2 * 2152 * 4, binary.length);
+            assertEquals(3 * 2152 * 4, binary.length);
             assertEquals(1.25f, ByteBuffer.wrap(binary).order(ByteOrder.LITTLE_ENDIAN).getFloat());
             assertEquals(2.25f, ByteBuffer.wrap(binary).order(ByteOrder.LITTLE_ENDIAN).getFloat(2152 * 4));
             JSONObject index = new JSONObject(new String(zip.getInputStream(zip.getEntry("embeddings/index.json")).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
-            assertEquals(1, index.getJSONArray("individuals").getJSONObject(1).getInt("embeddingOffset"));
+            JSONArray entries = index.getJSONArray("individuals");
+            List<String> expectedSex = List.of("male", "female", "unknown");
+            assertEquals(expectedSex.size(), entries.length());
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject entry = entries.getJSONObject(i);
+                assertEquals("animal-" + i, entry.getString("id"));
+                assertEquals(expectedSex.get(i), entry.getString("sex"));
+                assertEquals(i, entry.getInt("embeddingOffset"));
+            }
             JSONObject manifest = new JSONObject(new String(zip.getInputStream(zip.getEntry("manifest.json")).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
             assertEquals("a".repeat(64), manifest.getJSONObject("embeddingModel").getString("sha256"));
             assertFalse(manifest.has("exportedBy")); assertFalse(manifest.has("searchQuery"));
             assertNotNull(zip.getEntry("reference_photos/animal-0/ref_0.jpg"));
+        }
+    }
+
+    @Test void missingOrUnrecognizedSexIsUnknown() {
+        assertEquals("unknown", new MobilePackArchive.Individual("animal", "Example").sex);
+        for (String value : List.of("", "  ", "unknown", "possibly female")) {
+            assertEquals("unknown", new MobilePackArchive.Individual("animal", "Example", value).sex);
         }
     }
 

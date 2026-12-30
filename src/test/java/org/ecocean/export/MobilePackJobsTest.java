@@ -7,8 +7,11 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.ecocean.CommonConfiguration;
+import org.ecocean.MarkedIndividual;
 import org.ecocean.media.MediaAsset;
 import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
@@ -17,6 +20,30 @@ import org.mockito.MockedStatic;
 
 class MobilePackJobsTest {
     @TempDir Path directory;
+
+    @Test void repeatedAnnotationsShareTheMarkedIndividualsRecordedSex() throws Exception {
+        MarkedIndividual identity = mock(MarkedIndividual.class);
+        when(identity.getId()).thenReturn("animal");
+        when(identity.getDisplayName()).thenReturn("Example");
+        when(identity.getSex()).thenReturn("Female");
+        Map<String, MobilePackArchive.Individual> groups = new LinkedHashMap<>();
+        String instance = "https://wildbook.example.org";
+
+        MobilePackArchive.Individual individual = MobilePackJobs.groupIndividual(groups, instance, identity);
+        assertSame(individual, MobilePackJobs.groupIndividual(groups, instance, identity));
+        assertEquals(MobilePackJobs.scopedIdentity(instance, "animal"), individual.id);
+        assertEquals("female", individual.sex);
+        verify(identity).getSex();
+
+        MarkedIndividual namesake = mock(MarkedIndividual.class);
+        when(namesake.getId()).thenReturn("another-animal");
+        when(namesake.getDisplayName()).thenReturn("Example");
+        when(namesake.getSex()).thenReturn("male");
+        MobilePackArchive.Individual other = MobilePackJobs.groupIndividual(groups, instance, namesake);
+        assertNotEquals(individual.id, other.id);
+        assertEquals("male", other.sex);
+        assertEquals(2, groups.size());
+    }
 
     @Test void siteChecksNameOnlyBadSettingsAndDoNotCreateDirectories() {
         String ctx = "test";

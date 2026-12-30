@@ -960,7 +960,7 @@
   "MOBILE_PACK_REFINE": "10 résultats sont affichés. Saisissez davantage de caractères du code ou de l’identifiant pour affiner la recherche.",
   "MOBILE_PACK_REPLACE": "Les résultats de cette recherche remplaceront la galerie de {name}. Le code {code} et le lien QR resteront identiques.",
   "MOBILE_PACK_LOOKUP_PROFILE": "Ce site ne dispose pas de profil compatible avec {species} ({feature}). Choisissez un autre pack ou rétablissez le profil.",
-  "MOBILE_PACK_PUBLIC_CONFIRM": "Je suis autorisé à publier ces identités et photos, y compris les données privées ou non approuvées de cette recherche.",
+  "MOBILE_PACK_PUBLIC_CONFIRM": "J’ai l’autorisation de rendre publics l’identité, le sexe et les photos de chaque animal, même si ces données proviennent de fiches privées ou non approuvées dans cette recherche.",
   "MOBILE_PACK_PUBLISH": "Publier le pack",
   "MOBILE_PACK_ERROR": "Échec de publication ou de consultation du statut. Vérifiez la configuration puis réessayez.",
   "MOBILE_PACK_UPDATE": "Publier la mise à jour",

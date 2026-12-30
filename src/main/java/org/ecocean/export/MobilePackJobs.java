@@ -250,14 +250,10 @@ public final class MobilePackJobs {
                     if (vector == null || vector.length != model.getInt("embeddingDim"))
                         throw new IllegalArgumentException("An embedding does not match the configured mobile dimensions");
                     if (++vectors > MAX_EMBEDDINGS) throw new IllegalArgumentException("Narrow the search to fewer embeddings");
-                    // Stable across releases of this source; prevents cross-instance bare-ID collisions.
-                    String sourceId = identity.getId();
-                    String individualId = scopedIdentity(job.getString("instanceUrl"), sourceId);
-                    MobilePackArchive.Individual individual = groups.computeIfAbsent(individualId,
-                        key -> new MobilePackArchive.Individual(key, identity.getDisplayName()));
+                    MobilePackArchive.Individual individual = groupIndividual(groups, job.getString("instanceUrl"), identity);
                     individual.embeddings.add(vector);
                     if (individual.photos.size() < 2) {
-                        Path photo = work.resolve(individualId + "-" + individual.photos.size() + ".jpg");
+                        Path photo = work.resolve(individual.id + "-" + individual.photos.size() + ".jpg");
                         photos.add(new PhotoTask(annotation, photo));
                         individual.photos.add(photo);
                     }
@@ -299,6 +295,14 @@ public final class MobilePackJobs {
         job.put("publication", new MobilePackPublisher(context).publish(descriptor, archive));
     }
 
+    static MobilePackArchive.Individual groupIndividual(Map<String, MobilePackArchive.Individual> groups,
+        String instance, MarkedIndividual identity) throws Exception {
+        // Capture individual metadata once, while the database transaction is open.
+        return groups.computeIfAbsent(scopedIdentity(instance, identity.getId()),
+            key -> new MobilePackArchive.Individual(key, identity.getDisplayName(), identity.getSex()));
+    }
+
+    // Stable across releases of this source. Prevents cross-instance bare-ID collisions.
     public static String scopedIdentity(String instance, String source) throws Exception {
         return "wb-" + DigestUtils.sha256Hex(instance + "\n" + source);
     }

@@ -137,6 +137,8 @@ The model release owner must validate ONNX runtime compatibility, stretch-resize
 
 Search membership is captured during the background run, not when the button was clicked. Mixed species fail. Existing missing-embedding workflows can be used before exporting again. The skipped count combines missing known identities, missing compatible annotation embeddings, and index hits whose encounter has since been removed; it is not a count of all excluded search hits.
 
+Each entry in the `individuals` array of `embeddings/index.json` includes the animal’s recorded `sex`. Wildbook uses the individual record without inferring sex from encounters. It ignores case and surrounding whitespace in `male` and `female` and writes `unknown` for missing or unrecognized values. To add this field to an existing pack, publish an update and download it on the phone.
+
 ### Update a pack
 
 Include all encounters you want to keep in the search. Choose **Update a published pack**. Open the picker to see up to ten current packs from this site, or narrow the list by typing the beginning of the mobile code or the permanent `pk-` ID. Phone codes are case-insensitive and accept a hyphen after the fourth character. Choose a result and verify the name, species and body region. If more than one profile is compatible, choose the taxonomy of your search. Confirm public release and select **Publish Update**. This replaces the gallery and keeps the same code, link and QR.
