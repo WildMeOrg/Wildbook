@@ -65,8 +65,10 @@ public class EncounterAnnotationExportFile {
         DateTime timeNow = new DateTime();
         String formattedDate = fmt.print(timeNow);
 
-        // set up the files
-        this.name = "AnnotnExp_" + formattedDate + this.format.getExtension();
+        String username = request == null ? null : request.getRemoteUser();
+        String userPart = (username == null || username.isBlank())
+            ? "" : ServletUtilities.cleanFileName(username) + "_";
+        this.name = "AnnotnExp_" + userPart + formattedDate + this.format.getExtension();
     }
 
     public String getName() { return name; }

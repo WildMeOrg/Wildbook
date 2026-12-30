@@ -404,6 +404,8 @@ import static org.mockito.Mockito.when;
 
         EncounterAnnotationExportFile file = new EncounterAnnotationExportFile(mockRequest,
             myShepherd, ExportFileFormat.CSV);
+        assertTrue(file.getName().matches(
+            "AnnotnExp_test_researcher_\\d{4}-\\d{2}-\\d{2}\\.csv"), file.getName());
         Path outputFilePath = tempPath.resolve(file.getName());
         try {
             System.out.println("Wrote: " + outputFilePath);
@@ -430,6 +432,8 @@ import static org.mockito.Mockito.when;
             // format WildEx consumes, so it has to be the identical data and not a subset.
             EncounterAnnotationExportFile xlsxExport = new EncounterAnnotationExportFile(
                 mockRequest, myShepherd, ExportFileFormat.XLSX);
+            assertTrue(xlsxExport.getName().matches(
+                "AnnotnExp_test_researcher_\\d{4}-\\d{2}-\\d{2}\\.xlsx"), xlsxExport.getName());
             Path xlsxPath = tempPath.resolve(xlsxExport.getName());
             try (OutputStream os = Files.newOutputStream(xlsxPath)) {
                 xlsxExport.writeToStream(os);

@@ -62,8 +62,7 @@ public class EncounterAnnotationExportExcelFile extends HttpServlet {
 
             // now write out the file
             response.setContentType(exportFile.getContentType());
-            // The filename is a fixed prefix plus the current date plus an extension taken from the
-            // format enum, so no request input reaches this header.
+            // The exporter sanitizes the username and takes the extension from the selected format.
             response.setHeader("Content-Disposition",
                 "attachment; filename=\"" + exportFile.getName() + "\"");
             // This is per-user data, filtered by what the requester is allowed to see.
