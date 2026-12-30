@@ -567,7 +567,8 @@ class BulkApiPostTest {
             assertEquals(1, result.getJSONArray("encounters").length());
             java.util.List<org.mockito.invocation.Invocation> stores = sh.constructed().stream()
                 .flatMap(s -> org.mockito.Mockito.mockingDetails(s).getInvocations().stream())
-                .filter(i -> i.getMethod().getName().equals("storeNewEncounter"))
+                .filter(i -> i.getMethod().getName().equals("persistAndCommit") &&
+                    (i.getArgument(0) instanceof org.ecocean.Encounter))
                 .collect(java.util.stream.Collectors.toList());
             assertEquals(1, stores.size());
             org.ecocean.Encounter encounter = (org.ecocean.Encounter)stores.get(0).getArguments()[0];
@@ -613,7 +614,8 @@ class BulkApiPostTest {
             apiServlet.doPost(mockRequest, mockResponse);
             long stored = sh.constructed().stream()
                 .flatMap(s -> org.mockito.Mockito.mockingDetails(s).getInvocations().stream())
-                .filter(i -> i.getMethod().getName().equals("storeNewEncounter")).count();
+                .filter(i -> i.getMethod().getName().equals("persistAndCommit") &&
+                    (i.getArgument(0) instanceof org.ecocean.Encounter)).count();
             org.junit.jupiter.api.Assertions.assertEquals(0, stored, "nothing is imported");
         }
         verify(mockResponse, org.mockito.Mockito.atLeastOnce()).setStatus(status.capture());

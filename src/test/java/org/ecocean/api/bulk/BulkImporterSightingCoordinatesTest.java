@@ -50,7 +50,7 @@ class BulkImporterSightingCoordinatesTest {
             }
             return obj;
         };
-        doAnswer(record).when(sh).storeNewOccurrence(any());
+        doAnswer(record).when(sh).persistAndCommit(any());
         doAnswer(record).when(pm).makePersistent(any());
         List<Map<String, Object>> validated = new ArrayList<>();
         for (JSONObject row : rows) validated.add(BulkImportUtil.validateRow(row, sh));
@@ -127,8 +127,7 @@ class BulkImporterSightingCoordinatesTest {
     private static void assertRefusedBeforeAnyRow(Shepherd sh) {
         verify(sh, never()).getEncounter(anyString());
         verify(sh, never()).getOrCreateOccurrence(any());
-        verify(sh, never()).storeNewOccurrence(any());
-        verify(sh, never()).storeNewEncounter(any(), any());
+        verify(sh, never()).persistAndCommit(any());
     }
 
     @Test void deferredImportsDeriveTheSameWay() throws Exception {

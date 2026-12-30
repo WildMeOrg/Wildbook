@@ -29,7 +29,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * The bulk-import servlet writes the ImportTask's final status on the Shepherd it gave the
  * importer, then checks commitDBTransactionWithStatus(): false means "not saved", and the import
  * is then reported failed and never handed to detection. A non-deferred createImport() saves
- * through storeNewEncounter and friends, which commit the caller's transaction as they go, so it
+ * through Shepherd.persistAndCommit, which commits the caller's transaction as it goes, so it
  * must return with an active transaction, or an import that saved anything reads as unsaved.
  * A deferred import (the submissions API) must never commit the caller's transaction at all.
  */
@@ -145,8 +145,27 @@ class BulkImporterTransactionDbTest extends IdentificationDbTestSupport {
         }
         // the task update belongs to the caller's transaction, not to a write outside it
         assertEquals(List.of(RESERVED), reloadTask(importId), "the reserved task, unchanged");
-        // the import's own rows were committed by storeNewEncounter, as before
+        // the import's own rows were committed by persistAndCommit
         assertEncountersSaved(encIds);
+    }
+
+    @Test void aSightingThatCannotBeSavedFailsTheImport() throws Exception {
+        Shepherd sh = open("import-unsaved-sighting");
+        try {
+            Map<String, Object> tooLong = row(sh, "a.jpg");
+            tooLong.remove("Encounter.mediaAsset0");
+            put(tooLong, sh, "Encounter.sightingID", "s".repeat(150)); // the column holds 100 characters
+            List<Map<String, Object> > rows = new ArrayList<Map<String, Object> >();
+            rows.add(tooLong);
+            BulkImporter imp = new BulkImporter(nextImportId(), rows, null, null, sh);
+            javax.servlet.ServletException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                javax.servlet.ServletException.class, imp::createImport);
+            // the first commit fails, which is the encounter's
+            assertTrue(ex.getMessage().contains("could not save"), ex.getMessage());
+            assertTrue(ex.getMessage().contains("maximum length of 100"), ex.getMessage());
+        } finally {
+            sh.rollbackAndClose();
+        }
     }
 
     @Test void anEncounterIdAlreadyInTheDatabaseIsRefused() throws Exception {

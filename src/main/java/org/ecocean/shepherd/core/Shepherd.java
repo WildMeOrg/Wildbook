@@ -3654,6 +3654,22 @@ public class Shepherd {
     }
 
     /**
+     * Persists the object and commits, or rolls back and throws. The storeNew* methods log a failed
+     * save and carry on; use this when the caller has to know the object was saved.
+     */
+    public void persistAndCommit(Object obj) {
+        beginDBTransaction();
+        try {
+            pm.makePersistent(obj);
+            pm.currentTransaction().commit();
+            ShepherdState.setShepherdState(action + "_" + shepherdID, "commit");
+        } catch (RuntimeException ex) {
+            rollbackDBTransaction();
+            throw ex;
+        }
+    }
+
+    /**
      * Since we call these together all over Wildbook
      */
     public void updateDBTransaction() {
