@@ -22,6 +22,14 @@ import java.io.PrintWriter;
 
 public class UserResetPassword extends HttpServlet {
     static final long LINK_LIFETIME_MILLIS = 24L * 60 * 60 * 1000;
+    // new at every start, so a restart also ends the links sent before it
+    private static final String SECRET = ServletUtilities.getSalt().toHex();
+
+    // depends on the stored password and salt; a reset replaces both, which ends earlier links
+    static String resetCode(User user, String time) {
+        return ServletUtilities.hashAndSaltPassword(SECRET + user.getUUID() + user.getPassword() +
+                time, user.getSalt());
+    }
 
     // the emailed link carries the time it was made; it stops working after a day
     static boolean linkStillValid(String time, long now) {
@@ -87,9 +95,7 @@ public class UserResetPassword extends HttpServlet {
                         // OK, now check OTP, time, and username hash for validity
                         String OTP = request.getParameter("OTP");
                         String time = request.getParameter("time");
-                        String matchingOtpString = myUser.getPassword() + time + myUser.getSalt();
-                        matchingOtpString = ServletUtilities.hashAndSaltPassword(matchingOtpString,
-                            myUser.getSalt());
+                        String matchingOtpString = resetCode(myUser, time);
                         // log it
                         // about to compare
                         // System.out.println("OTP is: "+OTP);
@@ -97,8 +103,10 @@ public class UserResetPassword extends HttpServlet {
                         if (matchingOtpString.equals(OTP) &&
                             linkStillValid(time, System.currentTimeMillis())) {
                             // set the new password
+                            String salt = ServletUtilities.getSalt().toHex();
                             myUser.setPassword(ServletUtilities.hashAndSaltPassword(password2,
-                                myUser.getSalt()));
+                                salt));
+                            myUser.setSalt(salt);
                             myShepherd.commitDBTransaction();
 
                             // output success statement

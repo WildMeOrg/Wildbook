@@ -78,6 +78,21 @@ class AccountChecksTest {
         assertFalse(UserResetPassword.linkStillValid(null, now));
     }
 
+    @Test void resetCodeNeedsMoreThanTheStoredValues() {
+        User user = new User("someone", "storedpassword", "00ff");
+        String code = UserResetPassword.resetCode(user, "123");
+        assertEquals(code, UserResetPassword.resetCode(user, "123"));
+        assertNotEquals(code, UserResetPassword.resetCode(user, "124"));
+        assertNotEquals(code,
+            ServletUtilities.hashAndSaltPassword("storedpassword12300ff", "00ff"));
+        assertNotEquals(code, ServletUtilities.hashAndSaltPassword(
+            user.getUUID() + "storedpassword123", "00ff"));
+        assertNotEquals(code, UserResetPassword.resetCode(
+            new User("other", "storedpassword", "00ff"), "123"), "belongs to one account");
+        user.setSalt("11ee");
+        assertNotEquals(code, UserResetPassword.resetCode(user, "123"), "a new salt changes the code");
+    }
+
     @Test void resetLinkUsesTheConfiguredServerUrl() {
         HttpServletRequest req = mock(HttpServletRequest.class);
         when(req.getScheme()).thenReturn("http");
