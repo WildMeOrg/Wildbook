@@ -1391,7 +1391,16 @@ public class EncounterQueryProcessor extends QueryProcessor {
                 (!request.getParameter("nameField").equals(""))) {
                 String nameString = request.getParameter("nameField").replaceAll("%20",
                     " ").toLowerCase().trim();
+                prettyPrint.append("Related fullName or emailAddress contains: \"" + nameString +
+                    "\"<br />");
+                // not a parameter, because some pages run this query from its string alone
+                // octal, because DataNucleus and RestServlet misread these even inside quotes
+                for (char c : "\\'\"%+()".toCharArray()) {
+                    nameString = nameString.replace(String.valueOf(c),
+                        String.format("\\%03o", (int)c));
+                }
                 String filterString = "" + "(" +
+                    "(photographerName.toLowerCase().indexOf('" + nameString + "') != -1) || " +
                     "(submitters.contains(submitter) && ((submitter.fullName.toLowerCase().indexOf('"
                     + nameString + "') != -1)||(submitter.emailAddress.toLowerCase().indexOf('" +
                     nameString + "') != -1))) || " +
@@ -1418,8 +1427,6 @@ public class EncounterQueryProcessor extends QueryProcessor {
                 if (filter.equals(SELECT_FROM_ORG_ECOCEAN_ENCOUNTER_WHERE)) {
                     filter += filterString;
                 } else { filter += (" && " + filterString); }
-                prettyPrint.append("Related fullName or emailAddress contains: \"" + nameString +
-                    "\"<br />");
             }
             // end name and email filter--------------------------------------------------------------------------------------
             // additional comments filter------------------------------------------
