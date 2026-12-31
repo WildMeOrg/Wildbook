@@ -1,3 +1,4 @@
+import MobilePackExport, { useMobilePackConfiguration } from "./MobilePackExport";
 import React from "react";
 import {
   Modal,
@@ -57,13 +58,7 @@ const downloadFunction = async (url, setLoading) => {
 };
 
 export default function ExportDialog({ open, setOpen, searchQueryId }) {
-  const [activeSection, setActiveSection] = useState("encounters");
-  const [includeLocale, setIncludeLocale] = useState(false);
-  const [timeline, setTimeline] = useState(false);
-  const [numberSessions, setNumberSessions] = useState(3);
-  const [includeQueryComments, setIncludeQueryComments] = useState(false);
-  const [includeIndividialId, setIncludeIndividialId] = useState(false);
-
+  // An ordinary download can finish after the modal closes. Keep its progress and errors.
   const [loadingStates, setLoadingStates] = useState({
     standardFormat: false,
     encounterAnnotation: false,
@@ -89,30 +84,61 @@ export default function ExportDialog({ open, setOpen, searchQueryId }) {
     }
   };
 
-  const scrollToSection = (sectionId) => {
-    setActiveSection(sectionId);
-    const element = document.getElementById(sectionId);
-    if (element) {
-      element.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  };
-
   return (
     <Modal
       show={open}
       onHide={() => setOpen(false)}
       size="xl"
       scrollable
-      mountOnEnter
-      unmountOnExit
+      contentClassName="h-100"
+      aria-labelledby="encounter-export-title"
     >
+      <ExportContents
+        key={searchQueryId}
+        searchQueryId={searchQueryId}
+        downloads={{ error, setError, handleDownload, loadingStates }}
+      />
+    </Modal>
+  );
+}
+
+function ExportContents({ searchQueryId, downloads }) {
+  const { error, setError, handleDownload, loadingStates } = downloads;
+  const [configuration, setConfiguration] = useMobilePackConfiguration();
+  const sections = [
+    ["encounters", "ENCOUNTER_RECORDS"],
+    ["gis", "GIS_DATA"],
+    ["markrecapture", "MARK_RECAPTURE_DATA"],
+  ];
+  if (configuration) sections.push(["mobile-packs", "MOBILE_PACKS"]);
+  const [selectedSection, setSelectedSection] = useState("encounters");
+  const activeSection =
+    selectedSection === "mobile-packs" && !configuration ? "encounters" : selectedSection;
+  const [includeLocale, setIncludeLocale] = useState(false);
+  const [timeline, setTimeline] = useState(false);
+  const [numberSessions, setNumberSessions] = useState(3);
+  const [includeQueryComments, setIncludeQueryComments] = useState(false);
+  const [includeIndividialId, setIncludeIndividialId] = useState(false);
+
+  const scrollToSection = (sectionId) => {
+    setSelectedSection(sectionId);
+    const element = document.getElementById(sectionId);
+    if (element) {
+      element.focus({ preventScroll: true });
+      const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      element.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth", block: "start" });
+    }
+  };
+
+  return (
+    <>
       <Modal.Header closeButton>
-        <Modal.Title>
+        <Modal.Title id="encounter-export-title">
           <FormattedMessage id="EXPORT_ENCOUNTER_RECORDS" />
         </Modal.Title>
       </Modal.Header>
 
-      <Modal.Body style={{ minHeight: "500px" }}>
+      <Modal.Body style={{ containerType: "size", scrollPaddingTop: "var(--bs-modal-padding)" }}>
         {error && (
           <Alert
             variant="danger"
@@ -125,42 +151,31 @@ export default function ExportDialog({ open, setOpen, searchQueryId }) {
         )}
 
         <Row className="g-4">
-          <Col xs={12} md={3}>
-            <Nav variant="pills" className="flex-md-column gap-2">
-              <Nav.Item>
-                <Nav.Link
-                  active={activeSection === "encounters"}
-                  onClick={() => scrollToSection("encounters")}
-                  style={{ cursor: "pointer" }}
-                >
-                  <FormattedMessage id="ENCOUNTER_RECORDS" />
-                </Nav.Link>
-              </Nav.Item>
-              <Nav.Item>
-                <Nav.Link
-                  active={activeSection === "gis"}
-                  onClick={() => scrollToSection("gis")}
-                  style={{ cursor: "pointer" }}
-                >
-                  <FormattedMessage id="GIS_DATA" />
-                </Nav.Link>
-              </Nav.Item>
-              <Nav.Item>
-                <Nav.Link
-                  active={activeSection === "markrecapture"}
-                  onClick={() => scrollToSection("markrecapture")}
-                  style={{ cursor: "pointer" }}
-                >
-                  <FormattedMessage id="MARK_RECAPTURE_DATA" />
-                </Nav.Link>
-              </Nav.Item>
+          <Col xs={12} lg={3}>
+            <Nav as="nav" variant="pills" aria-labelledby="encounter-export-title" className="flex-lg-column gap-2 sticky-lg-top">
+              {sections.map(([id, label]) => (
+                <Nav.Item key={id}>
+                  <Nav.Link
+                    active={activeSection === id}
+                    href={`#${id}`}
+                    aria-current={activeSection === id ? "location" : undefined}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      scrollToSection(id);
+                    }}
+                    className="text-break"
+                  >
+                    <FormattedMessage id={label} />
+                  </Nav.Link>
+                </Nav.Item>
+              ))}
             </Nav>
           </Col>
 
-          <Col xs={12} md={9}>
+          <Col xs={12} lg={9}>
             <Stack gap={4}>
-              <div id="encounters">
-                <h5 className="mb-3">
+              <section id="encounters" tabIndex={-1} aria-labelledby="encounters-heading">
+                <h5 id="encounters-heading" className="mb-3">
                   <FormattedMessage id="ENCOUNTER_RECORDS" />
                 </h5>
                 <Stack gap={3}>
@@ -323,10 +338,10 @@ export default function ExportDialog({ open, setOpen, searchQueryId }) {
                     </Card.Body>
                   </Card>
                 </Stack>
-              </div>
+              </section>
 
-              <div id="gis">
-                <h5 className="mb-3">
+              <section id="gis" tabIndex={-1} aria-labelledby="gis-heading">
+                <h5 id="gis-heading" className="mb-3">
                   <FormattedMessage id="GIS_DATA" />
                 </h5>
                 <Stack gap={3}>
@@ -413,10 +428,10 @@ export default function ExportDialog({ open, setOpen, searchQueryId }) {
                     </Card.Body>
                   </Card>
                 </Stack>
-              </div>
+              </section>
 
-              <div id="markrecapture">
-                <h5 className="mb-3">
+              <section id="markrecapture" tabIndex={-1} aria-labelledby="markrecapture-heading">
+                <h5 id="markrecapture-heading" className="mb-3">
                   <FormattedMessage id="MARK_RECAPTURE_DATA" />
                 </h5>
                 <Card className="shadow-sm">
@@ -479,11 +494,30 @@ export default function ExportDialog({ open, setOpen, searchQueryId }) {
                     </Stack>
                   </Card.Body>
                 </Card>
-              </div>
+              </section>
+
+              {configuration && (
+                // Leave room to align the last heading even when only a short setup notice is shown.
+                <section
+                  id="mobile-packs"
+                  tabIndex={-1}
+                  aria-labelledby="mobile-packs-heading"
+                  style={{ minHeight: "100cqh" }}
+                >
+                  <h5 id="mobile-packs-heading" className="mb-3">
+                    <FormattedMessage id="MOBILE_PACKS" />
+                  </h5>
+                  <MobilePackExport
+                    searchQueryId={searchQueryId}
+                    configuration={configuration}
+                    setConfiguration={setConfiguration}
+                  />
+                </section>
+              )}
             </Stack>
           </Col>
         </Row>
       </Modal.Body>
-    </Modal>
+    </>
   );
 }

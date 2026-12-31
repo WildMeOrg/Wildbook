@@ -77,6 +77,17 @@ public class IAJsonProperties extends JsonProperties {
         return hasIA(taxy);
     }
 
+    /** No default fallback: a mobile pack must name the exact feature class it exports. */
+    public org.ecocean.export.MobilePackConfiguration getMobilePackConfiguration(
+        Taxonomy taxonomy, String featureClass) {
+        Object configured = opt(taxonomyKey(taxonomy) + "._mobile_packs");
+        if (!(configured instanceof JSONObject))
+            throw new IllegalArgumentException("No mobile packs configured for this taxonomy");
+        JSONObject profile = ((JSONObject)configured).optJSONObject(featureClass);
+        if (profile == null) throw new IllegalArgumentException("No mobile pipeline for this feature class");
+        return new org.ecocean.export.MobilePackConfiguration(profile, featureClass);
+    }
+
     // Detection methods
     public static String detectionKey(Taxonomy taxy) {
         return taxonomyKey(taxy) + "._detect_conf";
