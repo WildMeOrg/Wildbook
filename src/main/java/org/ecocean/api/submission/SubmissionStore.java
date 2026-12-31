@@ -34,19 +34,7 @@ public class SubmissionStore {
             }
             // only an organization's service account may name a collector; nothing is stored otherwise
             if (normalized.has(SubmissionAttribution.FIELD)) SubmissionAttribution.serviceOrganization(sh, ownerId);
-            Query<?> count = sh.getPM().newQuery(Submission.class,
-                "context == :ctx && ownerId == :owner && (state == 'draft' || state == 'validated') && expiresAt > :now");
-            try {
-                count.setResult("count(this)");
-                Number n = (Number)count.execute(context, ownerId, System.currentTimeMillis());
-                if (n.longValue() >= 20) throw new SubmissionException(429, "LIMIT_EXCEEDED", "Maximum 20 active drafts per account");
-            } finally { count.closeAll(); }
-            Query<?> recent = sh.getPM().newQuery(Submission.class, "context == :ctx && ownerId == :owner && createdAt > :since");
-            try {
-                recent.setResult("count(this)");
-                if (((Number)recent.execute(context, ownerId, System.currentTimeMillis() - 24 * 60 * 60 * 1000)).longValue() >= 20)
-                    throw new SubmissionException(429, "LIMIT_EXCEEDED", "Maximum 20 new drafts per rolling 24 hours per account");
-            } finally { recent.closeAll(); }
+            checkQuota(sh, context, ownerId);
             long now = System.currentTimeMillis();
             Submission draft = new Submission(UUID.randomUUID().toString(), context, ownerId,
                 keyHash, hash, SubmissionJson.canonical(normalized), now, now + SubmissionPolicy.DRAFT_TTL_MILLIS);
@@ -55,6 +43,22 @@ public class SubmissionStore {
             commit(sh);
             return result;
         } finally { sh.rollbackAndClose(); }
+    }
+
+    protected static void checkQuota(Shepherd sh, String context, String ownerId) {
+        Query<?> count = sh.getPM().newQuery(Submission.class,
+            "context == :ctx && ownerId == :owner && (state == 'draft' || state == 'validated') && expiresAt > :now");
+        try {
+            count.setResult("count(this)");
+            Number n = (Number)count.execute(context, ownerId, System.currentTimeMillis());
+            if (n.longValue() >= 20) throw new SubmissionException(429, "LIMIT_EXCEEDED", "Maximum 20 active drafts per account");
+        } finally { count.closeAll(); }
+        Query<?> recent = sh.getPM().newQuery(Submission.class, "context == :ctx && ownerId == :owner && createdAt > :since");
+        try {
+            recent.setResult("count(this)");
+            if (((Number)recent.execute(context, ownerId, System.currentTimeMillis() - 24 * 60 * 60 * 1000)).longValue() >= 20)
+                throw new SubmissionException(429, "LIMIT_EXCEEDED", "Maximum 20 new drafts per rolling 24 hours per account");
+        } finally { recent.closeAll(); }
     }
 
     public JSONObject get(String context, String ownerId, String id, boolean admin, boolean rows) {
@@ -125,7 +129,10 @@ public class SubmissionStore {
             for (int i = 0; i < files.length(); i++) bytes += files.getJSONObject(i).getLong("sizeBytes");
             // The transaction lock reserves this draft's entire write slot before streaming.
             // A retry may reuse existing capacity; new content is checked against total below.
+            JSONObject mobile = MobileObservation.evidence(draft);
+            if (mobile != null) MobileObservation.check(MobileSite.config(), owner, mobile, sh);
             received = receiver.receive(SubmissionFiles.maxFileBytes(context));
+            if (mobile != null) MobileObservation.requirePhoto(mobile, received);
             for (int i = 0; i < files.length(); i++) {
                 JSONObject prior = files.getJSONObject(i);
                 if (!prior.getString("name").equalsIgnoreCase(received.getString("name"))) continue;
@@ -172,9 +179,13 @@ public class SubmissionStore {
     protected void commit(Shepherd sh) {
         if (!sh.commitDBTransactionWithStatus()) throw new SubmissionException(503, "CAPABILITY_UNAVAILABLE", "Commit outcome unavailable; retry using the original operation key or reconcile the draft");
     }
+    /** The administrator shortcut is intentionally confined to ordinary integrations. */
+    protected boolean visibleChannel(Submission draft, String ownerId) {
+        return MobileObservation.evidence(draft) == null;
+    }
     protected Submission owned(Shepherd sh, String context, String ownerId, String id, boolean admin) {
         Submission draft = find(sh, "id == :id", id);
-        if (draft == null || !context.equals(draft.getContext()) || (!admin && !ownerId.equals(draft.getOwnerId())))
+        if (draft == null || !visibleChannel(draft, ownerId) || !context.equals(draft.getContext()) || (!admin && !ownerId.equals(draft.getOwnerId())))
             throw new SubmissionException(404, "NOT_FOUND", "Submission not found");
         return draft;
     }

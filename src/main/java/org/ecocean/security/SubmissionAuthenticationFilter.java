@@ -14,6 +14,7 @@ import javax.servlet.http.HttpServletResponse;
 import org.apache.shiro.web.servlet.OncePerRequestFilter;
 import org.ecocean.User;
 import org.ecocean.api.auth.JwtService;
+import org.ecocean.api.submission.MobileSite;
 import org.ecocean.api.submission.SubmissionException;
 import org.ecocean.api.submission.SubmissionPolicy;
 import org.ecocean.shepherd.core.Shepherd;
@@ -25,7 +26,9 @@ public class SubmissionAuthenticationFilter extends OncePerRequestFilter {
     public static final class Actor {
         public final String id;
         public final boolean admin;
-        public Actor(String id, boolean admin) { this.id = id; this.admin = admin; }
+        public final JSONObject mobile;
+        public Actor(String id, boolean admin) { this.id = id; this.admin = admin; this.mobile = null; }
+        Actor(String id, JSONObject mobile) { this.id = id; this.admin = false; this.mobile = mobile; }
     }
     @Override protected void doFilterInternal(ServletRequest req, ServletResponse res, FilterChain chain)
         throws IOException, ServletException {
@@ -44,25 +47,7 @@ public class SubmissionAuthenticationFilter extends OncePerRequestFilter {
                 throw new SubmissionException(401, "AUTHENTICATION_REQUIRED", "Submission Bearer token required");
             JwtService jwt = jwtService();
             if (!jwt.canVerify()) throw new SubmissionException(503, "CAPABILITY_UNAVAILABLE", "Token verification unavailable");
-            Claims claims;
-            String id, context, scope;
-            try {
-                claims = jwt.verifySubmission(authorization.substring(7).trim()).getPayload();
-                id = claims.getSubject(); context = claims.get("context", String.class);
-                scope = claims.get("submissionScope", String.class);
-            } catch (JwtException | IllegalArgumentException ex) {
-                throw new SubmissionException(401, "AUTHENTICATION_REQUIRED", "Invalid token");
-            }
-            if (!"context0".equals(context) || !"context0".equals(requestContext(request)) || id == null)
-                throw new SubmissionException(401, "AUTHENTICATION_REQUIRED", "Token context or identity invalid");
-            if (!SubmissionPolicy.READ.equals(scope) && !SubmissionPolicy.WRITE.equals(scope))
-                throw new SubmissionException(403, "ACCESS_DENIED", "Submission capability required");
-            Actor actor = lookup(id);
-            if (actor == null) throw new SubmissionException(401, "AUTHENTICATION_REQUIRED", "Account unavailable");
-            if (!"GET".equals(method)) {
-                if (!SubmissionPolicy.WRITE.equals(scope)) throw new SubmissionException(403, "ACCESS_DENIED", "Write capability required");
-                admission(id);
-            }
+            Actor actor = authenticate(request, jwt, method, authorization.substring(7).trim());
             HttpServletRequestWrapper wrapped = new HttpServletRequestWrapper(request) {
                 @Override public Object getAttribute(String name) { return ACTOR.equals(name) ? actor : super.getAttribute(name); }
                 @Override public boolean isUserInRole(String role) { return "admin".equals(role) && actor.admin; }
@@ -77,6 +62,39 @@ public class SubmissionAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
         chain.doFilter(authenticated, response);
+    }
+    private Actor authenticate(HttpServletRequest request, JwtService jwt, String method, String bearer) {
+        if (MobileSite.API.equals(request.getServletPath())) {
+            MobileSite site = MobileSite.forRequest(request);
+            Claims mobile;
+            try {
+                mobile = jwt.verifyMobile(bearer, site.instance, site.installation).getPayload();
+            } catch (JwtException | IllegalArgumentException ex) {
+                throw new SubmissionException(401, "AUTHENTICATION_REQUIRED", "Invalid mobile token");
+            }
+            JSONObject account = site.account(mobile.getSubject(), "submit".equals(mobile.get("mobileScope")), !"GET".equals(method));
+            return new Actor(mobile.getSubject(), account);
+        }
+        Claims claims;
+        String id, context, scope;
+        try {
+            claims = jwt.verifySubmission(bearer).getPayload();
+            id = claims.getSubject(); context = claims.get("context", String.class);
+            scope = claims.get("submissionScope", String.class);
+        } catch (JwtException | IllegalArgumentException ex) {
+            throw new SubmissionException(401, "AUTHENTICATION_REQUIRED", "Invalid token");
+        }
+        if (!"context0".equals(context) || !"context0".equals(requestContext(request)) || id == null)
+            throw new SubmissionException(401, "AUTHENTICATION_REQUIRED", "Token context or identity invalid");
+        if (!SubmissionPolicy.READ.equals(scope) && !SubmissionPolicy.WRITE.equals(scope))
+            throw new SubmissionException(403, "ACCESS_DENIED", "Submission capability required");
+        Actor actor = lookup(id);
+        if (actor == null) throw new SubmissionException(401, "AUTHENTICATION_REQUIRED", "Account unavailable");
+        if (!"GET".equals(method)) {
+            if (!SubmissionPolicy.WRITE.equals(scope)) throw new SubmissionException(403, "ACCESS_DENIED", "Write capability required");
+            admission(id);
+        }
+        return actor;
     }
     protected JwtService jwtService() { return JwtService.fromConfig("context0"); }
     protected String requestContext(HttpServletRequest request) { return org.ecocean.servlet.ServletUtilities.getContext(request); }

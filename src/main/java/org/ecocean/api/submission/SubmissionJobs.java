@@ -29,6 +29,8 @@ public class SubmissionJobs extends SubmissionStore {
                 if (!hash.equals(draft.getCommitHash())) throw new SubmissionException(409, "IDEMPOTENCY_KEY_REUSED", "Commit key was used with different input");
                 return new JSONObject(draft.getAcceptedJson());
             }
+            if (MobileObservation.evidence(draft) != null)
+                throw new SubmissionException(503, "MOBILE_UNAVAILABLE", "Mobile import is disabled");
             if (!SubmissionPolicy.commitEnabled(context)) throw new SubmissionException(503, "CAPABILITY_UNAVAILABLE", "Commit is disabled");
             editable(draft); checkRevision(draft, revision);
             if (draft.getValidationJson() != null) {
@@ -159,7 +161,13 @@ public class SubmissionJobs extends SubmissionStore {
                         if (enc == null || !org.ecocean.security.Collaboration.canUserAccessEncounter(enc, user.getUsername(), sh)) { visible = false; break; }
                     }
                 }
-                if (visible) rows.put(row);
+                if (visible && MobileObservation.evidence(draft) != null) {
+                    // Allowlist the receipt. In particular, never return internal individual IDs.
+                    rows.put(new JSONObject().put("clientRowId", row.getString("clientRowId"))
+                        .put("encounterIds", row.getJSONArray("encounterIds"))
+                        .put("linked", row.getBoolean("linked")).put("stateAtImport", row.getString("stateAtImport"))
+                        .put("submitterAtImport", row.getString("submitterAtImport")));
+                } else if (visible) rows.put(row);
             }
             JSONObject result = new JSONObject().put("submissionId", id).put("state", draft.effectiveState()).put("rows", rows)
                 .put("indexing", new JSONObject().put("state", draft.getPhase()).put("message", "unknown means dispatched; completion is not acknowledged"))

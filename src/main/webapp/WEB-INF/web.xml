@@ -59,6 +59,8 @@
     </servlet>
     <servlet-mapping>
         <servlet-name>Submissions</servlet-name>
+        <url-pattern>/api/v3/mobile-submissions</url-pattern>
+        <url-pattern>/api/v3/mobile-submissions/*</url-pattern>
         <url-pattern>/api/v3/submissions</url-pattern>
         <url-pattern>/api/v3/submissions/*</url-pattern>
     </servlet-mapping>
@@ -132,6 +134,8 @@
 				/api/v3/organizations = authc
 				/api/v3/organizations/*/** = authc
 				/api/v3/service-keys/** = anon
+				/api/v3/mobile-submissions = submissionAuth
+				/api/v3/mobile-submissions/** = submissionAuth
 				/api/v3/submissions = submissionAuth
 				/api/v3/submissions/** = submissionAuth
 				/api/v3/can-user-access = authcBasicWildbook, roles[admin]

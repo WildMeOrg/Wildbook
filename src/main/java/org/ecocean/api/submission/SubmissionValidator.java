@@ -240,6 +240,10 @@ public class SubmissionValidator {
             .put("effectiveOwnerId", effectiveOwnerId).put("draftOwnerId", draft.getOwnerId())
             .put("processing", new JSONObject().put("mode", draft.getProcessingMode()));
         if (collector != null) report.put("effectiveOwner", collector);
+        if (MobileObservation.evidence(draft) != null && errors.isEmpty()) {
+            MobileDrafts.checkedRelease(draft, sh);
+            report.put("mobileDigest", draft.getCreateHash());
+        }
         return new Checked(report, errors.length() == 0 ? g : null);
     }
 
