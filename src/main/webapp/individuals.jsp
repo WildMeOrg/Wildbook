@@ -635,7 +635,11 @@ if (sharky.getNames() != null) {
         	if (projects!=null&&projects.size()>0) {
           		for(Project currentProject: projects){
             		String researchProjName = currentProject.getResearchProjectName();
-            		if (nameKey.contains(researchProjName) && !nameKey.contains("Merged")){
+            		// the project rows below are only shown to logged in users
+            		boolean hasProjectRow = (request.getUserPrincipal() != null)
+            			? nameKey.equals(indie.getProjectIdKey(currentProject))
+            			: (nameKey.contains(researchProjName) && !nameKey.contains("Merged"));
+            		if (hasProjectRow){
               			inProjectsAndWillGetDisplayedInSeparateSection = true;
               			continue;
             		}
@@ -673,21 +677,23 @@ if (sharky.getNames() != null) {
   List<Project> projects = myShepherd.getAllProjectsForMarkedIndividual(indie);
   if(projects!=null && projects.size()>0){
 	  
-  	int count=0;
     for(Project currentProject: projects){
-    	count++;
-    
       String researchProjId = currentProject.getProjectIdPrefix();
       String researchProjName = currentProject.getResearchProjectName();
-      String incrementalId = indie.getName(researchProjName);
-      if(incrementalId != null && researchProjName!=null && researchProjId !=null && request.getUserPrincipal()!=null){
+      if(researchProjName!=null && researchProjId !=null && request.getUserPrincipal()!=null){
+        // the project page finds the ID by the project prefix, so that is the key to save it under
+        String storedKey = indie.getProjectIdKey(currentProject);
+        String incrementalId = indie.getName(storedKey);
+        if(incrementalId == null) incrementalId = props.getProperty("noIdIn");
+        String prefixKey = StringEscapeUtils.escapeHtml4(researchProjId);
+        incrementalId = StringEscapeUtils.escapeHtml4(incrementalId);
         %>
-        <div class="namesection <%=researchProjName%>">
-	        <span class="nameKey" data-oldkey="<%=researchProjName%>"><em><%=researchProjName %></em></span>
-	        <input class="form-control name nameKey" name="nameKey" type="text" id="nameKey" value="<%= researchProjName%>" placeholder="<%= researchProjName%>" >
+        <div class="namesection">
+	        <span class="nameKey" data-oldkey="<%=StringEscapeUtils.escapeHtml4(storedKey)%>"><em><%=StringEscapeUtils.escapeHtml4(researchProjName)%></em></span>
+	        <input class="form-control name nameKey" name="nameKey" type="text" id="nameKey" value="<%=prefixKey%>" placeholder="<%=prefixKey%>" >
 	        <span id="nameColon">:</span>
 
-	        <span class="nameValue <%=researchProjName %>" data-oldvalue="<%=incrementalId%>"><%=incrementalId%></span>
+	        <span class="nameValue" data-oldvalue="<%=incrementalId%>"><%=incrementalId%></span>
 	        <input class="form-control name nameValue" name="nameValue" type="text" id="nameValue" value="<%=incrementalId%>" placeholder="<%=incrementalId %>" >
 	        <input class="btn btn-sm editFormBtn namebutton" type="submit" value="Update">
 
@@ -695,25 +701,6 @@ if (sharky.getNames() != null) {
 	        <span class="nameError">X</span>
 	        <input class="btn btn-sm editFormBtn deletename" type="submit" value="X">
 	      </div>
-
-        <%
-      }
-      else if(request.getUserPrincipal()!=null){
-        String noIdTxt = props.getProperty("noIdIn");
-        %>
-        <div class="namesection <%=researchProjName%>">
-          <span class="nameKey" data-oldkey="<%=researchProjName%>"><em><%=researchProjName%></em></span>
-          <input class="form-control name nameKey" name="nameKey" type="text" id="nameKey" value="<%= researchProjName%>" placeholder="<%= researchProjName%>" >
-          <span id="nameColon">:</span>
-
-          <span class="nameValue <%=researchProjName%>" data-oldvalue="<%=noIdTxt%>"><%=noIdTxt%></span>
-          <input class="form-control name nameValue" name="nameValue" type="text" id="nameValue" value="<%=noIdTxt%>" placeholder="<%=noIdTxt %>" >
-          <input class="btn btn-sm editFormBtn namebutton" type="submit" value="Update">
-
-          <span class="nameCheck">&check;</span>
-          <span class="nameError">X</span>
-          <input class="btn btn-sm editFormBtn deletename" type="submit" value="X">
-        </div>
 
         <%
       }
@@ -838,7 +825,7 @@ if (sharky.getNames() != null) {
           $(rememberMe).siblings(".nameKey").html(newKey);
           $(rememberMe).siblings(".nameKey").data("oldkey",newKey);
           $(rememberMe).siblings(".nameValue").html(newVal);
-          $(rememberMe).siblings(".nameKey").data("oldvalue",newvalue);
+          $(rememberMe).siblings(".nameValue").data("oldvalue",newVal);
         })
         .fail(function(response) {
           console.log("FAILED callback on individualSetName");

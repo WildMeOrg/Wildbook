@@ -437,6 +437,16 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         return rtn;
     }
 
+    /** Name key this individual's ID for the project is stored under: the project prefix, unless
+     *  the ID was only saved under the project name (individuals.jsp used to do that). */
+    public String getProjectIdKey(Project project) {
+        String prefix = project.getProjectIdPrefix();
+        String projectName = project.getResearchProjectName();
+
+        if ((getName(prefix) == null) && (getName(projectName) != null)) return projectName;
+        return prefix;
+    }
+
     public void addIncrementalProjectId(Project project) {
         if (project != null) {
             if (!hasNameKey(project.getProjectIdPrefix())) {
