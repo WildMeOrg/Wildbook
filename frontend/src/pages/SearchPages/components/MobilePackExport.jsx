@@ -379,6 +379,9 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
             <div className="font-monospace user-select-all">{job.packId}</div>
           </details>
           <FormattedMessage id="MOBILE_PACK_SKIPPED" values={{ count: job.skippedCount }} />
+          {job.pendingReviewCount > 0 && (
+            <div><FormattedMessage id="MOBILE_PACK_PENDING_REVIEW" values={{ count: job.pendingReviewCount }} /></div>
+          )}
         </Alert>
         <div className="d-flex flex-wrap gap-2">
           <Button variant="outline-primary" onClick={updateThisPack}>

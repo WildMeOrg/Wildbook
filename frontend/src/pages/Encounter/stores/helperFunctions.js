@@ -238,8 +238,11 @@ function expandOperations(operations) {
   return out;
 }
 
-async function setEncounterState(newState, encounterId) {
+async function setEncounterState(newState, encounterId, mobileReviewRevision) {
   const operations = [{ op: "replace", path: "state", value: newState }];
+  if (newState === "approved" && mobileReviewRevision) {
+    operations[0].mobileReviewRevision = mobileReviewRevision;
+  }
   try {
     await axios.patch(`/api/v3/encounters/${encounterId}`, operations);
   } catch (error) {

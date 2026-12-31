@@ -213,6 +213,7 @@ public class MobilePackExport extends ApiBase {
             }
             JSONObject status = new JSONObject().put("jobId", id).put("packId", job.getString("packId"))
                 .put("status", job.getString("status")).put("skippedCount", job.optInt("skippedCount"));
+            if (job.has("pendingReviewCount")) status.put("pendingReviewCount", job.getInt("pendingReviewCount"));
             if (job.has("message")) status.put("message", job.getString("message"));
             if (job.has("failedArtifact")) status.put("failedArtifact", job.getString("failedArtifact"));
             if (job.optBoolean("referencesChanged")) status.put("referencesChanged", true);

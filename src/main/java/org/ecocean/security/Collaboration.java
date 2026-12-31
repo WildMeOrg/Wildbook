@@ -592,9 +592,9 @@ public class Collaboration implements java.io.Serializable {
 
         if ((all == null) || (all.size() < 1)) return true;
         for (Encounter enc : all) {
-            if (canUserAccessEncounter(enc, request)) return true; // one is good enough (either owner or in collab or no security etc)
+            if (!enc.awaitingMobileReview() && canUserAccessEncounter(enc, request)) return true;
         }
-        return false;
+        return request != null && request.isUserInRole("admin");
     }
 
     // Check if User (via request) has edit access to every Encounter in this Individual
@@ -603,8 +603,9 @@ public class Collaboration implements java.io.Serializable {
         if (request.isUserInRole("admin")) return true;
         Vector<Encounter> all = mi.getEncounters();
         if ((all == null) || (all.size() < 1)) return false;
+        if (all.stream().allMatch(Encounter::awaitingMobileReview)) return false;
         for (Encounter enc : all) {
-            if (!canEditEncounter(enc, request)) return false; // one is good enough (either owner or in collab or no security etc)
+            if (!canEditEncounter(enc, request)) return false;
         }
         return true;
     }
@@ -616,7 +617,7 @@ public class Collaboration implements java.io.Serializable {
         Vector<Encounter> all = mi.getEncounters();
         if ((all == null) || (all.size() < 1)) return false;
         for (Encounter enc : all) {
-            if (canEditEncounter(enc, request)) return true; // one is good enough (either owner or in collab or no security etc)
+            if (!enc.awaitingMobileReview() && canEditEncounter(enc, request)) return true;
         }
         return false;
     }

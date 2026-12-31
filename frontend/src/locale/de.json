@@ -977,5 +977,6 @@
   "MOBILE_PACK_READY": "Paket bereit",
   "MOBILE_PACK_CODE": "Paketcode",
   "MOBILE_PACK_QR": "QR-Code des Pakets",
+  "MOBILE_PACK_PENDING_REVIEW": "{count, plural, one {# mobiler Eintrag} other {# mobile Einträge}} ohne Freigabe übersprungen.",
   "MOBILE_PACK_SKIPPED": "Übersprungene Datensätze ohne bekannte Identität oder kompatibles Embedding: {count}"
 }

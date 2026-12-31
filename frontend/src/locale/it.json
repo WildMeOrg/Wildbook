@@ -977,5 +977,6 @@
   "MOBILE_PACK_READY": "Pacchetto pronto",
   "MOBILE_PACK_CODE": "Codice del pacchetto",
   "MOBILE_PACK_QR": "Codice QR del pacchetto",
+  "MOBILE_PACK_PENDING_REVIEW": "{count, plural, one {Escluso # incontro mobile} other {Esclusi # incontri mobili}} in attesa di approvazione.",
   "MOBILE_PACK_SKIPPED": "Record ignorati senza identità nota o embedding compatibile: {count}"
 }

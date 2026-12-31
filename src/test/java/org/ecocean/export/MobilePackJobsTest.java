@@ -52,6 +52,9 @@ class MobilePackJobsTest {
         try (MockedConstruction<Shepherd> db = mockConstruction(Shepherd.class, (s, c) -> {
                 when(s.getUser("admin-login")).thenReturn(admin);
                 when(s.getPM()).thenReturn(pm);
+                org.ecocean.Encounter pending = new org.ecocean.Encounter(false);
+                pending.recordMobileOrigin("operator");
+                when(s.getEncounter("pending")).thenReturn(pending);
             });
             MockedStatic<CommonConfiguration> settings = mockStatic(CommonConfiguration.class);
             MockedConstruction<MobilePackPublisher> registry = mockConstruction(MobilePackPublisher.class,
@@ -80,6 +83,9 @@ class MobilePackJobsTest {
                 assertTrue(refused.getBoolean("referencesChanged"));
                 assertFalse(refused.has("archiveSha256"));
             }
+            assertThrows(IllegalArgumentException.class, () ->
+                MobilePackJobs.publishRelease("test", job, descriptor, archive, List.of("pending"), selected));
+            assertTrue(registry.constructed().isEmpty());
             when(query.executeWithArray(7)).thenReturn(List.<Object[]>of(new Object[] {7, null, null}));
             MobilePackJobs.publishRelease("test", job, descriptor, archive, List.of(), selected);
             verify(query, times(3)).closeAll();

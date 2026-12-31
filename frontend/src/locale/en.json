@@ -975,5 +975,6 @@
   "MOBILE_PACK_READY": "Pack ready",
   "MOBILE_PACK_CODE": "Pack code",
   "MOBILE_PACK_QR": "Pack QR code",
+  "MOBILE_PACK_PENDING_REVIEW": "Skipped {count, plural, one {# mobile encounter} other {# mobile encounters}} awaiting approval.",
   "MOBILE_PACK_SKIPPED": "Skipped records without a known identity or compatible embedding: {count}"
 }

@@ -977,5 +977,6 @@
   "MOBILE_PACK_READY": "Paquete listo",
   "MOBILE_PACK_CODE": "Código del paquete",
   "MOBILE_PACK_QR": "Código QR del paquete",
+  "MOBILE_PACK_PENDING_REVIEW": "{count, plural, one {Se omitió # encuentro móvil pendiente} other {Se omitieron # encuentros móviles pendientes}} de aprobación.",
   "MOBILE_PACK_SKIPPED": "Registros omitidos sin identidad conocida o embedding compatible: {count}"
 }

@@ -300,6 +300,14 @@ describe("expandOperations", () => {
 });
 
 describe("setEncounterState", () => {
+  test("binds mobile approval to the revision that the administrator saw", async () => {
+    axios.patch.mockResolvedValue({ status: 200 });
+    await setEncounterState("approved", "E-123", "revision");
+    expect(axios.patch).toHaveBeenCalledWith("/api/v3/encounters/E-123", [
+      { op: "replace", path: "state", value: "approved", mobileReviewRevision: "revision" },
+    ]);
+  });
+
   test("calls axios.patch with correct payload", async () => {
     axios.patch.mockResolvedValue({ status: 200 });
 

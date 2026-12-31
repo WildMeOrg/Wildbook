@@ -209,7 +209,7 @@ public final class MobilePackJobs {
                 throw new IllegalArgumentException("An Encounter Search is required");
             JSONObject sanitized = OpenSearch.querySanitize(OpenSearch.queryScrubStored(stored), owner, shepherd);
             List<Encounter> encounters = new ArrayList<>();
-            int[] stale = {0};
+            int[] stale = {0}, pendingReview = {0};
             OpenSearch search = new OpenSearch();
             try (OpenSearch.DocValuesSnapshot snapshot = search.openDocValuesSnapshot(List.of("encounter"), "5m")) {
                 snapshot.scanQuery("encounter", sanitized, Collections.emptyList(), 500, true, hits -> {
@@ -220,12 +220,16 @@ public final class MobilePackJobs {
                         // The index can lag deletions; a vanished record is counted, not fatal.
                         if (encounter == null) { stale[0]++; continue; }
                         if (!owner.isAdmin(shepherd) && !encounter.canUserAccess(owner, shepherd)) continue;
+                        if (encounter.awaitingMobileReview()) { pendingReview[0]++; continue; }
                         encounters.add(encounter); encounterIds.add(encounter.getCatalogNumber());
                         if (encounters.size() > MAX_ENCOUNTERS)
                             throw new IllegalArgumentException("Narrow the search to at most " + MAX_ENCOUNTERS + " encounters");
                     }
                 });
             }
+            job.put("pendingReviewCount", pendingReview[0]);
+            if (encounters.isEmpty() && pendingReview[0] > 0)
+                throw new IllegalArgumentException("The mobile encounters in this search need independent approval.");
             if (encounters.isEmpty()) throw new IllegalArgumentException("No accessible encounters match this search");
             Encounter first = encounters.get(0);
             String taxonomy = first.getTaxonomyString();
@@ -283,6 +287,8 @@ public final class MobilePackJobs {
             .put("embeddingModel", profile.model());
         if (job.has("expectedCode") || job.has("expectedRevision"))
             descriptor.put("expectedCode", job.getString("expectedCode")).put("expectedRevision", job.getLong("expectedRevision"));
+        // Save with the private publishing record. Only a confirmed ready job can authorize links.
+        job.put("mobileMembers", gallery.members());
         publishRelease(context, job, descriptor, archive, encounterIds, gallery.selectedAssets);
     }
 
@@ -294,8 +300,11 @@ public final class MobilePackJobs {
         try {
             User owner = recheck.getUser(job.getString("owner"));
             if (owner == null || !owner.isAdmin(recheck)) throw new IllegalArgumentException("Publication permission changed");
-            for (String encounterId : encounterIds)
-                if (recheck.getEncounter(encounterId) == null) throw new IllegalArgumentException("Search records changed; export again");
+            for (String encounterId : encounterIds) {
+                Encounter current = recheck.getEncounter(encounterId);
+                if (current == null || current.awaitingMobileReview())
+                    throw new IllegalArgumentException("Search records changed; export again");
+            }
             confirmedExporter(job, owner);
             if (!MobilePackPhoto.stillPublishable(recheck, selectedAssets)) {
                 job.put("referencesChanged", true);
@@ -328,6 +337,12 @@ public final class MobilePackJobs {
         private Set<Integer> selectedAssets = Collections.emptySet();
 
         Gallery(String instance) { this.instance = instance; }
+
+        JSONObject members() {
+            JSONObject members = new JSONObject();
+            for (String id : groups.keySet()) members.put(scopedIdentity(instance, id), id);
+            return members;
+        }
 
         void add(MarkedIndividual identity, Annotation annotation, float[] vector) {
             MobilePackArchive.Individual individual = groupIndividual(groups, instance, identity);
