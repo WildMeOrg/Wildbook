@@ -99,6 +99,9 @@ public class IndividualSetName extends HttpServlet {
                         mark.getNames().getValuesByKey(oldKey) != null &&
                         mark.getNames().getValuesByKey(oldKey).size() > 1) {
                         mark.getNames().removeValuesByKey(oldKey, oldValue);
+                        // names live in a separate MultiValue, so bump the version to reindex
+                        mark.refreshNamesCache();
+                        mark.setVersion();
                         myShepherd.updateDBTransaction();
                         System.out.println("Got both oldVal and oldKey! removed the value \"" +
                             oldValue + "\" from the names labeled \"" + oldKey +
@@ -107,6 +110,8 @@ public class IndividualSetName extends HttpServlet {
                             "\" from the names labeled \"" + oldKey + "\" on individual " + indID);
                     } else {
                         mark.getNames().removeKey(oldKey);
+                        mark.refreshNamesCache();
+                        mark.setVersion();
                         myShepherd.updateDBTransaction();
                         System.out.println("Only oldkey provided! removed the name labeled \"" +
                             oldKey + "\" on individual " + indID);

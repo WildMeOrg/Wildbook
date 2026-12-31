@@ -41,6 +41,43 @@ describe("usePostHeaderQuickSearch", () => {
     expect(result.current.loading).toBe(false);
   });
 
+  test("matches encounter alternate IDs below names", async () => {
+    axios.post.mockResolvedValue({ data: { hits: [] } });
+
+    renderHook(() => usePostHeaderQuickSearch(" PHS-12 "));
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+
+    const should = axios.post.mock.calls[0][1].query.bool.should;
+    const boostOf = (type, field) =>
+      should.find((clause) => clause[type]?.[field])?.[type][field].boost;
+
+    // the field is normalized like names, so exact and prefix use the lowercased value
+    expect(should).toContainEqual({
+      term: { encounterAlternateIds: { value: "phs-12", boost: 60 } },
+    });
+    expect(should).toContainEqual({
+      prefix: { encounterAlternateIds: { value: "phs-12", boost: 30 } },
+    });
+    expect(should).toContainEqual({
+      wildcard: {
+        encounterAlternateIds: {
+          value: "*PHS-12*",
+          case_insensitive: true,
+          boost: 3,
+        },
+      },
+    });
+    expect(boostOf("term", "encounterAlternateIds")).toBeLessThan(
+      boostOf("term", "names"),
+    );
+    expect(boostOf("wildcard", "encounterAlternateIds")).toBeGreaterThan(
+      boostOf("wildcard", "encounterIds"),
+    );
+  });
+
   test("handles API errors", async () => {
     axios.post.mockRejectedValue(new Error("API error"));
 

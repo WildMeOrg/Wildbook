@@ -44,6 +44,29 @@ class OpenSearchSanitizeDocTest {
         assertFalse(out.has("viewUsers"), "ACL field scrubbed");
     }
 
+    // encounterAlternateIds is search-only: it comes from every encounter, including ones the user
+    // can't see, so it's never returned, on any path
+    @Test void individualSession_dropsEncounterAlternateIds() throws Exception {
+        JSONObject doc = new JSONObject("{\"id\":\"i1\",\"names\":[\"Fluke\"],"
+            + "\"encounterAlternateIds\":[\"hidden-1\"],\"viewUsers\":[\"y\"]}");
+        Shepherd sh = mock(Shepherd.class);
+        User u = user(false);
+        when(u.isAdmin(sh)).thenReturn(false);
+        JSONObject out = OpenSearch.sanitizeDoc(doc, "individual", sh, u, false);
+        assertEquals("Fluke", out.getJSONArray("names").getString(0), "names kept");
+        assertFalse(out.has("encounterAlternateIds"), "encounter alternate IDs dropped");
+        assertFalse(out.has("viewUsers"), "ACL field scrubbed");
+    }
+
+    @Test void individualAdmin_dropsEncounterAlternateIds() throws Exception {
+        JSONObject doc = new JSONObject("{\"id\":\"i1\",\"encounterAlternateIds\":[\"a\"]}");
+        Shepherd sh = mock(Shepherd.class);
+        User u = user(true);
+        when(u.isAdmin(sh)).thenReturn(true);
+        assertFalse(OpenSearch.sanitizeDoc(doc, "individual", sh, u, false).has("encounterAlternateIds"));
+        assertFalse(OpenSearch.sanitizeDoc(doc, "individual", sh, u, true).has("encounterAlternateIds"));
+    }
+
     @Test void individualAdminToken_fullDocMinusAcl() throws Exception {
         JSONObject doc = new JSONObject("{\"id\":\"i1\",\"numberEncounters\":42,\"viewUsers\":[\"y\"]}");
         Shepherd sh = mock(Shepherd.class);
@@ -63,6 +86,7 @@ class OpenSearchSanitizeDocTest {
             + "\"numberEncounters\":5,\"encounterIds\":[\"e\"],\"users\":[\"u\"],\"numberOccurrences\":2,"
             + "\"cooccurrenceIndividualIds\":[\"c\"],\"cooccurrenceIndividualMap\":{},\"locationGeoPoints\":[{}],"
             + "\"numberMediaAssets\":3,\"socialUnits\":[{}],\"relationships\":[{}],"
+            + "\"encounterAlternateIds\":[\"a\"],"
             + "\"publiclyReadable\":false,\"submitterUserIds\":[\"s\"],\"viewUsers\":[\"v\"]}");
         Shepherd sh = mock(Shepherd.class);
         User u = user(false);
@@ -74,7 +98,7 @@ class OpenSearchSanitizeDocTest {
         for (String k : out.keySet()) assertTrue(keep.contains(k), "leaked non-allowlisted field: " + k);
         for (String dropped : new String[]{"numberEncounters","encounterIds","users","numberOccurrences",
             "cooccurrenceIndividualIds","cooccurrenceIndividualMap","locationGeoPoints","numberMediaAssets",
-            "socialUnits","relationships","publiclyReadable","submitterUserIds","viewUsers"}) {
+            "socialUnits","relationships","encounterAlternateIds","publiclyReadable","submitterUserIds","viewUsers"}) {
             assertFalse(out.has(dropped), "must drop " + dropped);
         }
     }
