@@ -277,9 +277,9 @@
   </tr>
 </table>
 
+        <% request.setAttribute("queryString", queryString); %>
         <jsp:include page="encounterMediaGallery.jsp" flush="true">
 					<jsp:param name="grid" value="true" />
-        	<jsp:param name="queryString" value="<%=queryString %>" />
         	<jsp:param name="order" value="annotations.size() descending" />
         	<jsp:param name="rangeStart" value="<%=startNum %>" />
         	<jsp:param name="rangeEnd" value="<%=endNum %>" />
