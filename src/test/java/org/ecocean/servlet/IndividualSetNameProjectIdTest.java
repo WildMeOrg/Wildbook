@@ -91,6 +91,14 @@ class IndividualSetNameProjectIdTest {
         assertEquals(100.0, project.getPercentWithIncrementalIds());
     }
 
+    @Test void correctingAnIdSavedUnderTheProjectNameReplacesIt()
+    throws Exception {
+        individual.addNameByKey(PROJECT_NAME, "OITT-0001");
+        updateProjectRow("OITT-0001", "TT-0001");
+        assertEquals("TT-0001", individual.getName(PREFIX));
+        assertFalse(individual.getNames().getKeys().contains(PROJECT_NAME));
+    }
+
     @Test void updateKeepsASecondIdSavedUnderTheProjectName()
     throws Exception {
         individual.addNameByKey(PROJECT_NAME, "TT-0001");
