@@ -12,6 +12,7 @@ const dialog = (open = true, searchQueryId = "saved-search") => (
   </IntlProvider>
 );
 const renderExport = () => render(dialog());
+const jobId = "01721c0b-d6f5-4df6-807d-407cd5fae464";
 const exporterEmail = "publisher+packs@example.org";
 const acknowledgement = (email = exporterEmail, limit = 6) =>
   screen.getByRole("checkbox", { name: messages.MOBILE_PACK_PUBLIC_CONFIRM.replace("{email}", email).replace("{limit}", limit) });
@@ -163,7 +164,7 @@ it("names bad fields while keeping valid choices and missing species help availa
 
 it("requires an explicit public-release acknowledgement and sends the saved search", async () => {
   global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
-    .mockImplementationOnce(() => response({ jobId: "job-one", packId: "pk-one" }));
+    .mockImplementationOnce(() => response({ jobId, packId: "pk-one" }, 202));
   renderExport();
   const button = await screen.findByRole("button", { name: messages.MOBILE_PACK_PUBLISH });
   expect(button.disabled).toBe(true);
@@ -225,6 +226,10 @@ it.each(["de", "en", "es", "fr", "it"])("includes the account email and photo li
   const translation = require(`../../locale/${locale}.json`);
   expect(translation.MOBILE_PACK_PUBLIC_CONFIRM).toContain("{email}");
   expect(translation.MOBILE_PACK_PUBLIC_CONFIRM).toContain("{limit}");
+  for (const id of ["SEARCH_REQUIRED", "REJECTED", "QUEUE_ERROR", "SUBMIT_UNKNOWN", "STATUS_ERROR", "JOB_FAILED"]) {
+    expect(translation[`MOBILE_PACK_${id}`]).toBeTruthy();
+  }
+  expect(translation.MOBILE_PACK_JOB_LINK).toContain("{id}");
 });
 
 it.each(["I agree.", "Publish {limit} photos.", "Publish photos and {email}."])("rejects stale consent text %s", async (text) => {
@@ -240,7 +245,7 @@ it.each(["", "ab", " abcd-2345 ", "pk-test", "pk-test_123"])(
   "resolves the site picker or prefix %s to the same update target", async (prefix) => {
     global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
       .mockImplementationOnce(() => response({ packs: [published] }))
-      .mockImplementationOnce(() => response({ jobId: "job-two", packId: published.packId }));
+      .mockImplementationOnce(() => response({ jobId, packId: published.packId }, 202));
     renderExport();
     await openLookup(prefix);
     const choice = await screen.findByRole("option", { name: /Local horses/ });
@@ -360,7 +365,7 @@ it("clears the acknowledgement if the admin changes the species or region", asyn
 
 it.each([403, 200])("stops polling on denial or a login redirect (%i)", async (status) => {
   global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
-    .mockImplementationOnce(() => response({ jobId: "job-one", packId: "pk-one" }))
+    .mockImplementationOnce(() => response({ jobId, packId: "pk-one" }, 202))
     .mockResolvedValueOnce({ status, ok: status === 200, redirected: status === 200,
       headers: { get: () => "text/html" } });
   renderExport();
@@ -392,8 +397,8 @@ it("hides cached admin diagnostics if permission is denied after opening Export"
 
 it("requires a fresh acknowledgement and removes a previous QR when the next attempt fails", async () => {
   global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
-    .mockImplementationOnce(() => response({ jobId: "job-one", packId: "pk-one" }))
-    .mockImplementationOnce(() => response({ jobId: "job-one", packId: "pk-one", status: "ready", skippedCount: 0,
+    .mockImplementationOnce(() => response({ jobId, packId: "pk-one" }, 202))
+    .mockImplementationOnce(() => response({ jobId, packId: "pk-one", status: "ready", skippedCount: 0,
       publication: { revision: 2, code: "ABCD2345", url: "/test", qrUrl: "/test-qr" } }))
     .mockImplementationOnce(() => response({ enabled: true, profiles: [], unavailableProfiles: [incomplete] }, 422));
   renderExport();
@@ -422,8 +427,8 @@ it.each([
   [{ referencesChanged: true }, messages.MOBILE_PACK_REFERENCES_CHANGED],
 ])("displays the %j error without a QR code or private details", async (failure, message) => {
   global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
-    .mockImplementationOnce(() => response({ jobId: "job-one", packId: "pk-one" }))
-    .mockImplementationOnce(() => response({ jobId: "job-one", status: "failed",
+    .mockImplementationOnce(() => response({ jobId, packId: "pk-one" }, 202))
+    .mockImplementationOnce(() => response({ jobId, packId: "pk-one", status: "failed",
       ...failure, message: "private detail" }));
   renderExport();
   await publish();
@@ -434,8 +439,8 @@ it.each([
 
 it("links the exporter to each animal needing a reference before retrying", async () => {
   global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
-    .mockImplementationOnce(() => response({ jobId: "job-one", packId: "pk-one" }))
-    .mockImplementationOnce(() => response({ jobId: "job-one", status: "failed",
+    .mockImplementationOnce(() => response({ jobId, packId: "pk-one" }, 202))
+    .mockImplementationOnce(() => response({ jobId, packId: "pk-one", status: "failed",
       missingReferences: [
         { individualId: "A&#1", displayName: "Pinchy" },
         { individualId: "B", displayName: "B" },
@@ -455,4 +460,91 @@ it("contains a rejected configuration request", async () => {
   renderExport();
   await waitFor(() => expect(global.fetch).toHaveBeenCalled());
   expectNoPackSection();
+});
+
+it("won’t submit before the search has an ID", async () => {
+  global.fetch = jest.fn(() => response(configuration));
+  render(dialog(true, ""));
+  expect(await screen.findByText(messages.MOBILE_PACK_SEARCH_REQUIRED)).toBeVisible();
+  expect(screen.getByRole("button", { name: messages.MOBILE_PACK_PUBLISH })).toBeDisabled();
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+});
+
+it.each([400, 413, 503])("identifies a rejected submission (HTTP %s)", async (http) => {
+  global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
+    .mockImplementationOnce(() => response({ error: "queueUnavailable", message: "private detail" }, http));
+  renderExport();
+  await publish();
+  const msg = http === 503 ? messages.MOBILE_PACK_QUEUE_ERROR : messages.MOBILE_PACK_REJECTED;
+  expect(await screen.findByText(msg)).toHaveTextContent(`HTTP ${http}`);
+  expect(acknowledgement()).toBeEnabled();
+  expect(acknowledgement()).not.toBeChecked();
+  expect(screen.queryByText("private detail")).toBeNull();
+});
+
+it("does not mistake a failed refresh after consent rejection for a lost submission", async () => {
+  global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
+    .mockImplementationOnce(() => response({ error: "confirmReferenceLimit" }, 409))
+    .mockRejectedValueOnce(new Error("private detail"));
+  renderExport();
+  await publish();
+  expect(await screen.findByText(messages.MOBILE_PACK_REJECTED)).toHaveTextContent("HTTP 409");
+  expect(acknowledgement()).not.toBeChecked();
+  expect(screen.queryByText("private detail")).toBeNull();
+});
+
+it.each([
+  ["lost connection", () => Promise.reject(new Error("private detail"))],
+  ["unknown server failure", () => response({ message: "private detail" }, 500)],
+  ["proxy response", () => Promise.resolve({ status: 503, json: async () => { throw new Error("private detail"); } })],
+  ["missing job ID", () => response({ packId: "pk-one" }, 202)],
+  ["invalid job ID", () => response({ jobId: "private detail", packId: "pk-one" }, 202)],
+  ["invalid pack ID", () => response({ jobId, packId: 1234 }, 202)],
+])("blocks a duplicate request after %s", async (_, submit) => {
+  global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
+    .mockImplementationOnce(submit);
+  renderExport();
+  await publish();
+  expect(await screen.findByText(messages.MOBILE_PACK_SUBMIT_UNKNOWN)).toBeVisible();
+  expect(screen.queryByText("private detail")).toBeNull();
+  expect(acknowledgement()).toBeDisabled();
+  expect(screen.getByRole("combobox")).toBeDisabled();
+  expect(screen.getByRole("radio", { name: messages.MOBILE_PACK_EXISTING })).toBeDisabled();
+  const button = screen.getByRole("button", { name: messages.MOBILE_PACK_PUBLISH });
+  expect(button).toBeDisabled();
+  fireEvent.click(button);
+  expect(global.fetch).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ["missing job", () => response({}, 404)],
+  ["server error", () => response({}, 500)],
+  ["lost connection", () => Promise.reject(new Error("private detail"))],
+  ["wrong job", () => response({ jobId: "wrong", packId: "pk-one", status: "failed" })],
+  ["incomplete result", () => response({ jobId, packId: "pk-one", status: "ready" })],
+])("retries only the original job’s status after %s", async (_, poll) => {
+  jest.useFakeTimers();
+  try {
+    global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
+      .mockImplementationOnce(() => response({ jobId, packId: "pk-one" }, 202))
+      .mockImplementationOnce(poll)
+      .mockImplementationOnce(() => response({ jobId, packId: "pk-one", status: "ready", skippedCount: 0,
+        publication: { revision: 1, code: "ABCD2345", url: "/test", qrUrl: "/test-qr" } }));
+    renderExport();
+    await publish();
+    await act(async () => {});
+    await act(async () => { jest.advanceTimersByTime(1000); });
+    expect(screen.getByText(messages.MOBILE_PACK_STATUS_ERROR)).toBeVisible();
+    const url = `/api/v3/mobile-packs?jobId=${jobId}`;
+    expect(screen.getByRole("link", { name: messages.MOBILE_PACK_JOB_LINK.replace("{id}", jobId) }))
+      .toHaveAttribute("href", url);
+    expect(screen.getByRole("button", { name: messages.MOBILE_PACK_PUBLISH })).toBeDisabled();
+    await act(async () => { jest.advanceTimersByTime(3000); });
+    expect(screen.queryByText(messages.MOBILE_PACK_STATUS_ERROR)).toBeNull();
+    expect(screen.getByRole("img", { name: messages.MOBILE_PACK_QR })).toBeVisible();
+    expect(global.fetch.mock.calls.slice(2).map(([endpoint]) => endpoint)).toEqual([url, url]);
+    expect(global.fetch.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
+  } finally {
+    jest.useRealTimers();
+  }
 });

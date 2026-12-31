@@ -30,6 +30,10 @@ const request = (body, signal) => fetch("/api/v3/mobile-packs", {
   signal,
 });
 
+const jobUrl = (id) => `/api/v3/mobile-packs?jobId=${encodeURIComponent(id)}`;
+const validJobId = (id) => typeof id === "string" &&
+  /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id);
+
 const compatible = (profile, pack) =>
   profile?.species === pack.species && profile?.featureClass === pack.featureClass;
 
@@ -193,31 +197,58 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
   const [consent, setConsent] = useState(null);
   const [job, setJob] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(null);
+  const jobId = job?.jobId, packId = job?.packId;
+  const pending = Boolean(jobId && !["ready", "failed"].includes(job.status));
   useEffect(() => {
-    if (!job?.jobId || ["ready", "failed"].includes(job.status)) return;
-    let stopped = false;
+    if (!pending) return;
     let timer;
+    let retry = 3000;
     const controller = new AbortController();
     const poll = async () => {
+      let http;
       try {
-        const response = await fetch(`/api/v3/mobile-packs?jobId=${encodeURIComponent(job.jobId)}`, { signal: controller.signal });
+        const response = await fetch(jobUrl(jobId), { signal: controller.signal, cache: "no-store" });
+        if (controller.signal.aborted) return;
         if (accessDenied(response)) {
-          if (!stopped) { setJob(null); setConfiguration(null); }
+          setJob(null);
+          setConfiguration(null);
           return;
         }
+        http = response.status;
         if (!response.ok) throw new Error("status unavailable");
         const status = await response.json();
-        if (!stopped) { setJob(status); setError(""); }
+        if (controller.signal.aborted) return;
+        if (status?.jobId !== jobId || status.packId !== packId ||
+          !["queued", "building", "publishing", "ready", "failed"].includes(status.status) ||
+          (status.status === "ready" && !status.publication?.code)) throw new Error("invalid job status");
+        setJob(status);
+        setError(null);
+        if (["ready", "failed"].includes(status.status)) return;
+        retry = 3000;
+        timer = setTimeout(poll, 3000);
       } catch {
-        if (!stopped) setError("MOBILE_PACK_ERROR");
+        if (controller.signal.aborted) return;
+        // The submission succeeded. Only retry the read, keeping the original job and pack IDs.
+        setError({ id: "MOBILE_PACK_STATUS_ERROR", http });
+        timer = setTimeout(poll, retry);
+        retry = Math.min(30000, 2 * retry);
       }
-      if (!stopped) timer = setTimeout(poll, 3000);
     };
     timer = setTimeout(poll, 1000);
-    return () => { stopped = true; clearTimeout(timer); controller.abort(); };
-  }, [job?.jobId, job?.status, setConfiguration]);
-  const notice = error && <Alert variant="danger" className="mt-2"><FormattedMessage id={error} /></Alert>;
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [jobId, packId, pending, setConfiguration]);
+  const notice = error && (
+    <Alert variant={pending ? "warning" : "danger"} className="mt-2 text-break">
+      <FormattedMessage id={error.id} />
+      {error.http > 0 && <span className="ms-1 text-nowrap">(HTTP {error.http})</span>}
+      {pending && (
+        <a className="alert-link d-block mt-2" href={jobUrl(jobId)} target="_blank" rel="noreferrer">
+          <FormattedMessage id="MOBILE_PACK_JOB_LINK" values={{ id: jobId }} />
+        </a>
+      )}
+    </Alert>
+  );
   if (!configuration.enabled || !configuration.profiles?.length) {
     return <Card className="shadow-sm text-break"><Card.Body>
       {notice}
@@ -227,7 +258,7 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
           <ul className="mt-2 mb-0">
             {configuration.setupIssues.map((setting) => (
               <li key={setting}>
-                <FormattedMessage id={setupMessages[setting] || "MOBILE_PACK_ERROR"} values={{ setting }} />
+                <FormattedMessage id={setupMessages[setting] || "MOBILE_PACK_UNAVAILABLE"} values={{ setting }} />
               </li>
             ))}
           </ul>
@@ -242,7 +273,8 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
     </Card.Body></Card>;
   }
   const failureMessage = job?.referencesChanged ? "MOBILE_PACK_REFERENCES_CHANGED" : artifactMessages[job?.failedArtifact];
-  const publishing = busy || Boolean(job && !["ready", "failed"].includes(job.status));
+  const locked = busy || pending || error?.id === "MOBILE_PACK_SUBMIT_UNKNOWN";
+  const hasSearch = typeof searchQueryId === "string" && searchQueryId.trim() && searchQueryId.length <= 100;
   const email = configuration.exporterEmail;
   const limit = configuration.maxReferencePhotos;
   const confirmation = email && Number.isSafeInteger(limit) && limit > 0
@@ -257,7 +289,7 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
     setProfileIndex(index);
     setConsent(null);
     setJob(null);
-    setError("");
+    setError(null);
   };
   const selectPack = (pack) => {
     setTarget(pack);
@@ -269,11 +301,12 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
     setUpdating(update);
     selectPack(null);
   };
-  const readyToPublish = !publishing && confirmed && displayName.trim() && profile &&
+  const readyToPublish = !locked && hasSearch && confirmed && displayName.trim() && profile &&
     (!updating || (target && compatible(profile, target)));
   const publish = async () => {
     if (!readyToPublish) return;
-    setBusy(true); setError(""); setJob(null); setConsent(null);
+    setBusy(true); setError(null); setJob(null); setConsent(null);
+    let http, failure = "MOBILE_PACK_SUBMIT_UNKNOWN";
     try {
       const response = await request({
         searchQueryId, displayName, taxonomy: profile.taxonomy, featureClass: profile.featureClass, confirmPublic: confirmed,
@@ -284,29 +317,42 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
         setConfiguration(null);
         return;
       }
-      if ([409, 422, 503].includes(response.status)) {
+      http = response.status;
+      if ([400, 413].includes(http)) {
+        setError({ id: "MOBILE_PACK_REJECTED", http });
+        return;
+      }
+      if ([409, 422, 503].includes(http)) {
         let updated = await response.json();
-        if (["confirmExporterEmail", "confirmReferenceLimit"].includes(updated.error)) {
+        if (http === 503 && updated?.error === "queueUnavailable") {
+          setError({ id: "MOBILE_PACK_QUEUE_ERROR", http });
+          return;
+        }
+        if (http === 409 && ["confirmExporterEmail", "confirmReferenceLimit"].includes(updated?.error)) {
+          failure = "MOBILE_PACK_REJECTED";
           // Only the signed-in admin's settings response contains the current address.
           const settings = await fetch("/api/v3/mobile-packs", { cache: "no-store" });
           if (accessDenied(settings)) { setConfiguration(null); return; }
           if (!settings.ok) throw new Error("settings unavailable");
           updated = await settings.json();
-        } else if (updated.enabled) {
+        } else if (updated?.enabled) {
           updated = { ...updated, exporterEmail: email };
         }
-        if (typeof updated.enabled === "boolean") {
+        if (typeof updated?.enabled === "boolean") {
           setTarget(null);
           chooseProfile("");
           setConfiguration(updated);
-          setError("MOBILE_PACK_CHANGED");
+          setError({ id: "MOBILE_PACK_CHANGED" });
           return;
         }
       }
-      if (!response.ok) throw new Error("publication failed");
+      if (http !== 202) throw new Error("no publication receipt");
       const result = await response.json();
-      setJob({ ...result, status: "queued" });
-    } catch { setError("MOBILE_PACK_ERROR"); }
+      if (!validJobId(result?.jobId) || typeof result.packId !== "string" ||
+        !/^pk-[a-zA-Z0-9_-]{1,37}$/.test(result.packId) || (updating && result.packId !== target.packId))
+        throw new Error("invalid publication receipt");
+      setJob({ jobId: result.jobId, packId: result.packId, status: "queued" });
+    } catch { setError({ id: failure, http }); }
     finally { setBusy(false); }
   };
 
@@ -349,7 +395,7 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
   const noProfile = target && !configuration.profiles.some((choice) => compatible(choice, target));
   return (
     <Card className="shadow-sm"><Card.Body>
-      <fieldset disabled={publishing} className="mb-3">
+      <fieldset disabled={locked} className="mb-3">
         <legend className="h6 mb-2"><FormattedMessage id="MOBILE_PACK_TITLE" /></legend>
         <Form.Check inline type="radio" name="mobile-pack-mode" id="mobile-pack-new"
           checked={!updating} onChange={() => changeMode(false)}
@@ -359,7 +405,7 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
           label={intl.formatMessage({ id: "MOBILE_PACK_EXISTING" })} />
       </fieldset>
       {updating && (
-        <PackLookup target={target} onSelect={selectPack} setConfiguration={setConfiguration} disabled={publishing} />
+        <PackLookup target={target} onSelect={selectPack} setConfiguration={setConfiguration} disabled={locked} />
       )}
       {noProfile && (
         <Alert variant="warning" className="text-break">
@@ -370,12 +416,12 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
         <>
           <Form.Group controlId="mobile-pack-name" className="mb-3">
             <Form.Label><FormattedMessage id="MOBILE_PACK_NAME" /></Form.Label>
-            <Form.Control value={displayName} maxLength={200} disabled={publishing}
+            <Form.Control value={displayName} maxLength={200} disabled={locked}
               onChange={(event) => setDisplayName(event.target.value)} />
           </Form.Group>
           <Form.Group controlId="mobile-pack-profile" className="mb-3">
             <Form.Label><FormattedMessage id="MOBILE_PACK_PIPELINE" /></Form.Label>
-            <Form.Select className="text-truncate" title={profile?.label} value={profileIndex} disabled={publishing}
+            <Form.Select className="text-truncate" title={profile?.label} value={profileIndex} disabled={locked}
               onChange={(event) => chooseProfile(event.target.value)}>
               <option value="">{intl.formatMessage({ id: "MOBILE_PACK_SELECT" })}</option>
               {configuration.profiles.map((choice, index) =>
@@ -386,17 +432,19 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
             {profile && <div className="d-lg-none text-break mt-1">{profile.label}</div>}
             <ProfileHelp configuration={configuration} />
           </Form.Group>
-          {canConfirm ? (
+          {!hasSearch ? (
+            <Alert variant="warning"><FormattedMessage id="MOBILE_PACK_SEARCH_REQUIRED" /></Alert>
+          ) : canConfirm ? (
             <Form.Check id="mobile-pack-confirm" className="mb-3 text-break" checked={confirmed}
               onChange={(event) => setConsent(event.target.checked ? { email, limit } : null)}
-              disabled={publishing} label={confirmation} />
+              disabled={locked} label={confirmation} />
           ) : (
             <Alert variant="warning">
               <FormattedMessage id={email ? "MOBILE_PACK_RELOAD_CONSENT" : "MOBILE_PACK_EMAIL_REQUIRED"} />
             </Alert>
           )}
           <Button onClick={publish} disabled={!readyToPublish}>
-            {publishing && <Spinner size="sm" className="me-2" />}
+            {(busy || pending) && <Spinner size="sm" className="me-2" />}
             <FormattedMessage id={updating ? "MOBILE_PACK_UPDATE" : "MOBILE_PACK_PUBLISH"} />
           </Button>
         </>
@@ -423,7 +471,7 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
           </>
         ) : failureMessage
           ? <FormattedMessage id={failureMessage} />
-          : job.message || <FormattedMessage id="MOBILE_PACK_ERROR" />}
+          : job.message || <FormattedMessage id="MOBILE_PACK_JOB_FAILED" />}
       </Alert>}
     </Card.Body></Card>
   );

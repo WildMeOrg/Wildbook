@@ -87,7 +87,7 @@ public final class MobilePackJobs {
                     if ("queued".equals(pending.optString("status"))) {
                         queue.publish(id);
                     } else if (java.util.Arrays.asList("building", "publishing").contains(pending.optString("status"))) {
-                        pending.put("status", "failed").put("message", "Server restarted during export; start a new export to retry");
+                        pending.put("status", "failed").put("message", "Server restarted during export. Check the current release before submitting again.");
                         save(context, id, pending);
                     }
                 } catch (Exception ex) {
@@ -111,8 +111,7 @@ public final class MobilePackJobs {
         if (queue == null) throw new IOException("Mobile pack publishing is not configured");
         String id = UUID.randomUUID().toString();
         request.put("jobId", id).put("status", "queued").put("createdAt", java.time.Instant.now().toString());
-        save(context, id, request);
-        queue.publish(id);
+        save(context, id, request, queue);
         return id;
     }
 
@@ -122,17 +121,43 @@ public final class MobilePackJobs {
     }
 
     private static void save(String context, String id, JSONObject job) throws IOException {
-        Path temporary = Files.createTempFile(root(context), "job-", ".tmp");
+        save(context, id, job, null);
+    }
+
+    private static void save(String context, String id, JSONObject job, Queue queue) throws IOException {
+        Path temporary = null;
+        String stage = "writing job record";
         try {
+            Path directory = root(context);
+            temporary = Files.createTempFile(directory, "job-", ".tmp");
             Files.writeString(temporary, job.toString());
-            Files.move(temporary, root(context).resolve(id + ".json"), StandardCopyOption.REPLACE_EXISTING,
+            // Startup requeues *.json records. Only make a new record visible after handoff succeeds.
+            if (queue != null) {
+                stage = "sending job to file queue";
+                queue.publish(id);
+                stage = "committing job record";
+            }
+            Files.move(temporary, directory.resolve(id + ".json"), StandardCopyOption.REPLACE_EXISTING,
                 StandardCopyOption.ATOMIC_MOVE);
-        } finally { Files.deleteIfExists(temporary); }
+        } catch (IOException | RuntimeException ex) {
+            if (queue != null) System.err.println("Mobile pack job " + id + " failed while " + stage +
+                " (" + ex.getClass().getSimpleName() + ")");
+            if (temporary != null) {
+                try { Files.deleteIfExists(temporary); }
+                catch (IOException cleanup) { ex.addSuppressed(cleanup); }
+            }
+            throw ex;
+        }
     }
 
     private static void run(String context, String id) throws IOException {
-        JSONObject job = read(context, id);
-        if (java.util.Arrays.asList("ready", "failed").contains(job.optString("status"))) return;
+        JSONObject job;
+        // An eager consumer must wait for submit() to promote the job file.
+        synchronized (MobilePackJobs.class) {
+            try { job = read(context, id); }
+            catch (NoSuchFileException missing) { return; } // Handoff without a committed job.
+        }
+        if (!"queued".equals(job.optString("status"))) return;
         Path work = null;
         try {
             work = Files.createTempDirectory(root(context), "build-");
@@ -142,7 +167,7 @@ public final class MobilePackJobs {
         } catch (Exception ex) {
             // No artifact URLs, tokens, or sensitive search filters in public status/errors.
             job.put("status", "failed").put("message", ex instanceof IllegalArgumentException ?
-                ex.getMessage() : "Pack export failed; check server configuration and retry the export");
+                ex.getMessage() : "Pack export failed. Check the current release and the server logs before submitting again.");
             if (ex instanceof MobilePackArtifacts.ArtifactFailure) {
                 MobilePackArtifacts.ArtifactFailure failure = (MobilePackArtifacts.ArtifactFailure)ex;
                 job.put("failedArtifact", failure.artifact);

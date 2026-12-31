@@ -183,7 +183,25 @@ Include all encounters you want to keep in the search. Choose **Update a publish
 
 Deploy the pack service with authenticated `POST /api/v1/publications/lookup` and `POST /api/v1/publications/update` before deploying this Wildbook UI and servlet together. Both calls use the existing publisher token on the server. An absent endpoint, expired login or unmatched code never turns an update into a new pack. The registry checks the selected release again before upload. If another administrator has changed it, find it again and review the current version before retrying.
 
-The file queue is at-most-once. Startup republishes queued jobs and marks previously building/publishing jobs failed with a retry instruction. A new export gets a new immutable version; a lost completion acknowledgement may already have published the previous release, so inspect the code before retrying. Competing exports can return a conflict instead of overwriting a newer release.
+A new export gets a new immutable version. To make a job recoverable on restart, Wildbook writes a private temporary record, sends the job ID to the file queue, then atomically renames the record. The worker waits for that handoff. Startup resumes committed, queued jobs and marks interrupted builds and uploads as failed. Competing exports can return a conflict instead of overwriting a newer release.
+
+### Before upgrading a publisher
+
+Earlier versions wrote the `queued` record before handing it to the file queue. A failed submission could therefore leave a job that publishes on restart. Before restarting Tomcat, review pending jobs in `mobilePackWorkDir` with the publishing administrator. A queued record alone cannot distinguish a failed handoff from an intended export. With Tomcat stopped, move any unconfirmed records out of that directory to private storage for review. Keep confirmed jobs in place. Leftover `job-*.tmp` files are private and cannot be replayed. Apply the job retention policy to them while the publisher is stopped.
+
+### Recover an export after an error
+
+Older dialogs show “Publication or status lookup failed” for several different problems. Check the original request in the browser’s Network tab or the Wildbook access log. Don’t resubmit just to capture a request. Keep request bodies, account addresses, job files and tokens private.
+
+| Result | Next step |
+| --- | --- |
+| Publish POST returns 400 or 413 | Check the saved search and pack details. Run Encounter Search again if the search ID is missing. |
+| POST returns 409 with `confirmExporterEmail` or `confirmReferenceLimit` | The submission was rejected before queueing. Reload the page and verify the checkbox shows the account email and current photo limit. |
+| POST returns 503 with `queueUnavailable` | Ask an operator to check disk space, Tomcat’s access to `mobilePackWorkDir` and the file queue, and the queue startup log. |
+| POST returns 202 but a status GET fails | Keep the dialog open. It retries only the status read and links to the original job. Sign in as the same administrator. A persistent 404 can mean the job directory was lost or the request reached a different node. |
+| No reliable POST response, or an upload lost its acknowledgement | Check the current packs in the update picker and have an operator check job records in `mobilePackWorkDir` by time and state before resubmitting or restarting Tomcat. A queued job may still run. An existing code may already point to the new release. |
+
+The dialog disables publication if the outcome of a submission is unknown. Closing the dialog clears this safeguard. Reopen it to inspect existing packs, without publishing. A new submission always creates a new job.
 
 ## API
 

@@ -225,7 +225,12 @@ class MobilePackExportTest {
             verify(response, times(2)).setStatus(409);
             jobs.verify(() -> MobilePackJobs.submit(anyString(), any()), never());
             out.getBuffer().setLength(0);
-            body.put("confirmedExporterEmail", email);
+            body.put("searchQueryId", " ");
+            when(in.readNBytes(4097)).thenReturn(body.toString().getBytes(StandardCharsets.UTF_8));
+            new MobilePackExport().doPost(request, response);
+            verify(response).sendError(400);
+            jobs.verify(() -> MobilePackJobs.submit(anyString(), any()), never());
+            body.put("searchQueryId", "saved").put("confirmedExporterEmail", email);
             // An old client must not silently publish a larger gallery.
             for (Object limit : new Object[] { null, 2, "6", 6.1 }) {
                 body.put("confirmedReferenceLimit", limit);
@@ -252,7 +257,7 @@ class MobilePackExportTest {
             body.put("packId", "pk-one");
             when(in.readNBytes(4097)).thenReturn(body.toString().getBytes(StandardCharsets.UTF_8));
             new MobilePackExport().doPost(request, response);
-            verify(response).sendError(400);
+            verify(response, times(2)).sendError(400);
             // An updated ZIP belongs to the admin publishing that release.
             when(user.getUsername()).thenReturn("second-admin");
             when(user.getId()).thenReturn("user-2");
@@ -266,6 +271,15 @@ class MobilePackExportTest {
                 "pk-one".equals(job.optString("packId")) && "ABCD2345".equals(job.optString("expectedCode")) &&
                 job.getInt("confirmedReferenceLimit") == 6 && job.optLong("expectedRevision") == 2 && "user-2".equals(job.optString("ownerId")) &&
                 Exporter.forAccount("second-admin", "second@example.org").emailHash().equals(job.optString("exporterEmailHash")))));
+
+            out.getBuffer().setLength(0);
+            jobs.when(() -> MobilePackJobs.submit(eq("context0"), any()))
+                .thenThrow(new java.nio.file.AccessDeniedException("/private/server/path"));
+            new MobilePackExport().doPost(request, response);
+            verify(response, times(2)).setStatus(503);
+            assertEquals("queueUnavailable", new JSONObject(out.toString()).getString("error"));
+            assertFalse(out.toString().contains("private"));
+            assertFalse(out.toString().contains("example.org"));
         }
     }
 }

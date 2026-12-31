@@ -3,6 +3,7 @@ package org.ecocean.export;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.file.Files;
@@ -17,6 +18,9 @@ import org.ecocean.CommonConfiguration;
 import org.ecocean.MarkedIndividual;
 import org.ecocean.User;
 import org.ecocean.media.MediaAsset;
+import org.ecocean.queue.Queue;
+import org.ecocean.queue.QueueMessageHandler;
+import org.ecocean.queue.QueueUtil;
 import org.ecocean.shepherd.core.Shepherd;
 import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
@@ -130,6 +134,55 @@ class MobilePackJobsTest {
         assertNotEquals(individual.id, other.id);
         assertEquals("male", other.sex);
         assertEquals(2, groups.size());
+    }
+
+    @Test void unsuccessfulQueueHandoffCannotBeReplayedOnStartup() throws Exception {
+        String context = "test-handoff-" + java.util.UUID.randomUUID();
+        Queue queue = mock(Queue.class);
+        try (MockedStatic<CommonConfiguration> config = mockStatic(CommonConfiguration.class);
+             MockedStatic<QueueUtil> queues = mockStatic(QueueUtil.class)) {
+            config.when(() -> CommonConfiguration.getProperty("mobilePackServiceUrl", context)).thenReturn("https://packs.example");
+            config.when(() -> CommonConfiguration.getProperty("mobilePackInstanceUrl", context)).thenReturn("https://wildbook.example");
+            config.when(() -> CommonConfiguration.getApiAccessProperty("mobilePackPublisherToken", context)).thenReturn("test");
+            config.when(() -> CommonConfiguration.getProperty("mobilePackWorkDir", context)).thenReturn(directory.toString());
+            queues.when(() -> QueueUtil.getBest(context, "mobile-packs-" + context)).thenReturn(queue);
+            doAnswer(invocation -> {
+                String id = invocation.getArgument(0);
+                assertFalse(Files.exists(directory.resolve(id + ".json")));
+                try (var files = Files.list(directory)) {
+                    assertEquals(1, files.filter(path -> path.toString().endsWith(".tmp")).count());
+                }
+                throw new IOException("queue unavailable");
+            }).when(queue).publish(anyString());
+            JSONObject request = new JSONObject();
+            assertThrows(IOException.class, () -> MobilePackJobs.submit(context, request));
+            try (var files = Files.list(directory)) { assertEquals(0, files.count()); }
+
+            // Even if a message got through, a consumer cannot run it without a committed job.
+            var consumer = org.mockito.ArgumentCaptor.forClass(QueueMessageHandler.class);
+            verify(queue).consume(consumer.capture());
+            assertTrue(consumer.getValue().handler(request.getString("jobId")));
+
+            // The queue accepted a message, but promoting the record fails.
+            doAnswer(invocation -> {
+                try (var files = Files.list(directory)) { Files.delete(files.findFirst().orElseThrow()); }
+                return null;
+            }).when(queue).publish(anyString());
+            assertThrows(IOException.class, () -> MobilePackJobs.submit(context, request));
+            assertTrue(consumer.getValue().handler(request.getString("jobId")));
+            try (var files = Files.list(directory)) { assertEquals(0, files.count()); }
+
+            doNothing().when(queue).publish(anyString());
+            String id = MobilePackJobs.submit(context, new JSONObject());
+            assertEquals("queued", MobilePackJobs.read(context, id).getString("status"));
+            verify(queue).publish(id);
+
+            // Unavailable job storage stops before dispatch.
+            config.when(() -> CommonConfiguration.getProperty("mobilePackWorkDir", context))
+                .thenReturn(directory.resolve(id + ".json").toString());
+            assertThrows(IOException.class, () -> MobilePackJobs.submit(context, new JSONObject()));
+            verify(queue, times(3)).publish(anyString());
+        }
     }
 
     @Test void siteChecksNameOnlyBadSettingsAndDoNotCreateDirectories() {

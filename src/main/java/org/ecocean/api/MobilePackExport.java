@@ -94,7 +94,16 @@ public class MobilePackExport extends ApiBase {
                 .put("packId", packId).put("instanceUrl", instance);
             if (update) job.put("expectedCode", body.getString("expectedCode"))
                 .put("expectedRevision", body.getLong("expectedRevision"));
-            String id = MobilePackJobs.submit(context, job);
+            String id;
+            try { id = MobilePackJobs.submit(context, job); }
+            catch (IOException ex) {
+                // No durable job was accepted. Keep paths, settings and request contents off the response.
+                if (!job.has("jobId"))
+                    System.err.println("Mobile pack queue startup failed (" + ex.getClass().getSimpleName() + ")");
+                response.setStatus(503);
+                response.getWriter().write("{\"error\":\"queueUnavailable\"}");
+                return;
+            }
             response.setStatus(202);
             response.getWriter().write(new JSONObject().put("jobId", id).put("packId", packId).toString());
         } catch (IllegalArgumentException | org.json.JSONException ex) {
