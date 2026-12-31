@@ -30,7 +30,9 @@ public class Submissions extends ApiBase {
             String root = mobile ? MobileSite.API : "/api/v3/submissions";
             JSONObject result = null;
             if (path.isEmpty() && method.equals("POST")) {
-                result = store.create("context0", actor.id, request.getHeader("Idempotency-Key"), body(request));
+                String key = request.getHeader("Idempotency-Key");
+                result = mobile ? phone.createMobile(actor.id, key, bytes(request)) :
+                    store.create("context0", actor.id, key, body(request));
                 response.setStatus(201);
                 response.setHeader("Location", request.getContextPath() + root + "/" + result.getString("id"));
             } else if (path.equals("/capabilities") && method.equals("GET")) {
@@ -108,11 +110,14 @@ public class Submissions extends ApiBase {
     }
     protected SubmissionStore store() { return new SubmissionStore("context0"); }
     private JSONObject body(HttpServletRequest request) throws IOException {
+        return SubmissionJson.parse(bytes(request));
+    }
+    private byte[] bytes(HttpServletRequest request) throws IOException {
         if (request.getContentType() == null || !request.getContentType().split(";")[0].trim().equalsIgnoreCase("application/json"))
             throw new SubmissionException(400, "BAD_REQUEST", "application/json required");
         byte[] bytes = request.getInputStream().readNBytes(SubmissionPolicy.MAX_BODY_BYTES + 1);
         if (bytes.length > SubmissionPolicy.MAX_BODY_BYTES) throw new SubmissionException(413, "LIMIT_EXCEEDED", "Request body limit exceeded");
-        return SubmissionJson.parse(bytes);
+        return bytes;
     }
     private long revision(HttpServletRequest request) {
         String value = request.getHeader("If-Match");

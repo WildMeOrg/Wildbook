@@ -83,7 +83,14 @@ class MobileDraftDbTest {
             input.put("previousId", id);
             assertEquals(409, assertThrows(SubmissionException.class, () -> phone.create("context0", owner, next(), input)).status);
             phone.cancel("context0", owner, id, false, first.getLong("revision"));
-            String second = phone.create("context0", owner, next(), input).getString("id");
+            String raw = " " + input.put("notes", "caf\u00e9 and \u65e5").toString() + "\n";
+            String newKey = next();
+            JSONObject successor = phone.createMobile(owner, newKey, raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            String second = successor.getString("id");
+            assertEquals(SubmissionJson.hash(raw), successor.getString("requestSha256"));
+            assertEquals(SubmissionJson.hash(raw), phone.lookup(owner, batch, id, newKey).getString("requestSha256"));
+            assertEquals(409, assertThrows(SubmissionException.class, () -> phone.createMobile(owner,
+                newKey, raw.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8))).status);
             assertNotEquals(id, second);
             assertEquals(409, assertThrows(SubmissionException.class, () -> phone.create("context0", owner, next(), input)).status);
             assertEquals("cancelled", phone.lookup(owner, batch, null, key).getString("state"));

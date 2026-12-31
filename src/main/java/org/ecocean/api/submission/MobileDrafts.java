@@ -1,5 +1,6 @@
 package org.ecocean.api.submission;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -28,10 +29,21 @@ public final class MobileDrafts extends SubmissionJobs {
     }
 
     @Override public JSONObject create(String context, String ownerId, String key, JSONObject input) {
+        if (!MobileSite.CONTEXT.equals(context)) throw conflict();
+        return createMobile(ownerId, key, SubmissionJson.canonical(input).getBytes(StandardCharsets.UTF_8));
+    }
+
+    // Pin the exact UTF-8 the phone saved. Java and JavaScript can serialize
+    // the same Unicode and decimal numbers differently. A lost response must
+    // still be verifiable by the phone after a read-only lookup.
+    public JSONObject createMobile(String ownerId, String key, byte[] bytes) {
+        String context = MobileSite.CONTEXT;
+        JSONObject input = SubmissionJson.parse(bytes);
+        String wireHash = SubmissionJson.hash(new String(bytes, StandardCharsets.UTF_8));
         String observation = MobileObservation.uuid(input.optString("observationId"));
         String previous = input.has("previousId") ? MobileObservation.uuid(input.optString("previousId")) : "";
         MobileObservation.uuid(key);
-        JSONObject envelope = MobileObservation.normalized(input).put("mobileAttempt", key);
+        JSONObject envelope = MobileObservation.normalized(input).put("mobileAttempt", key).put("requestSha256", wireHash);
         String keyHash = reservation(context, observation, previous);
         String hash = SubmissionJson.hash(SubmissionJson.canonical(envelope));
         Shepherd sh = open();
