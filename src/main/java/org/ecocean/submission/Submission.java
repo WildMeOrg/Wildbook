@@ -141,6 +141,7 @@ public class Submission {
         if (original.has("mobile"))
             result.put("mobileDigest", createHash).put("attempt", original.getString("mobileAttempt"))
                 .put("draftOwnerId", ownerId).put("requestSha256", original.opt("requestSha256"));
+        if (original.optBoolean("withdrawn")) result.put("withdrawn", true);
         if (original.has("onBehalfOf")) result.put("onBehalfOf", original.getString("onBehalfOf"));
         if (!originalCreate && !"[]".equals(rowsJson)) result.put("rowsDigest", org.ecocean.api.submission.SubmissionJson.hash(rowsJson));
         if (!originalCreate && jobId != null) result.put("operationId", jobId).put("importTaskId", jobId)

@@ -28,6 +28,7 @@ public final class MobileDrafts extends SubmissionJobs {
         return SubmissionJson.hash(new JSONArray().put("mobile").put(context).put(observation).put(predecessor).toString());
     }
 
+    // For internal callers. The HTTP route always preserves the request bytes.
     @Override public JSONObject create(String context, String ownerId, String key, JSONObject input) {
         if (!MobileSite.CONTEXT.equals(context)) throw conflict();
         return createMobile(ownerId, key, SubmissionJson.canonical(input).getBytes(StandardCharsets.UTF_8));
@@ -37,13 +38,29 @@ public final class MobileDrafts extends SubmissionJobs {
     // the same Unicode and decimal numbers differently. A lost response must
     // still be verifiable by the phone after a read-only lookup.
     public JSONObject createMobile(String ownerId, String key, byte[] bytes) {
-        String context = MobileSite.CONTEXT;
         JSONObject input = SubmissionJson.parse(bytes);
-        String wireHash = SubmissionJson.hash(new String(bytes, StandardCharsets.UTF_8));
+        return reserve(ownerId, key, input, SubmissionJson.hash(new String(bytes, StandardCharsets.UTF_8)), false);
+    }
+
+    /** Only on explicit cancellation of a create with an unknown outcome. Never store the
+        photo, decisions or location. If creation won the race, return its real state instead. */
+    public JSONObject withdraw(String ownerId, String key, JSONObject request) {
+        SubmissionJson.keys(request, "observationId", "previousId", "requestSha256");
+        String hash = SubmissionJson.requiredString(request, "requestSha256", 64);
+        if (!hash.matches("[0-9a-f]{64}")) throw MobileObservation.invalid();
+        JSONObject input = new JSONObject(request.toString());
+        input.remove("requestSha256");
+        input.put("instanceUrl", site.instance).put("installationId", site.installation);
+        return reserve(ownerId, key, input, hash, true);
+    }
+
+    private JSONObject reserve(String ownerId, String key, JSONObject input, String wireHash, boolean withdraw) {
+        String context = MobileSite.CONTEXT;
         String observation = MobileObservation.uuid(input.optString("observationId"));
         String previous = input.has("previousId") ? MobileObservation.uuid(input.optString("previousId")) : "";
         MobileObservation.uuid(key);
         JSONObject envelope = MobileObservation.normalized(input).put("mobileAttempt", key).put("requestSha256", wireHash);
+        if (withdraw) envelope.put("withdrawn", true);
         String keyHash = reservation(context, observation, previous);
         String hash = SubmissionJson.hash(SubmissionJson.canonical(envelope));
         Shepherd sh = open();
@@ -52,7 +69,12 @@ public final class MobileDrafts extends SubmissionJobs {
             lock(sh, "mobile:" + context + ":" + observation);
             Submission existing = find(sh, "createKeyHash == :key", keyHash);
             if (existing != null) {
-                if (!visibleChannel(existing, ownerId) || !hash.equals(existing.getCreateHash())) throw conflict();
+                if (!visibleChannel(existing, ownerId)) throw conflict();
+                if (withdraw) {
+                    JSONObject prior = new JSONObject(existing.getCreateJson());
+                    if (!wireHash.equals(prior.opt("requestSha256")) || !key.equals(prior.opt("mobileAttempt")))
+                        throw conflict();
+                } else if (!hash.equals(existing.getCreateHash())) throw conflict();
                 return existing.json(false);
             }
             if (!previous.isEmpty()) {
@@ -70,13 +92,19 @@ public final class MobileDrafts extends SubmissionJobs {
                 }
             }
             checkQuota(sh, context, ownerId);
-            JSONObject release = MobileObservation.check(site, ownerId, input, sh);
-            JSONArray rows = MobileObservation.rows(input, release);
-            MobileLinks.resolve(input, release, sh, false);
             long now = System.currentTimeMillis();
             Submission draft = new Submission(UUID.randomUUID().toString(), context, ownerId, keyHash,
                 hash, SubmissionJson.canonical(envelope), now, now + SubmissionPolicy.DRAFT_TTL_MILLIS);
-            draft.replaceRows(SubmissionJson.canonical(rows));
+            if (withdraw) {
+                MobileSite.human(sh, ownerId);
+                if (!SubmissionPolicy.enrolled(sh, ownerId)) throw MobileSite.roleRequired();
+                draft.cancel();
+            } else {
+                JSONObject release = MobileObservation.check(site, ownerId, input, sh);
+                JSONArray rows = MobileObservation.rows(input, release);
+                MobileLinks.resolve(input, release, sh, false);
+                draft.replaceRows(SubmissionJson.canonical(rows));
+            }
             sh.getPM().makePersistent(draft);
             JSONObject response = draft.json(false);
             commit(sh);

@@ -87,6 +87,10 @@ class MobileDraftDbTest {
             String newKey = next();
             JSONObject successor = phone.createMobile(owner, newKey, raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             String second = successor.getString("id");
+            JSONObject replay = phone.createMobile(owner, newKey, raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            assertEquals(second, replay.getString("id"));
+            assertEquals(successor.getString("mobileDigest"), replay.getString("mobileDigest"));
+            assertEquals(SubmissionJson.hash(raw), replay.getString("requestSha256"));
             assertEquals(SubmissionJson.hash(raw), successor.getString("requestSha256"));
             assertEquals(SubmissionJson.hash(raw), phone.lookup(owner, batch, id, newKey).getString("requestSha256"));
             assertEquals(409, assertThrows(SubmissionException.class, () -> phone.createMobile(owner,
@@ -94,7 +98,32 @@ class MobileDraftDbTest {
             assertNotEquals(id, second);
             assertEquals(409, assertThrows(SubmissionException.class, () -> phone.create("context0", owner, next(), input)).status);
             assertEquals("cancelled", phone.lookup(owner, batch, null, key).getString("state"));
+            unknownCreateOutcome();
         }
+    }
+
+    private void unknownCreateOutcome() {
+        String attempt = next();
+        JSONObject body = MobileObservationTest.input().put("observationId",next());
+        String id = body.getString("observationId");
+        JSONObject request = new JSONObject().put("observationId",id)
+            .put("requestSha256",SubmissionJson.hash(SubmissionJson.canonical(body)));
+        JSONObject stop = phone.withdraw(owner, attempt, request);
+        assertEquals("cancelled",stop.getString("state"));
+        assertEquals(0,stop.getInt("rowCount"));
+        assertTrue(stop.getBoolean("withdrawn"));
+        assertEquals(stop.getString("id"),phone.lookup(owner,id,null,attempt).getString("id"));
+        assertEquals(stop.getString("id"),phone.withdraw(owner,attempt,request).getString("id"));
+        assertEquals(409,assertThrows(SubmissionException.class,() -> phone.create("context0",owner,attempt,body)).status);
+        assertEquals(409,assertThrows(SubmissionException.class,() -> phone.withdraw(owner,next(),request)).status);
+        String successor = next();
+        String parent = stop.getString("id");
+        JSONObject draft = phone.create("context0",owner,successor,body.put("previousId",parent));
+        request.put("previousId",parent).put("requestSha256",draft.getString("requestSha256"));
+        JSONObject won = phone.withdraw(owner,successor,request);
+        assertEquals(draft.getString("id"),won.getString("id"));
+        assertEquals("draft",won.getString("state"));
+        assertFalse(won.optBoolean("withdrawn"));
     }
 
     @Test void fullPhotoTwoEncountersWithOneLinkAndLostAcknowledgement(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
@@ -128,8 +157,10 @@ class MobileDraftDbTest {
 
             Files.writeString(file, job.toString());
             String attempt = next();
-            assertEquals("MOBILE_ID_UNAVAILABLE", assertThrows(SubmissionException.class,
-                () -> phone.create("context0",owner,attempt,in)).code);
+            SubmissionException refused = assertThrows(SubmissionException.class,
+                () -> phone.create("context0",owner,attempt,in));
+            assertEquals("MOBILE_ID_UNAVAILABLE", refused.code);
+            assertEquals(422, refused.status);
             job.put("mobileMembers",new JSONObject().put(handle,target));
             Files.writeString(file, job.toString());
             JSONObject created = phone.create("context0",owner,attempt,in);
@@ -142,6 +173,15 @@ class MobileDraftDbTest {
             long rev = phone.upload("context0",owner,id,false,created.getLong("revision"),storage,receive).getLong("revision");
             JSONObject report = phone.validate("context0",owner,id,false,rev,storage);
             assertTrue(report.getBoolean("valid"),report.toString());
+            for (int index = 0; index < 2; index++) {
+                JSONObject row = report.getJSONArray("normalizedRows").getJSONObject(index);
+                JSONObject animal = in.getJSONArray("animals").getJSONObject(index);
+                assertEquals(animal.getString("clientRowId"),row.getString("clientRowId"));
+                JSONObject fields = row.getJSONObject("fields");
+                assertEquals("photo.jpg",fields.get("Encounter.mediaAsset0"));
+                assertEquals(in.getString("locationId"),fields.get("Encounter.locationID"));
+                assertEquals(in.getString("featureClass"),fields.get("Encounter.mediaAsset0.iaClass"));
+            }
             assertEquals("unapproved",report.getString("stateAtImport"));
             assertEquals(owner,report.getString("draftOwnerId"));
             assertEquals(owner,report.getString("effectiveOwnerId"));

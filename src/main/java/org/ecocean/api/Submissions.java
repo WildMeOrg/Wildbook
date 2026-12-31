@@ -44,13 +44,15 @@ public class Submissions extends ApiBase {
                         actor.mobile.getBoolean("mobileEnabled") && actor.mobile.getBoolean("workerEnabled"));
                     result.put("processingModes", new org.json.JSONArray().put("import-only"));
                     result.put("operations", new org.json.JSONArray(java.util.List.of("create", "get", "cancel", "upload",
-                        "get-files", "validate", "commit", "results", "lookup", "release")));
+                        "get-files", "validate", "commit", "results", "lookup", "release", "withdraw")));
                 }
             } else if (mobile && "GET".equals(method) && path.equals("/release")) {
                 if (!actor.mobile.getBoolean("hasRole"))
                     throw new SubmissionException(403, "MOBILE_ROLE_REQUIRED", "Account requires the api-submission role");
                 result = MobileObservation.profile(MobileObservation.release(site, request.getParameter("packId"),
                     request.getParameter("packVersion"), request.getParameter("artifactSha256")));
+            } else if (mobile && "POST".equals(method) && path.equals("/withdraw")) {
+                result = phone.withdraw(actor.id, request.getHeader("Idempotency-Key"), body(request));
             } else if (mobile && "GET".equals(method) && path.equals("/lookup")) {
                 result = phone.lookup(actor.id, request.getParameter("observationId"),
                     request.getParameter("previousId"), request.getParameter("attempt"));
