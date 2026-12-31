@@ -104,6 +104,28 @@ final class MobileLinks {
         }
     }
 
+    // DataNucleus can cache the pre-import inverse list even after the Encounter's
+    // foreign key commits. Use its internal identity (as in IndexingManager). A
+    // cache problem must never turn a durable import into a retryable failure.
+    static void evictIndividuals(Shepherd sh, String submissionId, JSONObject imported) {
+        JSONArray rows = imported.optJSONArray("rows");
+        if (rows == null) return;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            JSONArray ids = row == null ? null : row.optJSONArray("individualIds");
+            if (ids == null) continue;
+            for (int j = 0; j < ids.length(); j++) {
+                try {
+                    var key = new org.datanucleus.identity.StringId(MarkedIndividual.class, ids.getString(j));
+                    sh.getPM().getPersistenceManagerFactory().getDataStoreCache().evict(key);
+                } catch (RuntimeException error) {
+                    System.err.println("Mobile cache refresh failed for submission " + submissionId +
+                        " (" + error.getClass().getSimpleName() + ")");
+                }
+            }
+        }
+    }
+
     void attach(int source, Encounter enc, JSONObject receipt) {
         JSONObject animal = input.getJSONArray("animals").getJSONObject(source);
         String row = animal.getString("clientRowId");

@@ -125,7 +125,14 @@ public class SubmissionJobs extends SubmissionStore {
             Submission draft = find(sh, "id == :id", id);
             if (draft == null || !context.equals(draft.getContext()) || !"importing".equals(draft.getState())) return;
             started = true; JSONObject result = execution.run(draft, sh);
-            draft.imported(result.toString()); attempted = true; commit(sh);
+            boolean mobile = MobileObservation.evidence(draft) != null;
+            draft.imported(result.toString());
+            attempted = true;
+            try { commit(sh); }
+            finally {
+                // A lost acknowledgement may still mean the commit succeeded.
+                if (mobile) MobileLinks.evictIndividuals(sh, id, result);
+            }
         } catch (Exception ex) {
             sh.rollbackAndClose(); sh = null;
             if (!started) throw new SubmissionException(503, "CAPABILITY_UNAVAILABLE", "Execution claim unavailable; inspect status before retrying");

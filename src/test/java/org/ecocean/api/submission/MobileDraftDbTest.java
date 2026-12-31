@@ -112,6 +112,12 @@ class MobileDraftDbTest {
         assertEquals("cancelled",stop.getString("state"));
         assertEquals(0,stop.getInt("rowCount"));
         assertTrue(stop.getBoolean("withdrawn"));
+        assertWireReservation(stop, id, attempt, request);
+        assertEquals(409, assertThrows(SubmissionException.class,
+            () -> phone.withdraw(reviewer,attempt,request)).status);
+        assertEquals(409, assertThrows(SubmissionException.class,
+            () -> phone.withdraw(owner,attempt,new JSONObject(request.toString())
+                .put("requestSha256", "0".repeat(64)))).status);
         assertEquals(stop.getString("id"),phone.lookup(owner,id,null,attempt).getString("id"));
         assertEquals(stop.getString("id"),phone.withdraw(owner,attempt,request).getString("id"));
         assertEquals(409,assertThrows(SubmissionException.class,() -> phone.create("context0",owner,attempt,body)).status);
@@ -124,6 +130,21 @@ class MobileDraftDbTest {
         assertEquals(draft.getString("id"),won.getString("id"));
         assertEquals("draft",won.getString("state"));
         assertFalse(won.optBoolean("withdrawn"));
+        assertEquals(2, won.getInt("rowCount"));
+        assertWireReservation(won, id, successor, request);
+        assertEquals(won.getString("mobileDigest"), phone.lookup(owner,id,parent,successor).getString("mobileDigest"));
+    }
+
+    private void assertWireReservation(JSONObject reply, String id, String attempt, JSONObject request) {
+        assertEquals("1", reply.getString("contractVersion"));
+        assertEquals(owner, reply.getString("draftOwnerId"));
+        assertEquals(attempt, reply.getString("attempt"));
+        assertEquals(request.getString("requestSha256"), reply.getString("requestSha256"));
+        assertEquals(id, reply.getJSONObject("source").getString("batchId"));
+        assertEquals("wildbook-mobile", reply.getJSONObject("source").getString("name"));
+        assertEquals("import-only", reply.getJSONObject("processing").getString("mode"));
+        assertTrue(reply.getString("mobileDigest").matches("[0-9a-f]{64}"));
+        assertTrue(reply.getInt("revision") > 0);
     }
 
     @Test void fullPhotoTwoEncountersWithOneLinkAndLostAcknowledgement(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
@@ -161,8 +182,13 @@ class MobileDraftDbTest {
                 () -> phone.create("context0",owner,attempt,in));
             assertEquals("MOBILE_ID_UNAVAILABLE", refused.code);
             assertEquals(422, refused.status);
+            JSONObject unsupported = new JSONObject(in.toString()).put("packVersion", next());
+            assertRefused("RELEASE_UNAVAILABLE", attempt, unsupported);
             job.put("mobileMembers",new JSONObject().put(handle,target));
             Files.writeString(file, job.toString());
+            JSONObject duplicate = new JSONObject(in.toString());
+            duplicate.getJSONArray("animals").getJSONObject(1).put("decision","manual").put("individual",handle);
+            assertRefused("DUPLICATE_ANIMAL", attempt, duplicate);
             JSONObject created = phone.create("context0",owner,attempt,in);
             String id = created.getString("id");
             SubmissionStore.Receiver receive = limit -> storage.write("photo.jpg", new java.io.ByteArrayInputStream(jpg), limit);
@@ -173,6 +199,8 @@ class MobileDraftDbTest {
             long rev = phone.upload("context0",owner,id,false,created.getLong("revision"),storage,receive).getLong("revision");
             JSONObject report = phone.validate("context0",owner,id,false,rev,storage);
             assertTrue(report.getBoolean("valid"),report.toString());
+            assertTrue(report.getJSONArray("warnings").isEmpty());
+            assertTrue(report.getJSONArray("errors").isEmpty());
             for (int index = 0; index < 2; index++) {
                 JSONObject row = report.getJSONArray("normalizedRows").getJSONObject(index);
                 JSONObject animal = in.getJSONArray("animals").getJSONObject(index);
@@ -198,7 +226,20 @@ class MobileDraftDbTest {
             assertEquals(MobileSite.API+"/"+id,accepted.getString("statusUrl"));
             SubmissionJobs worker = new SubmissionJobs(factory);
             assertEquals(id,worker.claimNext("context0"));
-            runWorker(worker, id, storage, target);
+            // Lose the DB acknowledgement *after* the transaction has committed.
+            // The worker must re-read the durable result and evict the stale inverse list.
+            var lostAck = new java.util.concurrent.atomic.AtomicBoolean(false);
+            SubmissionJobs interrupted = new SubmissionJobs(factory) {
+                @Override protected void commit(Shepherd sh) {
+                    super.commit(sh);
+                    lostAck.set(true);
+                    throw new IllegalStateException("Simulated acknowledgement loss");
+                }
+            };
+            runWorker(interrupted, id, storage, target);
+            assertTrue(lostAck.get());
+            // Check the inverse list through a new PM before dropping the shared cache.
+            verifyEncounters(target, phone.results("context0",owner,id,false,0,200));
             org.ecocean.shepherd.core.TestPMFUtil.closePMF("context0");
             JSONObject recovered = phone.lookup(owner,in.getString("observationId"),null,attempt);
             assertEquals("imported",recovered.getString("state"),recovered.toString());
@@ -215,6 +256,13 @@ class MobileDraftDbTest {
             org.ecocean.TestIAJsonPropertiesUtil.override(null);
             org.ecocean.media.AssetStore.init(java.util.Collections.emptyList());
         }
+    }
+
+    private void assertRefused(String code, String attempt, JSONObject input) {
+        SubmissionException error = assertThrows(SubmissionException.class,
+            () -> phone.create("context0", owner, attempt, input));
+        assertEquals(code, error.code);
+        assertEquals(422, error.status);
     }
 
     private void reviewAndWithdraw(String id) throws Exception {
