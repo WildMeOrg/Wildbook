@@ -12,7 +12,7 @@ This folder contains the local implementation contract, review evidence and pilo
 handoff. The API has not been deployed. The accepted direction and
 implementation sequence are in [the implementation plan](../../plans/2026-09-23-submissions-api-implementation.md).
 
-**Before deploying this build, every installation needs the four
+**Before deploying this build, every context database needs the four
 [mobile provenance columns](mobile-columns.sql), even with uploads disabled.**
 See the [Wildbook Mobile rollout and recovery guide](mobile.md).
 The mobile channel uses the same role and worker with separate credentials and approval rules.

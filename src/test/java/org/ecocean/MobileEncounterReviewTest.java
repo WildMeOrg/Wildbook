@@ -80,6 +80,8 @@ class MobileEncounterReviewTest {
             if (inverseFirst) next.addEncounter(enc);
             enc.setIndividual(next);
             if (!inverseFirst) next.addEncounter(enc);
+            assertTrue(original.removeEncounter(enc));
+            assertSame(next, enc.getIndividual());
             assertTrue(enc.awaitingMobileReview());
             assertNull(next.getTaxonomyString());
             assertNotEquals("male", next.getSex());

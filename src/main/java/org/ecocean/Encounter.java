@@ -3297,7 +3297,18 @@ public class Encounter extends Base implements java.io.Serializable {
 
     // Call before adding the inverse relation too. Callers set the two sides in either order.
     void prepareMobileLink(MarkedIndividual destination) {
-        if (individual != destination) invalidateMobileReview();
+        // Ordinary records have no approval to revoke. Loading their lazy owner
+        // between removeEncounter and addEncounter can resurrect the previous
+        // owner before DataNucleus synchronizes the new inverse collection.
+        if (mobileReviewerId != null && individual != destination) invalidateMobileReview();
+    }
+
+    // The inverse list can be edited without setIndividual. Drop only this
+    // owner, never an identity a caller has already assigned in the same PM.
+    void removedMobileLink(MarkedIndividual previous) {
+        if (!fromMobile()) return;
+        invalidateMobileReview();
+        if (individual == previous) setIndividual(null);
     }
 
     public String mobileReviewRevision() {

@@ -542,6 +542,7 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
             Encounter tempEnc = (Encounter)encounters.get(i);
             if (tempEnc.getEncounterNumber().equals(getRidOfMe.getEncounterNumber())) {
                 encounters.remove(i);
+                tempEnc.removedMobileLink(this);
                 i--;
                 changed = true;
             }

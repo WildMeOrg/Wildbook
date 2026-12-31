@@ -245,7 +245,7 @@ class MobileDraftDbTest {
             assertEquals("imported",phone.lookup(owner,in.getString("observationId"),null,attempt).getString("state"));
             // Check the inverse list through a new PM before dropping the shared cache.
             verifyEncounters(target, phone.results("context0",owner,id,false,0,200));
-            org.ecocean.shepherd.core.TestPMFUtil.closePMF("context0");
+            clearSharedCache();
             JSONObject recovered = phone.lookup(owner,in.getString("observationId"),null,attempt);
             assertEquals("imported",recovered.getString("state"),recovered.toString());
             JSONObject result = phone.results("context0",owner,id,false,0,100);
@@ -278,6 +278,9 @@ class MobileDraftDbTest {
             try {
                 sh.beginDBTransaction();
                 Encounter enc = sh.getEncounter(id);
+                enc.setSkipAutoIndexing(true);
+                enc.getIndividual().setSkipAutoIndexing(true);
+                enc.getAnnotations().get(0).setSkipAutoIndexing(true);
                 assertEquals("approved".equals(state),enc.awaitingMobileReview());
                 JSONObject patch = new JSONObject().put("op","replace").put("path","state").put("value",state)
                     .put("mobileReviewRevision",enc.mobileReviewRevision());
@@ -359,6 +362,66 @@ class MobileDraftDbTest {
             assertTrue(linked.getIndividual().getEncounters().contains(linked));
             assertTrue(linked.awaitingMobileReview());
         } finally { warm.rollbackAndClose(); }
+        moveApprovedEncounter(rows.getJSONObject(1).getJSONArray("encounterIds").getString(0));
+    }
+
+    // Closing a shared PMF mid-test can deadlock a background indexer. Use a
+    // fresh PM after clearing just the L2 objects to test committed membership.
+    private void clearSharedCache() {
+        Shepherd clear = factory.get();
+        try { clear.getPM().getPersistenceManagerFactory().getDataStoreCache().evictAll(); }
+        finally { clear.rollbackAndClose(); }
+    }
+
+    private void moveApprovedEncounter(String encounterId) throws Exception {
+        String source, destination;
+        Shepherd sh = factory.get();
+        try {
+            sh.beginDBTransaction();
+            Encounter enc = sh.getEncounter(encounterId);
+            source = enc.getIndividualID();
+            enc.setSkipAutoIndexing(true);
+            enc.getIndividual().setSkipAutoIndexing(true);
+            enc.getAnnotations().get(0).setSkipAutoIndexing(true);
+            enc.approveMobile(sh.getUserByUUID(reviewer), sh);
+            assertFalse(enc.awaitingMobileReview());
+            assertTrue(enc.getAnnotations().get(0).getMatchAgainst());
+            MarkedIndividual other = new MarkedIndividual();
+            other.setSkipAutoIndexing(true);
+            sh.getPM().makePersistent(other);
+            destination = other.getId();
+            assertTrue(sh.commitDBTransactionWithStatus());
+        } finally { sh.rollbackAndClose(); }
+        clearSharedCache();
+        // Existing Wildbook callers can change the inverse collections without
+        // calling Encounter.setIndividual. Preserve that managed relation.
+        sh = factory.get();
+        try {
+            sh.beginDBTransaction();
+            Encounter enc = sh.getEncounter(encounterId);
+            MarkedIndividual from = sh.getMarkedIndividual(source);
+            MarkedIndividual to = sh.getMarkedIndividual(destination);
+            enc.setSkipAutoIndexing(true);
+            enc.getAnnotations().get(0).setSkipAutoIndexing(true);
+            from.setSkipAutoIndexing(true);
+            to.setSkipAutoIndexing(true);
+            assertTrue(from.removeEncounter(enc));
+            assertTrue(enc.awaitingMobileReview());
+            assertFalse(enc.getAnnotations().get(0).getMatchAgainst());
+            assertTrue(to.addEncounter(enc));
+            assertTrue(sh.commitDBTransactionWithStatus());
+        } finally { sh.rollbackAndClose(); }
+        clearSharedCache();
+        sh = factory.get();
+        try {
+            sh.beginDBTransaction();
+            Encounter enc = sh.getEncounter(encounterId);
+            assertEquals(destination,enc.getIndividualID());
+            assertTrue(enc.awaitingMobileReview());
+            assertEquals("unapproved",enc.getState());
+            assertFalse(enc.getAnnotations().get(0).getMatchAgainst());
+            assertEquals(0,enc.getIndividual().refreshNumberEncounters());
+        } finally { sh.rollbackAndClose(); }
     }
 
     private void verifySchemaUpgrade() throws Exception {

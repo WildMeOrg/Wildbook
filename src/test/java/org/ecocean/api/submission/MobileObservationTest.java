@@ -68,6 +68,10 @@ class MobileObservationTest {
         var integration = new org.ecocean.submission.Submission(uuid(),"context0",OWNER,"key","hash",
             accepted.toString(),1,2);
         assertNull(MobileObservation.evidence(integration));
+        JSONObject update = new JSONObject().put("rows",MobileObservation.rows(input(),release()));
+        assertNotNull(SubmissionJson.rows(update));
+        update.put("mobile",input());
+        assertEquals(400, assertThrows(SubmissionException.class, () -> SubmissionJson.rows(update)).status);
     }
 
     @Test void legacyBoxedJobsStillRequestExtractionWithoutMobileEvidence() {

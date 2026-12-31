@@ -57,7 +57,7 @@ by this build. It checks existing columns too.
 5. Tomcat must see a secure request, the canonical server name and port 443.
    If TLS terminates at a proxy, trust only that proxy and discard client
    overrides of forwarded headers. Keep request bodies, tokens, query strings
-   and redirect headers out of logs. Return JSON from `GET /api/v3/mobile-auth`
+   and redirect headers out of logs. Confirm that `GET /api/v3/mobile-auth` returns JSON
    with `mobileProtocol=1`, the expected `instanceUrl` and `installationId`
    and `stateAtImport=unapproved`. This check works with mobile writes disabled.
 6. Serve both app association files as public HTTPS JSON on **this Wildbook**
@@ -86,7 +86,9 @@ by this build. It checks existing columns too.
    original version.
 8. In the context0 user editor grant **api-submission** to an individual
    human account. This is the same grant used by integrations. It confers no
-   extra visibility into protected individuals. Even an admin needs the grant.
+   extra visibility into protected individuals. The mobile hold applies to
+   the mobile channel only. If that person has ordinary v3 credentials, review
+   their integration access too. Even an admin needs the grant.
    No separate researcher role is required to submit. Select a second human
    administrator with write access to review the results.
 9. Check `submissions.enabled`, `submissions.commitEnabled` and
@@ -109,8 +111,9 @@ by this build. It checks existing columns too.
   without the role can check their own status but cannot write. A newly
   granted writer may have to sign in again. Mobile routes have no admin
   override. Ordinary v3 credentials cannot read or edit mobile drafts.
-- `GET /capabilities` reports the account, grant, admission state, locations
-  and limits. `GET /release` resolves the exact pack reference and indicates
+- `GET /capabilities` reports the account, grant, admission state and limits.
+  The phone separately reads public site locations from `/api/v3/site-settings`
+  without a token. `GET /release` resolves the exact pack reference and indicates
   whether links are possible. `POST` to the collection reserves immutable
   JSON with an `Idempotency-Key`. It carries the reviewed site, account and
   pack, observation UUID, date, optional time and offset, location ID,
@@ -196,7 +199,8 @@ another account or requeue it.
    **not** prove rollback. Keep partial or ambiguous outcomes quarantined.
 4. Only after independent proof of rollback and accounting for file effects
    should a site operator prepare a reviewed one-off repair. In a fresh
-   transaction lock the submission, refresh both entities and verify the
+   transaction acquire the same advisory lock as the worker via
+   `SubmissionStore.lock(sh, "submission:" + id)`. Refresh both entities and verify the
    identifiers, both uncertain states, absent result, empty task and absence
    of imported records again. Mark the submission certainly failed through
    `Submission.fail(code, false)` and set the same ImportTask to `failed`

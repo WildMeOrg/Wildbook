@@ -3,7 +3,7 @@
 Submissions are disabled by default. Verification is recorded in README.md;
 verify the deployment checks below before enabling a new installation.
 
-**Before deploying this build, every installation needs the four
+**Before deploying this build, every context database needs the four
 [mobile provenance columns](mobile-columns.sql), even with uploads disabled.**
 See the [Wildbook Mobile rollout and recovery guide](mobile.md).
 The mobile channel uses the same role and worker with separate credentials and approval rules.
