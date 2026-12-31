@@ -100,7 +100,9 @@ class AccountChecksTest {
         when(req.getServerPort()).thenReturn(80);
         when(req.getContextPath()).thenReturn("");
         assertEquals("https://wildbook.example",
-            UserResetPasswordSendEmail.siteURL("https://wildbook.example/", req));
-        assertEquals("http://other.example", UserResetPasswordSendEmail.siteURL(null, req));
+            UserResetPasswordSendEmail.siteURL(null, "https://wildbook.example/", req));
+        assertEquals("https://wildbook.example",
+            UserResetPasswordSendEmail.siteURL("https://wildbook.example/", "https://old.example", req));
+        assertEquals("http://other.example", UserResetPasswordSendEmail.siteURL("", null, req));
     }
 }
