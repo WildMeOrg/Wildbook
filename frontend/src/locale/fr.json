@@ -979,6 +979,5 @@
   "MOBILE_PACK_READY": "Pack prêt",
   "MOBILE_PACK_CODE": "Code du pack",
   "MOBILE_PACK_QR": "Code QR du pack",
-  "MOBILE_PACK_PENDING_REVIEW": "{count, plural, one {# rencontre mobile ignorée} other {# rencontres mobiles ignorées}} en attente de validation.",
   "MOBILE_PACK_SKIPPED": "Enregistrements ignorés sans identité connue ou embedding compatible : {count}"
 }

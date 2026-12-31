@@ -55,15 +55,6 @@ public class BulkImporter {
         return this;
     }
 
-    private String mobileOriginator;
-
-    /** Set only by the authenticated submission worker before creating new records. */
-    public void mobileOriginator(String userId) {
-        if (!deferSideEffects || !newOccurrencesOnly || userId == null)
-            throw new IllegalStateException("Invalid mobile import");
-        mobileOriginator = userId;
-    }
-
     private boolean newOccurrencesOnly = false;
     /** Opt-in for submissions: a supplied sighting ID must name a new occurrence, never an existing one. */
     public BulkImporter newOccurrencesOnly() {
@@ -1189,7 +1180,6 @@ public class BulkImporter {
         enc.setDWCDateAdded();
         enc.setDWCDateLastModified();
         enc.setSkipAutoIndexing(true);
-        if (mobileOriginator != null) enc.recordMobileOrigin(mobileOriginator);
         encounterCache.put(encId, enc);
         return enc;
     }

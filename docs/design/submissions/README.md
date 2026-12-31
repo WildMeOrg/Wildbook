@@ -12,10 +12,9 @@ This folder contains the local implementation contract, review evidence and pilo
 handoff. The API has not been deployed. The accepted direction and
 implementation sequence are in [the implementation plan](../../plans/2026-09-23-submissions-api-implementation.md).
 
-**Before deploying this build, every context database needs the four
-[mobile provenance columns](mobile-columns.sql), even with uploads disabled.**
-See the [Wildbook Mobile rollout and recovery guide](mobile.md).
-The mobile channel uses the same role and worker with separate credentials and approval rules.
+For the opt-in Wildbook Mobile channel, see the [rollout and recovery
+guide](mobile.md). It uses the existing role, worker and database schema.
+Each new Encounter starts as `unapproved` and follows normal site rules.
 
 - `openapi.yaml`: version-one contract; published OpenAPI reflects the implemented pilot subset.
 - `examples.json`: example envelopes and structured validation issues.

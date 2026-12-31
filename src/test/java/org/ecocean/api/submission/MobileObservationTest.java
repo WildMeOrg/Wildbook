@@ -32,6 +32,21 @@ class MobileObservationTest {
             .put("animals", new JSONArray().put(animal(0)).put(animal(22)));
     }
 
+    @Test void proposalNeverUsesAPrivateLookupOrAnUnsafeName() {
+        String id = uuid(), key = org.ecocean.export.MobilePackJobs.scopedIdentity(SITE.instance,id);
+        JSONObject job = release().put("mobileMembers",new JSONObject().put(key,id));
+        String legacy = MobileLinks.proposal(job, id);
+        assertTrue(legacy.contains(key));
+        assertTrue(legacy.contains(RELEASE));
+        assertFalse(legacy.contains(id));
+        for (String name : new String[]{"",key,id,"a\u202Eb","a\nb","x".repeat(257)}) {
+            job.put("mobileNames",new JSONObject().put(key,name));
+            assertEquals(legacy,MobileLinks.proposal(job,id));
+        }
+        job.put("mobileNames",new JSONObject().put(key,"Gerry & <kin>"));
+        assertTrue(MobileLinks.proposal(job,id).contains("Gerry &amp; &lt;kin&gt;"));
+    }
+
     @Test void oneSightingWithTwoAnimalsAndNoHiddenLocation() {
         JSONObject in = input();
         JSONArray rows = MobileObservation.rows(in, release());
@@ -86,7 +101,9 @@ class MobileObservationTest {
             assertThrows(SubmissionException.class, () -> MobileObservation.checkJob(SITE, PACK, RELEASE, SHA, bad));
         }
         assertNotNull(MobileObservation.checkJob(SITE, PACK, RELEASE, SHA, release()));
-        JSONObject profile = MobileObservation.profile(release().put("mobileMembers",new JSONObject().put("a","private")));
+        JSONObject profile = MobileObservation.profile(release().put("mobileMembers",new JSONObject().put("a","private"))
+            .put("mobileNames",new JSONObject().put("a","Published name")));
+        assertFalse(profile.has("mobileNames"));
         assertTrue(profile.getBoolean("canLink"));
         assertFalse(profile.has("mobileMembers"));
     }

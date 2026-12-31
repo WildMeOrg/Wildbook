@@ -83,8 +83,6 @@ public class Annotation extends Base implements java.io.Serializable {
     // this is used to decide "should we match against this"  problem is: that is not very (IA-)algorithm agnostic
     // TODO: was this made obsolete by ACM and friends?
     private boolean matchAgainst = false;
-    private String mobileHeldBy;
-    private Boolean mobileMatchIntent;
 
     // TODO: can these (thru mediaAsset) be removed now that there Features?
     private int x;
@@ -793,40 +791,11 @@ public class Annotation extends Base implements java.io.Serializable {
     }
 
     public boolean getMatchAgainst() {
-        return mobileHeldBy == null && matchAgainst;
-    }
-
-    // Keep MATCHAGAINST itself false for SQL and index readers, including when a
-    // later detector or editor writes the flag. Only the owning review lifts this hold.
-    void mobileReviewHold(String encounterId, boolean hold) {
-        if (encounterId == null) throw new IllegalStateException("Review requires an encounter");
-        if (hold) {
-            if (encounterId.equals(mobileHeldBy)) return;
-            if (mobileHeldBy != null && !mobileHeldBy.isEmpty())
-                throw new IllegalStateException("Another encounter is under review");
-            if (mobileHeldBy == null) mobileMatchIntent = matchAgainst;
-            mobileHeldBy = encounterId;
-            matchAgainst = false;
-        } else {
-            if (!encounterId.equals(mobileHeldBy)) return;
-            mobileHeldBy = null;
-            matchAgainst = Boolean.TRUE.equals(mobileMatchIntent);
-            mobileMatchIntent = null;
-        }
-        setVersion();
-    }
-
-    // Detached evidence stays ineligible. A new mobile parent can adopt the hold,
-    // but moving it to an ordinary encounter cannot make it eligible.
-    void detachMobileHold(String encounterId) {
-        if (!encounterId.equals(mobileHeldBy)) return;
-        mobileHeldBy = "";
-        setVersion();
+        return matchAgainst;
     }
 
     public void setMatchAgainst(boolean b) {
-        if (mobileHeldBy != null) mobileMatchIntent = b;
-        matchAgainst = b && mobileHeldBy == null;
+        matchAgainst = b;
         this.setVersion();
     }
 

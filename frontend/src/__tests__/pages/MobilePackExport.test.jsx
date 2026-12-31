@@ -398,7 +398,7 @@ it("hides cached admin diagnostics if permission is denied after opening Export"
 it("requires a fresh acknowledgement and removes a previous QR when the next attempt fails", async () => {
   global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
     .mockImplementationOnce(() => response({ jobId, packId: "pk-one" }, 202))
-    .mockImplementationOnce(() => response({ jobId, packId: "pk-one", status: "ready", pendingReviewCount: 2, skippedCount: 0,
+    .mockImplementationOnce(() => response({ jobId, packId: "pk-one", status: "ready", skippedCount: 0,
       publication: { revision: 2, code: "ABCD2345", url: "/test", qrUrl: "/test-qr" } }))
     .mockImplementationOnce(() => response({ enabled: true, profiles: [], unavailableProfiles: [incomplete] }, 422));
   renderExport();
@@ -416,7 +416,6 @@ it("requires a fresh acknowledgement and removes a previous QR when the next att
   expect(setup).not.toHaveTextContent("ABCD2345");
   expect(result).toHaveTextContent(messages.MOBILE_PACK_CODE);
   expect(result).toHaveTextContent("ABCD2345");
-  expect(result).toHaveTextContent("Skipped 2 mobile encounters awaiting approval.");
   expect(packSection()).toContainElement(result);
   fireEvent.click(screen.getByRole("button", { name: messages.MOBILE_PACK_UPDATE_THIS }));
   expect(screen.getByRole("radio", { name: messages.MOBILE_PACK_EXISTING })).toBeChecked();

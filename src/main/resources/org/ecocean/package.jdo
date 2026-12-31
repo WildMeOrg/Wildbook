@@ -324,8 +324,6 @@
         <column length="128"/>
       </field>
 
-      <field name="mobileOriginatorId"><column length="64" allows-null="true"/></field>
-      <field name="mobileReviewerId"><column length="64" allows-null="true"/></field>
       <field name="state" persistence-modifier="persistent">
         <column length="128"/>
       </field>
@@ -567,8 +565,6 @@
 
 		</field>
 
-		<field name="mobileHeldBy"><column length="64" allows-null="true"/></field>
-		<field name="mobileMatchIntent"><column allows-null="true"/></field>
 		<field name="matchAgainst">
 			<column default-value="false" />
 			<index name="ANNOTATION_MATCHAGAINST_idx" />

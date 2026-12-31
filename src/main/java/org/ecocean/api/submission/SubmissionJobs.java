@@ -180,7 +180,8 @@ public class SubmissionJobs extends SubmissionStore {
                     // Allowlist the receipt. In particular, never return internal individual IDs.
                     rows.put(new JSONObject().put("clientRowId", row.getString("clientRowId"))
                         .put("encounterIds", row.getJSONArray("encounterIds"))
-                        .put("linked", row.getBoolean("linked")).put("stateAtImport", row.getString("stateAtImport"))
+                        .put("linked", row.getBoolean("linked")).put("proposed", row.optBoolean("proposed", false))
+                        .put("stateAtImport", row.getString("stateAtImport"))
                         .put("submitterAtImport", row.getString("submitterAtImport")));
                 } else if (visible) rows.put(row);
             }
@@ -252,11 +253,12 @@ public class SubmissionJobs extends SubmissionStore {
             if (indexing == null) throw new IllegalStateException("Indexing unavailable");
             JSONObject records = new JSONObject(draft.getResultJson()).getJSONObject("records");
             JSONArray encounters = records.getJSONArray("encounters");
+            boolean mobile = MobileObservation.evidence(draft) != null;
             for (int i = 0; i < encounters.length(); i++) {
                 Encounter enc = sh.getEncounter(encounters.getString(i));
                 if (enc == null) continue;
                 indexing.addIndexingQueueEntry(enc, false);
-                if (enc.fromMobile() && enc.getIndividual() != null)
+                if (mobile && enc.getIndividual() != null)
                     indexing.addIndexingQueueEntry(enc.getIndividual(), false);
                 if (enc.getAnnotations() != null) for (Annotation ann : enc.getAnnotations()) indexing.addIndexingQueueEntry(ann, false);
             }

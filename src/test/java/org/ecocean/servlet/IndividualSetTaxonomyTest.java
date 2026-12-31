@@ -95,7 +95,7 @@ class IndividualSetTaxonomyTest {
                 lastNotification = inv.getArgument(2);
                 return null;
             });
-            collab.when(() -> Collaboration.canUserSetIndividualTaxonomy(any(),
+            collab.when(() -> Collaboration.canUserFullyEditMarkedIndividual(any(),
                 any())).thenReturn(canEdit);
             servlet.doPost(mockRequest, mockResponse);
             usedShepherd = shepherds.constructed().isEmpty() ? null : shepherds.constructed().get(

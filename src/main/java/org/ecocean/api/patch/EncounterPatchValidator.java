@@ -40,35 +40,6 @@ public class EncounterPatchValidator {
     public static final Set<String> PATHS_REMOVE_NEEDS_USER_VALUE = new HashSet<>(Arrays.asList(
         "photographers", "informOthers", "submitters"));
 
-    /** Serialize mobile approvals and other v3 edits on the same PostgreSQL row. */
-    public static void lockMobilePatch(Encounter enc, JSONArray patch, User user, Shepherd sh)
-    throws ApiException {
-        if (patch.length() > 1) {
-            for (int i = 0; i < patch.length(); i++) {
-                JSONObject op = patch.optJSONObject(i);
-                if (op != null && "state".equals(op.opt("path")) && "approved".equals(op.opt("value")))
-                    throw new ApiException("Save changes and review this encounter before approving it",
-                        ApiException.ERROR_RETURN_CODE_INVALID);
-            }
-        }
-        javax.jdo.datastore.JDOConnection handle = sh.getPM().getDataStoreConnection();
-        try (java.sql.PreparedStatement s = ((java.sql.Connection)handle.getNativeConnection())
-                .prepareStatement("SELECT 1 FROM \"ENCOUNTER\" WHERE \"CATALOGNUMBER\" = ? FOR UPDATE")) {
-            s.setQueryTimeout(10);
-            s.setString(1, enc.getId());
-            try (java.sql.ResultSet r = s.executeQuery()) {
-                if (!r.next()) throw new ApiException("Refresh this encounter", ApiException.ERROR_RETURN_CODE_INVALID);
-            }
-        } catch (java.sql.SQLException e) {
-            throw new ApiException("Refresh this encounter", ApiException.ERROR_RETURN_CODE_INVALID);
-        } finally { handle.close(); }
-        sh.getPM().refresh(enc);
-        if (enc.getAnnotations() != null) sh.getPM().refreshAll(enc.getAnnotations());
-        if (enc.getMeasurements() != null) sh.getPM().refreshAll(enc.getMeasurements());
-        if (!enc.fromMobile() || !enc.canUserEdit(user, sh))
-            throw new ApiException("Encounter access changed", ApiException.ERROR_RETURN_CODE_FORBIDDEN);
-    }
-
     public static JSONObject applyPatch(Encounter enc, JSONObject patch, User user,
         Shepherd myShepherd)
     throws ApiException {
@@ -222,13 +193,7 @@ public class EncounterPatchValidator {
 
             // if we get through to here, value should be cleared to do actual patch
             // but this will throw exception if bad path
-            if (enc.fromMobile() && "state".equals(path) && "approved".equals(value)) {
-                if (!enc.mobileReviewRevision().equals(patch.opt("mobileReviewRevision")))
-                    throw new ApiException("Refresh this encounter and review its current identity before approval",
-                        ApiException.ERROR_RETURN_CODE_INVALID);
-                enc.approveMobile(user, myShepherd);
-            } else
-                enc.applyPatchOp(path, value, op);
+            enc.applyPatchOp(path, value, op);
             if (currentOcc != null) { // means we added to another occurrence successfully, so:
                 System.out.println("applyPatch() removing enc from currentOcc=" + currentOcc);
                 currentOcc.removeEncounter(enc);

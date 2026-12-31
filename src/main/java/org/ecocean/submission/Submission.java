@@ -45,9 +45,9 @@ public class Submission {
     public boolean requestsIdentification() { return "detect-and-identify".equals(getProcessingMode()); }
     public boolean isBoxed() { return Boolean.TRUE.equals(boxed); }
     public void boxed(boolean value) { boxed = value; }
-    /** AI work is handed off when identification is requested or boxes were supplied (boxes are always extracted, decision 8). */
+    /** Ordinary submissions request AI for identification or extraction of supplied boxes. */
     public boolean requestsAi() {
-        // Do not dispatch unreviewed phone photos to external AI services.
+        // Mobile import-only submissions keep the decisions made on the phone.
         if (createJson == null) return isBoxed(); // no identification request without a mode
         return (requestsIdentification() || isBoxed()) && !new JSONObject(createJson).has("mobile");
     }

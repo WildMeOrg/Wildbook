@@ -105,6 +105,8 @@ class MobilePackExportTest {
             JSONObject job = new JSONObject().put("status", "failed").put("packId", "pk-one")
                 .put("owner", "owner").put("failedArtifact", "detectorModel").put("searchQueryId", "private")
                 .put("referencesChanged", true).put("missingReferences", new JSONArray().put(new JSONObject().put("individualId", "animal-1")))
+                .put("mobileMembers", new JSONObject().put("wb-key", "private-record"))
+                .put("mobileNames", new JSONObject().put("wb-key", "private-release-name"))
                 .put("ownerId", "user-1").put("exporterEmailHash", "private-hash");
             jobs.when(() -> MobilePackJobs.read("context0", id)).thenReturn(job);
             when(user.getUsername()).thenReturn("another-admin");

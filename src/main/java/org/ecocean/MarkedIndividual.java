@@ -123,13 +123,12 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
 
     public MarkedIndividual(String name, Encounter enc) {
         this();
-        enc.prepareMobileLink(this);
         // this.individualID = individualID;
         this.addName(name);
         encounters.add(enc);
         // dataFiles = new Vector();
-        numberEncounters = enc.awaitingMobileReview() ? 0 : 1;
-        if (!enc.fromMobile() && enc.getSex() != null) {
+        numberEncounters = 1;
+        if (enc.getSex() != null) {
             this.sex = enc.getSex();
         }
         // numUnidentifiableEncounters = 0;
@@ -492,7 +491,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         }
         // prevent duplicate addition of encounters
         if (isNew) {
-            newEncounter.addingMobileLink(this);
             encounters.add(newEncounter);
             numberEncounters++;
             refreshDependentProperties();
@@ -505,10 +503,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
             this.enqueueAclReindex();
             if (newEncounter != null) newEncounter.enqueueAclReindex();
         }
-        if (!newEncounter.awaitingMobileReview()) {
-            setTaxonomyFromEncounters(); // will only set if has no value
-            setSexFromEncounters(); // likewise
-        }
+        setTaxonomyFromEncounters(); // will only set if has no value
+        setSexFromEncounters(); // likewise
         return isNew;
     }
 
@@ -525,7 +521,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         }
         // prevent duplicate addition of encounters
         if (isNew) {
-            newEncounter.addingMobileLink(this);
             encounters.add(newEncounter);
             numberEncounters++;
             refreshDependentProperties();
@@ -542,7 +537,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
             Encounter tempEnc = (Encounter)encounters.get(i);
             if (tempEnc.getEncounterNumber().equals(getRidOfMe.getEncounterNumber())) {
                 encounters.remove(i);
-                tempEnc.removedMobileLink(this);
                 i--;
                 changed = true;
             }
@@ -567,31 +561,9 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     }
 
     public int refreshNumberEncounters() {
-        this.numberEncounters = evidenceCount();
+        this.numberEncounters = 0;
+        if (encounters != null) this.numberEncounters = encounters.size();
         return this.numberEncounters;
-    }
-
-    // Keep raw membership intact for bidirectional links, deletion and reindexing.
-    // Pending phone decisions contribute neither evidence nor permissions.
-    private Iterable<Encounter> evidenceEncounters() {
-        // Start with the persistence wrapper's iterator (not Vector's backing array).
-        return () -> java.util.stream.StreamSupport.stream(
-            java.util.Spliterators.spliteratorUnknownSize(encounters.iterator(), java.util.Spliterator.ORDERED), false)
-            .filter(enc -> !enc.awaitingMobileReview()).iterator();
-    }
-
-    // refreshDependentProperties persists the excluded count on membership/review changes.
-    // Use the ordinary fast path without fetching every sibling in the common case.
-    int siblingCount() {
-        int size = getNumEncounters();
-        return size == numberEncounters ? size : evidenceCount();
-    }
-
-    private int evidenceCount() {
-        if (encounters == null) return 0;
-        int n = 0;
-        for (Encounter enc : evidenceEncounters()) n++;
-        return n;
     }
 
     public boolean pruneIfNeeded(Shepherd myShepherd) {
@@ -691,7 +663,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     }
 
     public boolean isDeceased() {
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getLivingStatus() != null) && temp.getLivingStatus().equals("dead")) {
                 return true;
             }
@@ -700,7 +673,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     }
 
     public boolean wasSightedInYear(int year) {
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if (temp.getYear() == year) {
                 return true;
             }
@@ -709,7 +683,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     }
 
     public boolean wasSightedInYear(int year, String locCode) {
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getYear() == year) && (temp.getLocationCode().startsWith(locCode))) {
                 return true;
             }
@@ -718,7 +693,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     }
 
     public boolean wasSightedInYearLeftTagsOnly(int year, String locCode) {
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getYear() == year) && (temp.getLocationCode().startsWith(locCode)) &&
                 (temp.getNumSpots() > 0)) {
                 return true;
@@ -733,7 +709,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         double total = 0;
         double avg = 0;
 
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getYear() == year) &&
                 ((temp.getSizeAsDouble() != null) && (temp.getSize() > 0))) {
                 total += temp.getSize();
@@ -752,7 +729,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         double total = 0;
         double avg = 0;
 
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if (temp.getYear() == year) {
                 if ((temp.getSizeAsDouble() != null) && (temp.getSize() > 0)) {
                     if ((temp.getSizeGuess().equals("directly measured")) ||
@@ -772,14 +750,16 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
 
     // use the index identifier, not the full name of the keyword
     public boolean isDescribedByPhotoKeyword(Keyword word) {
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if (temp.hasKeyword(word)) { return true; }
         }
         return false;
     }
 
     public boolean wasSightedInMonth(int year, int month) {
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getYear() == year) && (temp.getMonth() == month)) {
                 return true;
             }
@@ -799,7 +779,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         gcMax.set(java.util.Calendar.MINUTE, 59);
         gcMax.set(java.util.Calendar.SECOND, 59);
 
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getDateInMilliseconds() != null) &&
                 (temp.getDateInMilliseconds() >= gcMin.getTimeInMillis()) &&
                 (temp.getDateInMilliseconds() <= gcMax.getTimeInMillis())) {
@@ -823,7 +804,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         gcMax.set(java.util.Calendar.MINUTE, 59);
         gcMax.set(java.util.Calendar.SECOND, 59);
 
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getLocationID() != null) && (!temp.getLocationID().trim().equals("")) &&
                 (temp.getLocationID().trim().equals(locCode))) {
                 if ((temp.getDateInMilliseconds() != null) &&
@@ -850,7 +832,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         gcMax.set(java.util.Calendar.MINUTE, 59);
         gcMax.set(java.util.Calendar.SECOND, 59);
 
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getDateInMilliseconds() != null) &&
                 (temp.getDateInMilliseconds() >= gcMin.getTimeInMillis()) &&
                 (temp.getDateInMilliseconds() <= gcMax.getTimeInMillis())) {
@@ -872,7 +855,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         gcMax.set(java.util.Calendar.MINUTE, 59);
         gcMax.set(java.util.Calendar.SECOND, 59);
 
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getDateInMilliseconds() != null) &&
                 (temp.getDateInMilliseconds() >= gcMin.getTimeInMillis()) &&
                 (temp.getDateInMilliseconds() <= gcMax.getTimeInMillis()) &&
@@ -986,7 +970,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         Vector final_encs = new Vector();
 
         if (encounters != null) {
-            for (Encounter temp : evidenceEncounters()) {
+            for (int c = 0; c < encounters.size(); c++) {
+                Encounter temp = (Encounter)encounters.get(c);
                 final_encs.add(temp);
             }
         }
@@ -1006,7 +991,7 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
 
     // for the scenario where you don't have permission to view this, but you'd like to
     public String getAnEncounterOwner() {
-        for (Encounter enc : evidenceEncounters()) {
+        for (Encounter enc : encounters) {
             if (Util.stringExists(enc.getAssignedUsername())) return enc.getAssignedUsername();
         }
         return null;
@@ -1177,7 +1162,7 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     // what an encounter states about its animal, as { genus, specificEpithet } with anything unstated
     // (empty, whitespace, "unknown", "none") left null, or null when it states neither
     private static String[] statedTaxonomy(Encounter enc) {
-        if (enc == null || enc.fromMobile()) return null;
+        if (enc == null) return null;
         String genus = statedTaxonomyPart(enc.getGenus());
         String epithet = statedTaxonomyPart(enc.getSpecificEpithet());
         if ((genus == null) && (epithet == null)) return null;
@@ -1237,7 +1222,7 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     // what an encounter contributes to its individual's taxonomy: the same value individuals.jsp
     // already displays for it, so a genus-only sighting counts and "unknown" does not
     private static String encounterTaxonomy(Encounter enc) {
-        if (enc == null || enc.fromMobile()) return null;
+        if (enc == null) return null;
         return Util.taxonomyString(enc.getGenus(), enc.getSpecificEpithet());
     }
 
@@ -1370,8 +1355,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     public String setSexFromEncounters(boolean force) {
         if (!force && (sex != null) && !sex.equals("unknown")) return getSex();
         if ((encounters == null) || (encounters.size() < 1)) return getSex();
-        for (Encounter enc : evidenceEncounters()) {
-            if (!enc.fromMobile() && enc.getSex() != null && !enc.getSex().equals("unknown")) {
+        for (Encounter enc : encounters) {
+            if (enc.getSex() != null && !enc.getSex().equals("unknown")) {
                 sex = enc.getSex();
                 setVersion();
                 return getSex();
@@ -1387,7 +1372,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     public double getLastEstimatedSize() {
         double lastSize = 0;
 
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getSizeAsDouble() != null) && (temp.getSize() > lastSize)) {
                 lastSize = temp.getSize();
             }
@@ -1409,7 +1395,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         for (int c = 0; c < encounters.size(); c++) {
             try {
                 Encounter temp = (Encounter)encounters.get(c);
-                if (temp.awaitingMobileReview()) continue;
                 if ((temp.getLocationID() != null) && (!temp.getLocationID().trim().equals("")) &&
                     (temp.getLocationID().trim().equals(locationCode))) {
                     return true;
@@ -1422,7 +1407,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     public ArrayList<String> participatesInTheseVerbatimEventDates() {
         ArrayList<String> vbed = new ArrayList<String>();
 
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getVerbatimEventDate() != null) &&
                 (!vbed.contains(temp.getVerbatimEventDate()))) {
                 vbed.add(temp.getVerbatimEventDate());
@@ -1434,7 +1420,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     public ArrayList<String> participatesInTheseLocationIDs() {
         ArrayList<String> vbed = new ArrayList<String>();
 
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getLocationID() != null) && (!vbed.contains(temp.getLocationID()))) {
                 vbed.add(temp.getLocationID());
             }
@@ -1452,7 +1439,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     }
 
     public boolean wasSightedInVerbatimEventDate(String ved) {
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getVerbatimEventDate() != null) &&
                 (temp.getVerbatimEventDate().equals(ved))) {
                 return true;
@@ -1462,7 +1450,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     }
 
     public boolean wasSightedByUser(String user) {
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getSubmitterID() != null) && (temp.getSubmitterID().equals(user))) {
                 return true;
             }
@@ -1477,7 +1466,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     public int getEarliestSightingYear() {
         int lowestYear = 5000;
 
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getYear() < lowestYear) && (temp.getYear() > 0)) {
                 lowestYear = temp.getYear();
             }
@@ -1488,7 +1478,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     public long getEarliestSightingTime() {
         long lowestTime = GregorianCalendar.getInstance().getTimeInMillis();
 
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getDateInMilliseconds() != null) &&
                 (temp.getDateInMilliseconds() < lowestTime) && (temp.getYear() > 0))
                 lowestTime = temp.getDateInMilliseconds();
@@ -1545,7 +1536,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     public int getNumberTrainableEncounters() {
         int count = 0;
 
-        for (Encounter enc : evidenceEncounters()) {
+        for (int iter = 0; iter < encounters.size(); iter++) {
+            Encounter enc = (Encounter)encounters.get(iter);
             if ((enc.getSpots() != null) && (enc.getSpots().size() > 0)) {
                 count++;
             }
@@ -1556,7 +1548,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     public int getNumberRightTrainableEncounters() {
         int count = 0;
 
-        for (Encounter enc : evidenceEncounters()) {
+        for (int iter = 0; iter < encounters.size(); iter++) {
+            Encounter enc = (Encounter)encounters.get(iter);
             if (enc.getRightSpots().size() > 0) {
                 count++;
             }
@@ -1568,7 +1561,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         int count = 0;
         Vector results = new Vector();
 
-        for (Encounter enc : evidenceEncounters()) {
+        for (int iter = 0; iter < encounters.size(); iter++) {
+            Encounter enc = (Encounter)encounters.get(iter);
             if (enc.getSpots().size() > 0) {
                 results.add(enc);
             }
@@ -1580,7 +1574,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         int count = 0;
         Vector results = new Vector();
 
-        for (Encounter enc : evidenceEncounters()) {
+        for (int iter = 0; iter < encounters.size(); iter++) {
+            Encounter enc = (Encounter)encounters.get(iter);
             if (enc.getRightSpots().size() > 0) {
                 results.add(enc);
             }
@@ -1611,7 +1606,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
             startYear = m_endYear;
             startMonth = m_endMonth;
         }
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if ((temp.getYear() > startYear) && (temp.getYear() < endYear)) {
                 if ((temp.getSizeAsDouble() != null) && (temp.getSize() > 0)) {
                     avgLength += temp.getSize();
@@ -1665,7 +1661,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
             startYear = m_endYear;
             startMonth = m_endMonth;
         }
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if (temp.hasMeasurement(measurementType)) {
                 List<Measurement> measures = temp.getMeasurements();
                 if ((temp.getYear() > startYear) && (temp.getYear() < endYear)) {
@@ -1722,7 +1719,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
             startYear = m_endYear;
             startMonth = m_endMonth;
         }
-        for (Encounter enc : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter enc = (Encounter)encounters.get(c);
             if ((enc.getTissueSamples() != null) && (enc.getTissueSamples().size() > 0)) {
                 List<TissueSample> samples = enc.getTissueSamples();
                 int numTissueSamples = samples.size();
@@ -1880,7 +1878,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
 
         for (int i = 0; i < numEncounters; i++) {
             Encounter enc = (Encounter)encounters.get(i);
-            if (enc.awaitingMobileReview()) continue;
             Iterator<Keyword> it = myShepherd.getAllKeywords();
             while (it.hasNext()) {
                 Keyword word = it.next();
@@ -1899,7 +1896,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
             int numEncounters = encounters.size();
             for (int i = 0; i < numEncounters; i++) {
                 Encounter enc = (Encounter)encounters.get(i);
-                if (enc.awaitingMobileReview()) continue;
                 if (enc.getTissueSamples() != null) {
                     List<TissueSample> list = enc.getTissueSamples();
                     if (list.size() > 0) {
@@ -1918,7 +1914,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
 
         for (int i = 0; i < numEncounters; i++) {
             Encounter enc = (Encounter)encounters.get(i);
-            if (enc.awaitingMobileReview()) continue;
             if (enc.getSinglePhotoVideo() != null) {
                 List<SinglePhotoVideo> list = enc.getSinglePhotoVideo();
                 if (list.size() > 0) {
@@ -1940,7 +1935,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         int numEncounters = encounters.size();
         for (int i = 0; i < numEncounters; i++) {
             Encounter enc = (Encounter)encounters.get(i);
-            if (enc.awaitingMobileReview()) continue;
             if (enc.getDynamicPropertyValue(propertyName) != null) {
                 listPropertyValues.add(enc.getDynamicPropertyValue(propertyName));
             }
@@ -1954,7 +1948,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
 
         for (int i = 0; i < numEncs; i++) {
             Encounter enc = (Encounter)encounters.get(i);
-            if (enc.awaitingMobileReview()) continue;
             if (enc.getPatterningCode() != null) { return enc.getPatterningCode(); }
         }
         return null;
@@ -1972,7 +1965,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         int highestYear = 0;
 
         if (encounters != null) {
-            for (Encounter temp : evidenceEncounters()) {
+            for (int c = 0; c < encounters.size(); c++) {
+                Encounter temp = (Encounter)encounters.get(c);
                 if ((temp.getYear() < lowestYear) && (temp.getYear() > 0))
                     lowestYear = temp.getYear();
                 if (temp.getYear() > highestYear) highestYear = temp.getYear();
@@ -1998,7 +1992,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         boolean right = false;
         boolean leftRightTogether = false;
 
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if (temp.getLocationCode().startsWith(locCode)) {
                 if ((temp.getDateInMilliseconds() != null) &&
                     (temp.getDateInMilliseconds() >= gcMin.getTimeInMillis()) &&
@@ -2026,7 +2021,7 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     public String getGenusSpeciesDeep() {
         if (getTaxonomyString() != null) return getTaxonomyString();
         if (Util.collectionIsEmptyOrNull(encounters)) return null;
-        for (Encounter enc : evidenceEncounters()) {
+        for (Encounter enc : encounters) {
             String s = Util.taxonomyString(enc.getGenus(), enc.getSpecificEpithet());
             if (s != null) return s; // return first one we hit
         }
@@ -2039,7 +2034,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     }
 
     public String getGeneticSex() {
-        for (Encounter temp : evidenceEncounters()) {
+        for (int c = 0; c < encounters.size(); c++) {
+            Encounter temp = (Encounter)encounters.get(c);
             if (temp.getGeneticSex() != null) { return temp.getGeneticSex(); }
         }
         return null;
@@ -2171,7 +2167,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         // process encounters
         for (int i = 0; i < numEncounters; i++) {
             Encounter enc = (Encounter)encounters.get(i);
-            if (enc.awaitingMobileReview()) continue;
             List<User> allUsers = new ArrayList<User>();
             if (enc.getSubmitters() != null) allUsers.addAll(enc.getSubmitters());
             if (enc.getPhotographers() != null) allUsers.addAll(enc.getPhotographers());
@@ -2207,12 +2202,10 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         if (numEncs > 1) {
             for (int y = 0; y < numEncs; y++) {
                 Encounter thisEnc = (Encounter)encounters.get(y);
-                if (thisEnc.awaitingMobileReview()) continue;
                 if ((thisEnc.getLatitudeAsDouble() != null) &&
                     (thisEnc.getLongitudeAsDouble() != null)) {
                     for (int z = (y + 1); z < numEncs; z++) {
                         Encounter nextEnc = (Encounter)encounters.get(z);
-                        if (nextEnc.awaitingMobileReview()) continue;
                         if ((nextEnc.getLatitudeAsDouble() != null) &&
                             (nextEnc.getLongitudeAsDouble() != null)) {
                             try {
@@ -2246,10 +2239,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         if (numEncs > 1) {
             for (int y = 0; y < numEncs; y++) {
                 Encounter thisEnc = (Encounter)encounters.get(y);
-                if (thisEnc.awaitingMobileReview()) continue;
                 for (int z = (y + 1); z < numEncs; z++) {
                     Encounter nextEnc = (Encounter)encounters.get(z);
-                    if (nextEnc.awaitingMobileReview()) continue;
                     if ((thisEnc.getDateInMilliseconds() != null) &&
                         (nextEnc.getDateInMilliseconds() != null)) {
                         long tempMaxTime = Math.abs(thisEnc.getDateInMilliseconds().longValue() -
@@ -2270,7 +2261,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
 
         for (int c = 0; c < numEncs; c++) {
             Encounter temp = (Encounter)encounters.get(c);
-            if (temp.awaitingMobileReview()) continue;
             if ((temp.getAssignedUsername() != null) &&
                 (!allIDs.contains(temp.getAssignedUsername()))) {
                 allIDs.add(temp.getAssignedUsername());
@@ -2331,12 +2321,10 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
             if (numEncs > 0) {
                 for (int y = 0; y < numEncs; y++) {
                     Encounter thisEnc = (Encounter)encounters.get(y);
-                    if (thisEnc.awaitingMobileReview()) continue;
                     if ((thisEnc.getLatitudeAsDouble() != null) &&
                         (thisEnc.getLongitudeAsDouble() != null)) {
                         for (int z = 0; z < numOtherEncs; z++) {
                             Encounter nextEnc = otherIndy.getEncounter(z);
-                            if (nextEnc.awaitingMobileReview()) continue;
                             if ((nextEnc.getLatitudeAsDouble() != null) &&
                                 (nextEnc.getLongitudeAsDouble() != null)) {
                                 try {
@@ -2379,7 +2367,7 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         Vector<Encounter> all = this.getEncounters();
         if ((all == null) || all.isEmpty()) return false;
         for (Encounter enc : all) {
-            if (!enc.awaitingMobileReview() && enc.canUserView(user, myShepherd)) return true;
+            if (enc.canUserView(user, myShepherd)) return true;
         }
         return false;
     }
@@ -2445,7 +2433,7 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         jobj.put("url", this.getUrl(request));
         jobj.put("sex", this.getSex());
         jobj.put("nickname", this.getNickName());
-        jobj.put("numberEncounters", this.evidenceCount());
+        jobj.put("numberEncounters", this.getNumEncounters());
         jobj.put("numberLocations", this.getNumberLocations());
         jobj.put("maxYearsBetweenResightings", getMaxNumYearsBetweenSightings());
         // note this does not re-compute thumbnail url (so we can get thumbnails on searchResults in a reasonable time)
@@ -2479,7 +2467,8 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     throws org.datanucleus.api.rest.orgjson.JSONException {
         org.datanucleus.api.rest.orgjson.JSONArray resultArray =
             new org.datanucleus.api.rest.orgjson.JSONArray();
-        for (Encounter tempEnc : evidenceEncounters()) {
+        for (int i = 0; i < encounters.size(); i++) {
+            Encounter tempEnc = (Encounter)encounters.get(i);
             Util.concatJsonArrayInPlace(resultArray, tempEnc.sanitizeMedia(request));
         }
         return resultArray;
@@ -2699,13 +2688,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         myShepherd.closeDBTransaction();
         return "<div class=\"row-lock " + collabClass +
                    " collaboration-button\" data-multiuser=\"" + data + "\">&nbsp;</div>";
-    }
-
-    void refreshAfterMobileReview(boolean withdrawn) {
-        dateFirstIdentified = null;
-        dateTimeLatestSighting = null;
-        if (withdrawn) thumbnailUrl = null;
-        refreshDependentProperties();
     }
 
     public void refreshDependentProperties() {
@@ -3074,7 +3056,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         java.util.Set<String> viewers = new java.util.LinkedHashSet<String>();
         if (encs != null) {
             for (Encounter enc : encs) {
-                if (enc.awaitingMobileReview()) continue;
                 org.json.JSONObject acl = enc.opensearchAclFields(myShepherd);
                 if (acl.optBoolean("publiclyReadable", false)) pub = true;
                 String sid = acl.optString("submitterUserId", null);
@@ -3208,13 +3189,13 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         if (this.getNumEncounters() > 0) {
             Set<String> users = new HashSet<String>();
             Set<String> encIds = new HashSet<String>();
-            jgen.writeNumberField("numberEncounters", this.evidenceCount());
+            jgen.writeNumberField("numberEncounters", this.getNumEncounters());
             Set<String> occIds = new HashSet<String>();
             List<Double> dlats = new ArrayList<Double>();
             List<Double> dlons = new ArrayList<Double>();
             Map<MarkedIndividual, Integer> coMap = new HashMap<MarkedIndividual, Integer>();
             int numMAs = 0;
-            for (Encounter enc : evidenceEncounters()) {
+            for (Encounter enc : this.encounters) {
                 encIds.add(enc.getId());
                 numMAs += enc.numAnnotations();
                 users.addAll(enc.getAllSubmitterIds(myShepherd));

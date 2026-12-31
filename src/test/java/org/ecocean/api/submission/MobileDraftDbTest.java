@@ -3,6 +3,8 @@ package org.ecocean.api.submission;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
+import java.util.Set;
+import java.util.TreeSet;
 import org.ecocean.CommonConfiguration;
 import org.ecocean.Encounter;
 import org.ecocean.IAJsonProperties;
@@ -11,7 +13,9 @@ import org.ecocean.MarkedIndividual;
 import org.ecocean.export.MobilePackJobs;
 import org.json.JSONArray;
 import java.util.function.Supplier;
+import org.ecocean.Organization;
 import org.ecocean.Role;
+import org.ecocean.security.Collaboration;
 import org.ecocean.User;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.shepherd.core.TestPostgresContext;
@@ -29,7 +33,7 @@ class MobileDraftDbTest {
     static TestPostgresContext db;
     static final MobileSite site = MobileObservationTest.SITE;
     static final String owner = MobileObservationTest.OWNER;
-    static final String reviewer = next();
+    static final String curator = next();
     static Supplier<Shepherd> factory;
     static MobileDrafts phone;
 
@@ -48,18 +52,82 @@ class MobileDraftDbTest {
             Role grant = new Role("field", Role.API_SUBMISSION);
             grant.setContext("context0");
             sh.getPM().makePersistent(grant);
-            User admin = new User("reviewer", reviewer);
-            admin.setUsername("reviewer");
-            Role review = new Role("reviewer", "admin");
-            review.setContext("context0");
+            User other = new User("curator", curator);
+            other.setUsername("curator");
+            sh.getPM().makePersistent(other);
+            Role admin = new Role("curator", "admin");
+            admin.setContext("context0");
             sh.getPM().makePersistent(admin);
-            sh.getPM().makePersistent(review);
             assertTrue(sh.commitDBTransactionWithStatus());
         } finally { sh.rollbackAndClose(); }
     }
 
     @AfterAll static void cleanup() { if (db != null) db.close(); }
     static String next() { return UUID.randomUUID().toString(); }
+
+    @Test void profileEditUsesExistingMembershipInsteadOfReadAccess() {
+        String actor = next(), peer = next();
+        String shared, visible, empty, publicOnly;
+        Shepherd sh = factory.get();
+        try {
+            sh.beginDBTransaction();
+            User manager = new User("manager",actor), teammate = new User("peer",peer);
+            manager.setUsername("manager");
+            teammate.setUsername("peer");
+            sh.getPM().makePersistent(manager);
+            sh.getPM().makePersistent(teammate);
+            Organization group = new Organization("Pilot");
+            sh.getPM().makePersistent(group);
+            manager.addOrganization(group);
+            teammate.addOrganization(group);
+            for (String role : new String[]{Organization.ROLE_MANAGER,"area-1",Role.API_SUBMISSION}) {
+                Role grant = new Role("manager",role);
+                grant.setContext("context0");
+                sh.getPM().makePersistent(grant);
+            }
+            // Classic orgAdmin edit access takes precedence over explicit view collaboration
+            // for fellow organization members only.
+            for (String ownerName : new String[]{"peer","curator"}) {
+                Collaboration read = new Collaboration("manager",ownerName);
+                read.setState(Collaboration.STATE_APPROVED);
+                sh.getPM().makePersistent(read);
+            }
+            shared = profile(sh,"peer");
+            visible = profile(sh,"curator");
+            publicOnly = profile(sh,"public");
+            empty = profile(sh,null);
+            assertTrue(sh.commitDBTransactionWithStatus());
+        } finally { sh.rollbackAndClose(); }
+
+        sh = factory.get();
+        try {
+            sh.beginDBTransaction();
+            var ids = new TreeSet<>(Set.of(shared,visible,publicOnly,empty));
+            JSONObject input = new JSONObject().put("ownerId",actor).put("username","manager");
+            assertEquals(Set.of(shared),MobileLinks.editableProfiles(sh,input,ids,true));
+            input.put("ownerId",curator).put("username","curator");
+            assertEquals(ids,MobileLinks.editableProfiles(sh,input,ids,false));
+            // Admin profile access alone never authorizes an import.
+            Shepherd transaction = sh;
+            assertEquals("MOBILE_ROLE_REQUIRED", assertThrows(SubmissionException.class,
+                () -> MobileLinks.editableProfiles(transaction,input,ids,true)).code);
+        } finally { sh.rollbackAndClose(); }
+    }
+
+    private static String profile(Shepherd sh, String ownerName) {
+        MarkedIndividual animal = new MarkedIndividual();
+        animal.setSkipAutoIndexing(true);
+        if (ownerName != null) {
+            Encounter reference = new Encounter(false);
+            reference.setSkipAutoIndexing(true);
+            reference.setSubmitterID(ownerName);
+            reference.setLocationID("area-1");
+            animal.addEncounter(reference);
+            reference.setIndividual(animal);
+        }
+        sh.getPM().makePersistent(animal);
+        return animal.getId();
+    }
 
     @Test void ownerOnlyReplayAndOneSuccessorAfterCancellation() {
         try (var m = mockStatic(MobileObservation.class, CALLS_REAL_METHODS)) {
@@ -114,7 +182,7 @@ class MobileDraftDbTest {
         assertTrue(stop.getBoolean("withdrawn"));
         assertWireReservation(stop, id, attempt, request);
         assertEquals(409, assertThrows(SubmissionException.class,
-            () -> phone.withdraw(reviewer,attempt,request)).status);
+            () -> phone.withdraw(curator,attempt,request)).status);
         assertEquals(409, assertThrows(SubmissionException.class,
             () -> phone.withdraw(owner,attempt,new JSONObject(request.toString())
                 .put("requestSha256", "0".repeat(64)))).status);
@@ -252,13 +320,12 @@ class MobileDraftDbTest {
             assertFalse(result.toString().contains(target));
             assertEquals(2,result.getJSONArray("rows").length(),result.toString());
             verifyEncounters(target, result);
-            reviewAndWithdraw(result.getJSONArray("rows").getJSONObject(0).getJSONArray("encounterIds").getString(0));
             assertEquals(409, assertThrows(SubmissionException.class,
                 () -> phone.create("context0",owner,next(),new JSONObject(in.toString()).put("previousId",id))).status);
             assertNull(worker.claimNext("context0"));
             knownRollbackThenNormalImport(in, storage, receive, worker);
+            profilePermissionChanges(in, file, job, storage, receive, worker);
             revokedBeforeImport(in, storage, receive, worker);
-            verifySchemaUpgrade();
         } finally {
             org.ecocean.TestIAJsonPropertiesUtil.override(null);
             org.ecocean.media.AssetStore.init(java.util.Collections.emptyList());
@@ -270,36 +337,6 @@ class MobileDraftDbTest {
             () -> phone.create("context0", owner, attempt, input));
         assertEquals(code, error.code);
         assertEquals(422, error.status);
-    }
-
-    private void reviewAndWithdraw(String id) throws Exception {
-        for (String state : new String[]{"approved", "unapproved"}) {
-            Shepherd sh = factory.get();
-            try {
-                sh.beginDBTransaction();
-                Encounter enc = sh.getEncounter(id);
-                enc.setSkipAutoIndexing(true);
-                enc.getIndividual().setSkipAutoIndexing(true);
-                enc.getAnnotations().get(0).setSkipAutoIndexing(true);
-                assertEquals("approved".equals(state),enc.awaitingMobileReview());
-                JSONObject patch = new JSONObject().put("op","replace").put("path","state").put("value",state)
-                    .put("mobileReviewRevision",enc.mobileReviewRevision());
-                if ("approved".equals(state))
-                    assertThrows(org.ecocean.api.ApiException.class, () -> enc.processPatch(
-                        new JSONArray().put(patch).put(patch), sh.getUserByUUID(reviewer), sh));
-                assertTrue(enc.processPatch(new JSONArray().put(patch),sh.getUserByUUID(reviewer),sh).getBoolean("success"));
-                try (java.sql.Connection other = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(),
-                        postgres.getUsername(), postgres.getPassword());
-                     java.sql.PreparedStatement s = other.prepareStatement(
-                        "SELECT 1 FROM \"ENCOUNTER\" WHERE \"CATALOGNUMBER\" = ? FOR UPDATE NOWAIT")) {
-                    s.setString(1,id);
-                    assertEquals("55P03",assertThrows(java.sql.SQLException.class,s::executeQuery).getSQLState());
-                }
-                assertEquals("approved".equals(state),enc.getAnnotations().get(0).getMatchAgainst());
-                assertEquals("approved".equals(state) ? 2 : 1,enc.getIndividual().refreshNumberEncounters());
-                assertTrue(sh.commitDBTransactionWithStatus());
-            } finally { sh.rollbackAndClose(); }
-        }
     }
 
     private String queue(JSONObject input, SubmissionFiles storage, SubmissionStore.Receiver receiver) throws Exception {
@@ -360,10 +397,8 @@ class MobileDraftDbTest {
             warm.beginDBTransaction();
             Encounter linked = warm.getEncounter(rows.getJSONObject(1).getJSONArray("encounterIds").getString(0));
             assertTrue(linked.getIndividual().getEncounters().contains(linked));
-            assertTrue(linked.awaitingMobileReview());
+            assertEquals("unapproved", linked.getState());
         } finally { warm.rollbackAndClose(); }
-        String encounter = rows.getJSONObject(1).getJSONArray("encounterIds").getString(0);
-        for (Move mode : Move.values()) moveApprovedEncounter(encounter, mode);
     }
 
     // Closing a shared PMF mid-test can deadlock a background indexer. Use a
@@ -374,90 +409,136 @@ class MobileDraftDbTest {
         finally { clear.rollbackAndClose(); }
     }
 
-    private enum Move { REMOVE_FIRST, ADD_FIRST, UNLINK }
+    // Same photo, three independent outcomes. A change of edit access after queueing
+    // must change only the link, never lose a sighting or grant access through a new row.
+    private void profilePermissionChanges(JSONObject original, Path file, JSONObject job,
+            SubmissionFiles storage, SubmissionStore.Receiver receive, SubmissionJobs worker) throws Exception {
+        String protectedId;
+        Shepherd seed = factory.get();
+        try {
+            seed.beginDBTransaction();
+            Encounter ref = new Encounter(false);
+            ref.setSkipAutoIndexing(true);
+            ref.setTaxonomyFromString("Giraffa giraffa giraffa");
+            ref.setSubmitterID("curator");
+            MarkedIndividual protectedAnimal = new MarkedIndividual("Private current name", ref);
+            protectedAnimal.setSkipAutoIndexing(true);
+            ref.setIndividual(protectedAnimal);
+            seed.getPM().makePersistent(protectedAnimal);
+            protectedId = protectedAnimal.getId();
+            Collaboration c = new Collaboration("curator","field");
+            c.setState(Collaboration.STATE_EDIT_PRIV);
+            seed.getPM().makePersistent(c);
+            assertTrue(seed.commitDBTransactionWithStatus());
+        } finally { seed.rollbackAndClose(); }
 
-    private void moveApprovedEncounter(String encounterId, Move mode) throws Exception {
-        String source, destination;
+        String key = MobilePackJobs.scopedIdentity(site.instance, protectedId);
+        job.getJSONObject("mobileMembers").put(key, protectedId);
+        job.put("mobileNames", new JSONObject().put(key, "Pack <Gerry> & calf"));
+        Files.writeString(file, job.toString());
+        JSONObject input = new JSONObject(original.toString());
+        input.getJSONArray("animals").put(MobileObservationTest.animal(0).put("individual",key)
+            .put("decision","manual").put("box",new JSONArray().put(0).put(20).put(20).put(10)));
+
+        // First downgrade edit to view, then remove view, finally grant edit while queued.
+        for (String access : new String[]{Collaboration.STATE_APPROVED, Collaboration.STATE_REJECTED, Collaboration.STATE_EDIT_PRIV}) {
+            boolean allow = Collaboration.STATE_EDIT_PRIV.equals(access);
+            boolean notes = Collaboration.STATE_APPROVED.equals(access);
+            if (!notes) input.remove("notes");
+            input.put("observationId",next());
+            String id = queue(input,storage,receive);
+            assertEquals(id,worker.claimNext("context0"));
+            changeCollaboration(access);
+            checkTaxonomyForLink(input,job,allow);
+            worker.execute("context0",id,(draft,sh) -> {
+                JSONObject imported = new SubmissionImporter().execute(draft,draft.getJobId(),sh,storage);
+                if (allow) checkEditLock();
+                return imported;
+            });
+            clearSharedCache();
+            JSONObject result = phone.results("context0",owner,id,false,0,100);
+            assertEquals("imported",result.getString("state"),result.toString());
+            assertFalse(result.toString().contains(protectedId));
+            JSONArray rows = result.getJSONArray("rows");
+            assertEquals(3, rows.length());
+            assertTrue(rows.getJSONObject(0).getBoolean("linked"));
+            assertFalse(rows.getJSONObject(0).getBoolean("proposed"));
+            assertFalse(rows.getJSONObject(1).getBoolean("linked"));
+            assertFalse(rows.getJSONObject(1).getBoolean("proposed"));
+            JSONObject row = rows.getJSONObject(2);
+            assertEquals(allow, row.getBoolean("linked"));
+            assertEquals(!allow, row.getBoolean("proposed"));
+            assertEquals("unapproved",row.getString("stateAtImport"));
+            assertTrue(rows.similar(phone.results("context0",owner,id,false,0,100).getJSONArray("rows")));
+            Shepherd sh = factory.get();
+            try {
+                sh.beginDBTransaction();
+                Encounter enc = sh.getEncounter(row.getJSONArray("encounterIds").getString(0));
+                assertEquals("field",enc.getSubmitterID());
+                assertEquals("unapproved",enc.getState());
+                assertEquals(allow ? protectedId : null, enc.getIndividualID());
+                MarkedIndividual profile = sh.getMarkedIndividual(protectedId);
+                assertEquals(allow ? 2 : 1, profile.getEncounters().size());
+                String comments = enc.getRComments();
+                assertEquals(notes, comments.contains("East &lt;water&gt; &amp; herd"));
+                if (!allow) {
+                    assertEquals(1,comments.split(key, -1).length - 1);
+                    assertTrue(comments.contains("Pack &lt;Gerry&gt; &amp; calf"));
+                    assertTrue(comments.contains(job.getString("jobId")));
+                    assertFalse(comments.contains(protectedId));
+                    assertFalse(comments.contains("Private current name"));
+                } else assertFalse(comments.contains(key));
+                // Same submitter may use the site's ordinary state transition.
+                enc.setSkipAutoIndexing(true);
+                JSONObject edit = new JSONObject().put("op","replace").put("path","state").put("value","approved");
+                User submitter = sh.getUserByUUID(owner);
+                assertTrue(enc.canUserEdit(submitter, sh));
+                assertTrue(enc.processPatch(new JSONArray().put(edit),submitter,sh).getBoolean("success"));
+                assertEquals("approved",enc.getState());
+            } finally { sh.rollbackAndClose(); }
+        }
+        // With the normal profile rules, the linked sighting is now itself
+        // an owned encounter, even after the initial edit grant is withdrawn.
+        changeCollaboration(Collaboration.STATE_REJECTED);
         Shepherd sh = factory.get();
         try {
             sh.beginDBTransaction();
-            Encounter enc = sh.getEncounter(encounterId);
-            source = enc.getIndividualID();
-            enc.setSkipAutoIndexing(true);
-            enc.getIndividual().setSkipAutoIndexing(true);
-            enc.getAnnotations().get(0).setSkipAutoIndexing(true);
-            enc.approveMobile(sh.getUserByUUID(reviewer), sh);
-            assertFalse(enc.awaitingMobileReview());
-            assertTrue(enc.getAnnotations().get(0).getMatchAgainst());
-            destination = null;
-            if (mode != Move.UNLINK) {
-                MarkedIndividual other = new MarkedIndividual();
-                other.setSkipAutoIndexing(true);
-                sh.getPM().makePersistent(other);
-                destination = other.getId();
-            }
-            assertTrue(sh.commitDBTransactionWithStatus());
-        } finally { sh.rollbackAndClose(); }
-        clearSharedCache();
-        // Existing Wildbook callers can change the inverse collections without
-        // calling Encounter.setIndividual. Preserve that managed relation.
-        sh = factory.get();
-        try {
-            sh.beginDBTransaction();
-            Encounter enc = sh.getEncounter(encounterId);
-            MarkedIndividual from = sh.getMarkedIndividual(source);
-            MarkedIndividual to = destination == null ? null : sh.getMarkedIndividual(destination);
-            enc.setSkipAutoIndexing(true);
-            enc.getAnnotations().get(0).setSkipAutoIndexing(true);
-            from.setSkipAutoIndexing(true);
-            if (to != null) to.setSkipAutoIndexing(true);
-            if (mode == Move.ADD_FIRST) assertTrue(to.addEncounter(enc));
-            assertTrue(from.removeEncounter(enc));
-            assertTrue(enc.awaitingMobileReview());
-            assertFalse(enc.getAnnotations().get(0).getMatchAgainst());
-            if (mode == Move.REMOVE_FIRST) assertTrue(to.addEncounter(enc));
-            assertTrue(sh.commitDBTransactionWithStatus());
-        } finally { sh.rollbackAndClose(); }
-        clearSharedCache();
-        sh = factory.get();
-        try {
-            sh.beginDBTransaction();
-            Encounter enc = sh.getEncounter(encounterId);
-            assertEquals(destination,enc.getIndividualID());
-            assertTrue(enc.awaitingMobileReview());
-            assertEquals("unapproved",enc.getState());
-            assertFalse(enc.getAnnotations().get(0).getMatchAgainst());
-            assertFalse(sh.getMarkedIndividual(source).getEncounters().contains(enc));
-            if (destination != null) {
-                assertTrue(enc.getIndividual().getEncounters().contains(enc));
-                assertEquals(0,enc.getIndividual().refreshNumberEncounters());
-            }
+            assertEquals(Set.of(protectedId),
+                MobileLinks.editableProfiles(sh,input,new TreeSet<>(Set.of(protectedId)),false));
         } finally { sh.rollbackAndClose(); }
     }
 
-    private void verifySchemaUpgrade() throws Exception {
-        String upgrade = Files.readString(Path.of("docs/design/submissions/mobile-columns.sql"));
-        try (var conn = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword());
-                var statement = conn.createStatement()) {
-            // Assert the actual JDO-created names, types and nullability before applying any ALTER.
-            statement.execute(upgrade.substring(upgrade.indexOf("DO $verify$"),upgrade.indexOf("COMMIT;")));
-            statement.execute(upgrade);
-            // Temporary tables take precedence over the populated application tables.
-            for (String table : new String[]{"\"ENCOUNTER\"","\"ANNOTATION\""}) {
-                statement.execute("CREATE TEMP TABLE " + table + " (id integer PRIMARY KEY)");
-                statement.execute("INSERT INTO " + table + " VALUES (1)");
-            }
-            statement.execute(upgrade);
-            statement.execute(upgrade);
-            try (var r = statement.executeQuery("SELECT count(*) FROM \"ENCOUNTER\" JOIN \"ANNOTATION\" USING (id)" +
-                    " WHERE id=1 AND \"MOBILEORIGINATORID\" IS NULL AND \"MOBILEREVIEWERID\" IS NULL" +
-                    " AND \"MOBILEHELDBY\" IS NULL AND \"MOBILEMATCHINTENT\" IS NULL")) {
-                assertTrue(r.next());
-                assertEquals(1,r.getInt(1));
-            }
-            statement.execute("ALTER TABLE \"ANNOTATION\" ALTER COLUMN \"MOBILEMATCHINTENT\" SET DEFAULT true");
-            assertEquals("P0001",assertThrows(java.sql.SQLException.class,() -> statement.execute(upgrade)).getSQLState());
-            statement.execute("ROLLBACK");
+    private void checkTaxonomyForLink(JSONObject input, JSONObject job, boolean canEdit) {
+        // A proposal uses only the published pack. Never disclose a more recent
+        // change to a protected profile. An actual link requires live agreement.
+        String species = "Giraffa reticulata";
+        JSONObject other = new JSONObject(job.toString()).put("taxonomy",species);
+        JSONObject row = input.getJSONArray("animals").getJSONObject(2);
+        JSONObject one = new JSONObject(input.toString()).put("animals",new JSONArray().put(row)).put("taxonomy",species);
+        Shepherd sh = factory.get();
+        try {
+            sh.beginDBTransaction();
+            if (canEdit) assertEquals("MOBILE_ID_UNAVAILABLE", assertThrows(SubmissionException.class,
+                () -> MobileLinks.resolve(one,other,sh,false)).code);
+            else assertNotNull(MobileLinks.resolve(one,other,sh,false));
+        } finally { sh.rollbackAndClose(); }
+    }
+
+    private void changeCollaboration(String state) {
+        Shepherd sh = factory.get();
+        try {
+            sh.beginDBTransaction();
+            Collaboration.persistedCollaborationsForUser(sh,"field").stream()
+                .filter(c -> "curator".equals(c.getUsername1())).findFirst().orElseThrow().setState(state);
+            assertTrue(sh.commitDBTransactionWithStatus());
+        } finally { sh.rollbackAndClose(); }
+    }
+
+    private void checkEditLock() throws Exception {
+        try (var db = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword());
+             var stmt = db.prepareStatement("SELECT 1 FROM \"COLLABORATIONS\" WHERE \"USERNAME1\" = ? FOR UPDATE NOWAIT")) {
+            stmt.setString(1,"curator");
+            assertEquals("55P03",assertThrows(java.sql.SQLException.class,stmt::executeQuery).getSQLState());
         }
     }
 
@@ -579,7 +660,7 @@ class MobileDraftDbTest {
                 Encounter enc = sh.getEncounter(row.getJSONArray("encounterIds").getString(0));
                 assertEquals("field",enc.getSubmitterID());
                 assertEquals("unapproved",enc.getState());
-                assertTrue(enc.awaitingMobileReview());
+                assertFalse(row.getBoolean("proposed"));
                 assertEquals(i == 0 ? target : null,enc.getIndividualID());
                 assertEquals("Giraffa giraffa giraffa",enc.getTaxonomyString());
                 assertEquals("area-1",enc.getLocationID());
@@ -593,15 +674,14 @@ class MobileDraftDbTest {
                 assertTrue(enc.getRComments().contains("East &lt;water&gt; &amp; herd"));
                 assertEquals(1,enc.getAnnotations().size());
                 var ann = enc.getAnnotations().get(0);
-                assertFalse(ann.getMatchAgainst());
+                assertTrue(ann.getMatchAgainst());
                 assertEquals("giraffe_whole",ann.getIAClass());
                 if (i == 0) {
                     sighting = enc.getOccurrenceID();
                     mediaId = ann.getMediaAsset().getIdInt();
                     assertEquals("female",enc.getSex());
                     assertTrue(enc.getIndividual().getEncounters().contains(enc));
-                    assertEquals(1, enc.getIndividual().refreshNumberEncounters());
-                    assertNotEquals("female",enc.getIndividual().setSexFromEncounters(true));
+                    assertEquals(2, enc.getIndividual().refreshNumberEncounters());
                 } else {
                     assertEquals(sighting,enc.getOccurrenceID());
                     assertEquals(mediaId,ann.getMediaAsset().getIdInt());

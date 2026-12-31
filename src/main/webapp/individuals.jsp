@@ -983,7 +983,7 @@ if (sharky.getNames() != null) {
             // Taxonomy is shared by every encounter of this individual, so changing it takes edit
             // rights over all of them -- stricter than the isOwner above, which gates the Edit button.
             boolean canEditTaxonomy = CommonConfiguration.isCatalogEditable(context) &&
-                                      Collaboration.canUserSetIndividualTaxonomy(sharky, request);
+                                      Collaboration.canUserFullyEditMarkedIndividual(sharky, request);
             %>
             <%-- .noEditText only when there is an edit form to swap in; without one the edit-mode
                  toggle would hide this line and leave nothing in its place --%>

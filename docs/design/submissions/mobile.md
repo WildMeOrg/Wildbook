@@ -2,41 +2,50 @@
 
 This opt-in pilot uses the [v3 submission worker](pilot-runbook.md) and the existing
 `api-submission` role. Each included animal becomes an `unapproved` Encounter.
-The submitter is the authenticated human's canonical Wildbook username. An ID
-confirmed or chosen on the phone links on import if the site verifies it. A
-different administrator must approve each Encounter before its annotation can
-be used for matching or exported in a mobile pack.
+The submitter is the authenticated human's canonical Wildbook username.
+From import onward the ordinary site rules apply to state changes, matching,
+access, individual profiles and pack exports. There is no additional approval
+step or mobile-specific database migration.
 
-**Unapproved does not mean private.** Check the site's ordinary record and media
-access rules, including anonymous access, before authorizing any submissions.
-Animals in one photo share the full image. Skipping an animal does not redact it.
-Mobile approval applies to each Encounter separately. Publishing a pack still
-requires the existing export authorization.
+| The phone decision | What Wildbook saves |
+|---|---|
+| Confirmed or selected ID, with profile edit access | A link to the verified individual |
+| Confirmed or selected ID, without profile edit access | An unassigned Encounter with the proposed pack ID in researcher comments |
+| Explicitly unidentified | An unassigned Encounter with no proposed ID |
 
-**All installations need the four provenance columns before deploying this
-build, including those that leave mobile uploads disabled.** They are mapped
-on shared tables. Run step 2 for every context database and schema served
-by this build. It checks existing columns too.
+The worker checks edit access **before adding any Encounters**, using the
+existing permissions on that individual's profile. Site admins qualify.
+For other users, at least one existing Encounter must belong to them or
+have an edit collaboration with them. This includes an organization
+administrator's edit access to members of the same organization. View,
+public or location access alone does not suffice. A permission change
+while the job is queued can change the outcome.
+
+A proposal includes the name from the published pack when available, the
+public `wb-…` ID, and the release UUID. If the name is missing or ambiguous,
+an authorized site operator can look up the key in `mobileMembers` in
+`<mobilePackWorkDir>/<release UUID>.json`. Keep that file private.
+Wildbook appends the proposal even when optional notes are off. A proposal
+makes no change to the individual's profile. Invalid release or member
+references still fail. A link also requires a matching species.
+
+**Unapproved does not mean private.** Check ordinary record and media access
+before authorizing submissions. A linked Encounter can affect matching,
+profile traits and future permissions immediately. Ownership of the linked
+Encounter can confer edit rights even if the original collaboration later
+ends. A future pack can include eligible unapproved evidence. Pack export
+still requires its usual authorization. All animals share the full image,
+even those the user skips.
 
 ## Prepare one staging installation
 
 1. Use a single Tomcat JVM, PostgreSQL and the root web context (`context0`).
    The app build must explicitly trust this Wildbook origin. Route the browser
    login, callback and API to the same JVM. One-time grants live in memory.
-2. Back up the database, private publishing jobs, staging files and asset store.
-   Test restore and the migration on a copy first. Bring the ordinary v3
-   submission schema up to date per the pilot runbook. From this checkout, run
-   the following as the schema owner. Set `PGUSER`, `PGHOST` and `PGDATABASE`
-   to the verified owner, host and database. This example uses the `public` schema. If
-   Wildbook uses a different schema, check the search path before proceeding.
-   ```sh
-   PGOPTIONS='-c search_path=public' psql -X -h "${PGHOST:?}" -d "${PGDATABASE:?}" \
-     -U "${PGUSER:?}" -v ON_ERROR_STOP=1 -f docs/design/submissions/mobile-columns.sql
-   ```
-   [The migration](mobile-columns.sql) adds four nullable columns, checks their
-   types and leaves legacy rows alone. Stop on an unexpected definition or a
-   lock timeout. It can be run again. Deploy the server and rebuilt React UI
-   together with mobile writes disabled.
+2. Back up the database, private publishing jobs, staging files and asset
+   store. Test restore and bring the ordinary v3 submission schema up to
+   date per the [pilot runbook](pilot-runbook.md). Deploy the server and
+   rebuilt React UI with mobile writes disabled.
 3. Keep the existing pack publishing configuration in `commonConfiguration.properties`.
    `mobilePackInstanceUrl` must be the lowercase HTTPS origin, with no port, path or
    trailing slash. `mobilePackWorkDir` must be private and persistent. Use a
@@ -80,17 +89,15 @@ by this build. It checks existing columns too.
    Authorize each update separately. Keep the private `<release UUID>.json`
    job while it may be used. The file contains sensitive individual IDs. Only
    ready releases with matching origin, pack ID, version and ZIP digest qualify.
-   The new private `mobileMembers` lookup is never included in the download.
+   Wildbook keeps `mobileMembers` and a snapshot of the public names
+   (`mobileNames`) in the private job, outside the archive and receipts.
    Older authorized releases without that lookup only allow explicitly
    unidentified animals. Updating a pack leaves earlier captures on their
    original version.
 8. In the context0 user editor grant **api-submission** to an individual
    human account. This is the same grant used by integrations. It confers no
-   extra visibility into protected individuals. The mobile hold applies to
-   the mobile channel only. If that person has ordinary v3 credentials, review
-   their integration access too. Even an admin needs the grant.
-   No separate researcher role is required to submit. Select a second human
-   administrator with write access to review the results.
+   additional profile permissions. Even an admin needs the grant. No
+   separate researcher role is required to submit.
 9. Check `submissions.enabled`, `submissions.commitEnabled` and
    `submissions.workerEnabled`. All must be true for import. They affect
    other clients too. Restart after first enabling the worker. Set
@@ -129,7 +136,12 @@ by this build. It checks existing columns too.
   `mobileDigest` binds the server's canonical envelope to validation.
 - Acceptance means queued. `GET /{id}` and `GET /{id}/results` confirm
   import and return only currently visible receipts. The import transaction
-  verifies the role, account, release and selected individuals again. It
+  verifies the role, account, release and profile permissions again. Each
+  visible receipt includes `linked` and `proposed`. Only a link sets `linked`.
+  Only a comment-only suggestion sets `proposed`. Both are false for an
+  explicitly unidentified animal. Earlier receipts can omit `proposed`.
+  These decisions describe the import and will not reflect later edits.
+  The worker
   groups Encounters in `wbm-<observationId>` and associates the image with
   each annotation. There is no automatic AI rerun. A name, a candidate
   score or a provisional FIELD ID cannot create a Wildbook identity.
@@ -151,17 +163,14 @@ by this build. It checks existing columns too.
    location and explicitly choose whether to share GPS and notes. Check all
    values and the destination before submitting. Interrupt the connection,
    resume and confirm exactly one Encounter per included animal.
-3. In Wildbook verify the username, unapproved state, date, sex, researcher
-   comments, coordinates, shared photo, boxes, linked ID and occurrence.
-   Verify matching, pack export and individual access grants exclude the
-   pending evidence. Check what an anonymous visitor and a different user can
-   see. Do not assume every search, count, display or external consumer hides
-   an unapproved record.
-4. The submitter cannot self-approve. In the current React Encounter view,
-   the second administrator reviews each record and sets its state to
-   `approved`. Reload and recheck if the review revision changed. Correcting
-   the identity or withdrawing approval restores the hold. Existing published
-   packs and external copies cannot be recalled by changing the state.
+3. Check each Encounter's submitter, initial state, date, sex, comments,
+   coordinates, photo, box, occurrence and ID. Verify the ordinary site
+   permissions and state controls, including what anonymous users can see.
+4. Test with an account that has the role but cannot edit a selected
+   individual's profile. Leave notes off. Check for an unassigned,
+   `unapproved` Encounter, the proposed ID in its comments and the
+   comment-only receipt on the phone. Check the profile stayed unchanged.
+   A reviewer can resolve the suggestion in the usual Wildbook editor.
 5. Check the Encounter itself if a linked individual's cached encounter list
    lags. Import evicts the local inverse list after commit, including a lost
    acknowledgement. Concurrent readers can still hold stale copies. Inspect
@@ -172,9 +181,8 @@ by this build. It checks existing columns too.
 Disable `mobileSubmissions.enabled` to stop mobile writes. Removing a release
 blocks further import of that version. Both admission and execution recheck
 eligibility. Neither switch reverses an in-flight commit. Preserve the signing
-configuration for owner status lookups. **Do not roll back to code without
-the holds after accepting mobile records.** A safe rollback keeps these guards
-and the new columns or restores an isolated, reconciled backup.
+configuration for owner status lookups. Drain and reconcile pending jobs
+before rolling back. Earlier server builds cannot resume mobile uploads.
 
 The shared limits are 20 active drafts and 20 new reservations per account in
 a rolling 24 hours. Cancelling does not restore the daily allowance. Pending

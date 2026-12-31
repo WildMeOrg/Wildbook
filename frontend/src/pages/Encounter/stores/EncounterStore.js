@@ -374,11 +374,7 @@ class EncounterStore {
     if (!this._encounterData?.id) return;
     this.errors.setFieldError("header", "state", null);
     try {
-      await setEncounterState(
-        nextState,
-        this._encounterData.id,
-        this._encounterData.mobileReviewRevision,
-      );
+      await setEncounterState(nextState, this._encounterData.id);
       await this.refreshEncounterData();
     } catch (error) {
       const data = error?.response?.data;

@@ -74,7 +74,6 @@ public class SubmissionImporter {
         Map<Integer, Encounter> resolved = new TreeMap<>(); // by merged row
         BulkImporter importer = new BulkImporter(taskId, merged, media, owner, sh, g.exactSlotMode(), g.groupedMergedIndexes())
             .deferSideEffects(resolved::put).newOccurrencesOnly();
-        if (mobile) importer.mobileOriginator(draft.getOwnerId());
         JSONObject imported = importer.createImport();
         JSONArray mapping = new JSONArray();
         for (int i = 0; i < rows.length(); i++) { // one receipt per source row, in draft order
@@ -89,7 +88,11 @@ public class SubmissionImporter {
                 .put("encounterIds", new JSONArray().put(enc.getId()))
                 .put("occurrenceIds", new JSONArray().put(enc.getOccurrenceID())).put("individualIds", individuals)
                 .put("mediaAssetIds", mediaIds));
-            if (links != null) links.attach(i, enc, mapping.getJSONObject(i));
+            if (links != null) {
+                // Server policy for new mobile Encounters. All subsequent edits use normal Wildbook rules.
+                enc.setState(MobileSite.INITIAL_STATE);
+                links.attach(i, enc, mapping.getJSONObject(i));
+            }
         }
         task.setEncounters(importer.getEncounters()); task.setProcessingProgress(1.0D); task.setStatus(draft.requestsAi() ? "pending-detection" : "complete");
         sh.getPM().makePersistent(task);

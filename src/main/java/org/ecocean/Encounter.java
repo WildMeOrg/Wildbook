@@ -198,9 +198,6 @@ public class Encounter extends Base implements java.io.Serializable {
     private String minutes = "00";
 
     private String state = "";
-    // Private provenance. Neither field is a client-writable Encounter property.
-    private String mobileOriginatorId;
-    private String mobileReviewerId;
 
     // the globally unique identifier (GUID) for this Encounter
     private String guid;
@@ -409,8 +406,6 @@ public class Encounter extends Base implements java.io.Serializable {
 
     // copies otherEnc's data into thisEnc, not overwriting anything
     public void mergeDataFrom(Encounter enc2) {
-        if (awaitingMobileReview() || enc2.awaitingMobileReview())
-            throw new IllegalStateException("Review mobile encounters before merging them");
         if (enc2.getIndividual() != null) setIndividual(enc2.getIndividual());
         // simple string fields
         if (shouldReplace(enc2.getSex(), getSex())) setSex(enc2.getSex());
@@ -717,7 +712,6 @@ public class Encounter extends Base implements java.io.Serializable {
 
     // Sets the recorded sex of the shark in this encounter. Acceptable values are "Male" or "Female"
     public void setSex(String thesex) {
-        if (!java.util.Objects.equals(sex, thesex)) invalidateMobileReview();
         if (thesex != null) { sex = thesex; } else { sex = null; }
     }
 
@@ -1122,19 +1116,16 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setDay(int day) {
-        if (this.day != day) invalidateMobileReview();
         this.day = day;
         resetDateInMilliseconds();
     }
 
     public void setHour(int hour) {
-        if (this.hour != hour) invalidateMobileReview();
         this.hour = hour;
         resetDateInMilliseconds();
     }
 
     public void setMinutes(String minutes) {
-        if (!java.util.Objects.equals(this.minutes, minutes)) invalidateMobileReview();
         this.minutes = minutes;
         resetDateInMilliseconds();
     }
@@ -1155,20 +1146,17 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setMonth(int month) {
-        if (this.month != month) invalidateMobileReview();
         this.month = month;
         resetDateInMilliseconds();
     }
 
     public void setYear(int year) {
-        if (this.year != year) invalidateMobileReview();
         this.year = year;
         resetDateInMilliseconds();
     }
 
     // this does not reset year/month/etc
     public void setDateInMillisOnly(long ms) {
-        if (!java.util.Objects.equals(dateInMilliseconds, ms)) invalidateMobileReview();
         this.dateInMilliseconds = ms;
     }
 
@@ -1275,14 +1263,12 @@ public class Encounter extends Base implements java.io.Serializable {
 
     public void setIndividual(MarkedIndividual indiv) {
         MarkedIndividual old = this.individual;
-        prepareMobileLink(indiv);
         if (indiv == null) { this.individual = null; } else { this.individual = indiv; }
         this.refreshAnnotationLiteIndividual();
         // membership change: refresh this encounter (deep -> its new individual + annotations)
         // and the OLD individual it left (so the departed encounter is dropped from its ACL).
         // Only enqueue when membership actually changed; a no-op set (old == indiv) changes nothing.
         if (old != indiv) {
-            if (indiv != null && fromMobile()) indiv.refreshDependentProperties();
             this.enqueueAclReindex();
             if (old != null) old.enqueueAclReindex();
         }
@@ -1326,7 +1312,6 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public Encounter getClone() {
-        if (fromMobile()) throw new IllegalStateException("Use cloneWithoutAnnotations for mobile encounters");
         Encounter tempEnc = new Encounter();
 
         try {
@@ -1391,7 +1376,7 @@ public class Encounter extends Base implements java.io.Serializable {
             ma.addLabel("_original");
             haveMedia.add(ma);
 
-            addAnnotation(new Annotation(getTaxonomyString(), ma));
+            annotations.add(new Annotation(getTaxonomyString(), ma));
             File idir = new File(spv.getFullFileSystemPath()).getParentFile();
 
             addMediaIfNeeded(myShepherd, new File(idir, spv.getDataCollectionEventID() + ".jpg"),
@@ -1494,7 +1479,6 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setSubmitterID(String username) {
-        if (!java.util.Objects.equals(submitterID, username)) invalidateMobileReview();
         if (username != null) { submitterID = username; } else { submitterID = null; }
     }
 
@@ -1857,7 +1841,6 @@ public class Encounter extends Base implements java.io.Serializable {
     // TODO: Get all this lat lon over to Locations
 
     public void setDWCDecimalLatitude(double lat) {
-        if (!java.util.Objects.equals(decimalLatitude, lat)) invalidateMobileReview();
         if (lat == -9999.0) {
             decimalLatitude = null;
         } else {
@@ -1866,7 +1849,6 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setDWCDecimalLatitude(Double lat) {
-        if (!java.util.Objects.equals(decimalLatitude, lat)) invalidateMobileReview();
         if ((lat != null) && (lat <= 90) && (lat >= -90)) {
             this.decimalLatitude = lat;
         } else { this.decimalLatitude = null; }
@@ -1878,7 +1860,6 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setDWCDecimalLongitude(double longit) {
-        if (!java.util.Objects.equals(decimalLongitude, longit)) invalidateMobileReview();
         if ((longit >= -180) && (longit <= 180)) {
             this.decimalLongitude = longit;
         }
@@ -1919,7 +1900,6 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setLocationID(String newLocationID) {
-        if (!java.util.Objects.equals(locationID, newLocationID)) invalidateMobileReview();
         if (newLocationID != null) {
             this.locationID = newLocationID.trim();
         } else {
@@ -1990,7 +1970,6 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setDecimalLatitude(Double lat) {
-        if (!java.util.Objects.equals(decimalLatitude, lat)) invalidateMobileReview();
         this.decimalLatitude = lat;
         gpsLatitude = Util.decimalLatLonToString(lat);
     }
@@ -2000,7 +1979,6 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setDecimalLongitude(Double lon) {
-        if (!java.util.Objects.equals(decimalLongitude, lon)) invalidateMobileReview();
         this.decimalLongitude = lon;
         gpsLongitude = Util.decimalLatLonToString(lon);
     }
@@ -2052,7 +2030,6 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setLivingStatus(String status) {
-        if (!java.util.Objects.equals(livingStatus, status)) invalidateMobileReview();
         this.livingStatus = status;
     }
 
@@ -2085,7 +2062,6 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setVerbatimEventDate(String vet) {
-        if (!java.util.Objects.equals(verbatimEventDate, vet)) invalidateMobileReview();
         if (vet != null) { this.verbatimEventDate = vet; } else { this.verbatimEventDate = null; }
     }
 
@@ -2229,14 +2205,12 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setGenus(String newGenus) {
-        if (!java.util.Objects.equals(genus, newGenus)) invalidateMobileReview();
         if (newGenus != null) { genus = newGenus; } else { genus = null; }
         this.refreshAnnotationLiteTaxonomy();
     }
 
     // we need these methods because our side-effected setGenus will silently break an import (!!!!!) in an edge case I cannot identify
     public void setGenusOnly(String genus) {
-        if (!java.util.Objects.equals(this.genus, genus)) invalidateMobileReview();
         this.genus = genus;
         this.refreshAnnotationLiteTaxonomy();
     }
@@ -2251,7 +2225,6 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setSpecificEpithet(String newEpithet) {
-        if (!java.util.Objects.equals(specificEpithet, newEpithet)) invalidateMobileReview();
         if (newEpithet != null) { specificEpithet = newEpithet.replaceAll("_", " "); } else {
             specificEpithet = null;
         }
@@ -2277,9 +2250,6 @@ public class Encounter extends Base implements java.io.Serializable {
         if (tax == null) return;
         String[] gs = tax.getGenusSpecificEpithet();
         if ((gs == null) || (gs.length < 1)) return;
-        if (!java.util.Objects.equals(genus, gs[0]) ||
-                !java.util.Objects.equals(specificEpithet, gs.length > 1 ? gs[1] : null))
-            invalidateMobileReview();
         if (gs.length == 1) {
             this.genus = gs[0];
             this.specificEpithet = null;
@@ -2294,9 +2264,6 @@ public class Encounter extends Base implements java.io.Serializable {
         String[] gs = Util.stringToGenusSpecificEpithet(s);
 
         if ((gs == null) || (gs.length < 1)) return;
-        if (!java.util.Objects.equals(genus, gs[0]) ||
-                !java.util.Objects.equals(specificEpithet, gs.length > 1 ? gs[1] : null))
-            invalidateMobileReview();
         if (gs.length == 1) {
             this.genus = gs[0];
             this.specificEpithet = null;
@@ -2312,10 +2279,7 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public String getPatterningCode() { return patterningCode; }
-    public void setPatterningCode(String newCode) {
-        if (!java.util.Objects.equals(patterningCode, newCode)) invalidateMobileReview();
-        this.patterningCode = newCode;
-    }
+    public void setPatterningCode(String newCode) { this.patterningCode = newCode; }
 
     // crawls thru assets and sets date
     public void setDateFromAssets() {
@@ -2403,7 +2367,6 @@ public class Encounter extends Base implements java.io.Serializable {
 
     // this will set all date stuff based on ms since epoch
     public void setDateInMilliseconds(long ms) {
-        if (!java.util.Objects.equals(dateInMilliseconds, ms)) invalidateMobileReview();
         Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
 
         cal.setTimeInMillis(ms);
@@ -2421,7 +2384,6 @@ public class Encounter extends Base implements java.io.Serializable {
     public void setDateFromISO8601String(String iso8601)
     throws ApiException {
         if (!validISO8601String(iso8601)) return;
-        invalidateMobileReview();
 
         // this is for potential ApiException
         org.json.JSONObject error = new org.json.JSONObject();
@@ -2640,12 +2602,10 @@ public class Encounter extends Base implements java.io.Serializable {
     public void removeSinglePhotoVideo(SinglePhotoVideo num) { images.remove(num); }
 
     public void setMeasurements(List<Measurement> measurements) {
-        invalidateMobileReview();
         this.measurements = measurements;
     }
 
     public void setMeasurement(Measurement measurement, Shepherd myShepherd) {
-        invalidateMobileReview();
         // if measurements are null, set the empty list
         if (measurements == null) { measurements = new ArrayList<Measurement>(); }
         // now start checking for existence of a previous measurement
@@ -2718,15 +2678,14 @@ public class Encounter extends Base implements java.io.Serializable {
 
     // like above but less..... checky (trust the caller!)
     public void addMeasurement(Measurement meas) {
-        if (meas != null) invalidateMobileReview();
         if (meas == null) return;
         if (measurements == null) measurements = new ArrayList<Measurement>();
         measurements.add(meas);
     }
 
-    public void removeMeasurement(int num) { invalidateMobileReview(); measurements.remove(num); }
+    public void removeMeasurement(int num) { measurements.remove(num); }
     public List<Measurement> getMeasurements() { return measurements; }
-    public void removeMeasurement(Measurement num) { invalidateMobileReview(); measurements.remove(num); }
+    public void removeMeasurement(Measurement num) { measurements.remove(num); }
     // FIXME this seems suspiciously just like getMeasurement(type)
     public Measurement findMeasurementOfType(String type) {
         List<Measurement> measurements = getMeasurements();
@@ -2960,26 +2919,19 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setAnnotations(ArrayList<Annotation> anns) {
-        invalidateMobileReview();
-        if (fromMobile() && annotations != null)
-            for (Annotation ann : annotations)
-                if (ann != null && (anns == null || !anns.contains(ann))) ann.detachMobileHold(getId());
         annotations = anns;
-        if (awaitingMobileReview()) holdMobileAnnotations(true);
     }
 
     public void addAnnotations(List<Annotation> anns) {
         if (annotations == null) annotations = new ArrayList<Annotation>();
-        for (Annotation ann : anns) addAnnotation(ann);
+        for (Annotation ann : anns) {
+            if (!annotations.contains(ann)) annotations.add(ann);
+        }
     }
 
     public void addAnnotation(Annotation ann) {
         if (annotations == null) annotations = new ArrayList<Annotation>();
-        if (!annotations.contains(ann)) {
-            invalidateMobileReview();
-            if (ann != null && awaitingMobileReview()) ann.mobileReviewHold(getId(), true);
-            annotations.add(ann);
-        }
+        if (!annotations.contains(ann)) annotations.add(ann);
     }
 
     public void useAnnotationsForMatching(boolean use) {
@@ -3169,19 +3121,16 @@ public class Encounter extends Base implements java.io.Serializable {
     public void addMediaAsset(MediaAsset ma) {
         Annotation ann = new Annotation(getTaxonomyString(), ma);
 
-        addAnnotation(ann);
+        if (annotations == null) annotations = new ArrayList<Annotation>();
+        annotations.add(ann);
     }
 
     public void removeAnnotation(Annotation ann) {
         if (annotations == null) return;
-        int index = annotations.indexOf(ann);
-        if (index >= 0) removeAnnotation(index);
+        annotations.remove(ann);
     }
 
     public void removeAnnotation(int index) {
-        Annotation ann = annotations.get(index);
-        invalidateMobileReview();
-        if (ann != null && fromMobile()) ann.detachMobileHold(getId());
         annotations.remove(index);
     }
 
@@ -3251,98 +3200,7 @@ public class Encounter extends Base implements java.io.Serializable {
 
     public String getState() { return state; }
 
-    public boolean fromMobile() { return mobileOriginatorId != null; }
-
-    public boolean awaitingMobileReview() {
-        return fromMobile() && (mobileReviewerId == null || !"approved".equals(state));
-    }
-
-    /** Called on the new Encounter before attaching media or linking an individual. */
-    public void recordMobileOrigin(String userId) {
-        if (fromMobile() || userId == null || userId.isBlank())
-            throw new IllegalStateException("Invalid mobile origin");
-        mobileOriginatorId = userId;
-        state = "unapproved";
-        holdMobileAnnotations(true);
-    }
-
-    public void setState(String newState) {
-        if (fromMobile()) {
-            if (newState != null && "approved".equalsIgnoreCase(newState.trim())) {
-                if ("approved".equals(newState) && !awaitingMobileReview()) return;
-                throw new IllegalStateException("Mobile encounters require independent review in Wildbook");
-            }
-            invalidateMobileReview();
-        }
-        state = newState;
-    }
-
-    /** Only the authenticated, audited Encounter patch path promotes mobile evidence. */
-    public void approveMobile(User reviewer, Shepherd sh) throws ApiException {
-        if (!fromMobile() || reviewer == null || reviewer.getId() == null ||
-                mobileOriginatorId.equals(reviewer.getId()) || reviewer.isServiceAccount() ||
-                User.isUsernameAnonymous(reviewer.getUsername()) || !reviewer.isAdmin(sh))
-            throw new ApiException("A different Wildbook administrator must approve this mobile encounter",
-                ApiException.ERROR_RETURN_CODE_FORBIDDEN);
-        mobileReviewerId = reviewer.getId();
-        state = "approved";
-        holdMobileAnnotations(false);
-        mobileReviewChanged();
-    }
-
-    private void holdMobileAnnotations(boolean hold) {
-        if (annotations != null)
-            for (Annotation ann : annotations) if (ann != null) ann.mobileReviewHold(getId(), hold);
-    }
-
-    // Call before adding the inverse relation too. Callers set the two sides in either order.
-    void prepareMobileLink(MarkedIndividual destination) {
-        // Ordinary records have no approval to revoke. Loading their lazy owner
-        // between removeEncounter and addEncounter can resurrect the previous
-        // owner before DataNucleus synchronizes the new inverse collection.
-        if (mobileReviewerId != null && individual != destination) invalidateMobileReview();
-    }
-
-    // Annotation swaps can add to the new list before removing from the old one.
-    // Synchronize mobile owners first so DataNucleus sees the new foreign key.
-    void addingMobileLink(MarkedIndividual destination) {
-        if (fromMobile() && individual != destination) setIndividual(destination);
-    }
-
-    // The inverse list can be edited without setIndividual. Drop only this
-    // owner, never an identity a caller has already assigned in the same PM.
-    void removedMobileLink(MarkedIndividual previous) {
-        if (!fromMobile()) return;
-        invalidateMobileReview();
-        if (individual == previous) setIndividual(null);
-    }
-
-    public String mobileReviewRevision() {
-        if (!fromMobile()) return null;
-        org.json.JSONArray revision = new org.json.JSONArray().put(getId()).put(getVersion())
-            .put(getIndividualID()).put(getTaxonomyString()).put(getSex()).put(getState())
-            .put(getLocationID()).put(getSubmitterID()).put(getLivingStatus())
-            .put(year).put(month).put(day).put(hour).put(minutes).put((Object)dateInMilliseconds)
-            .put((Object)decimalLatitude).put((Object)decimalLongitude).put(verbatimEventDate).put(patterningCode);
-        if (measurements != null)
-            for (Measurement m : measurements) if (m != null) revision.put(m.getType()).put((Object)m.getValue()).put(m.getUnits());
-        if (annotations != null)
-            for (Annotation ann : annotations) if (ann != null) revision.put(ann.getId()).put(ann.getVersion());
-        return org.apache.commons.codec.digest.DigestUtils.sha256Hex(revision.toString());
-    }
-
-    private void invalidateMobileReview() {
-        if (mobileReviewerId == null) return;
-        mobileReviewerId = null;
-        state = "unapproved";
-        holdMobileAnnotations(true);
-        mobileReviewChanged();
-    }
-
-    private void mobileReviewChanged() {
-        if (individual != null) individual.refreshAfterMobileReview(awaitingMobileReview());
-        enqueueAclReindex();
-    }
+    public void setState(String newState) { this.state = newState; }
 
     // DO NOT USE - LEGACY MIGRATION ONLY
     /*
@@ -4105,8 +3963,7 @@ public class Encounter extends Base implements java.io.Serializable {
             }
         }
         enc.setRecordedBy(this.getRecordedBy());
-        if (fromMobile()) enc.recordMobileOrigin(mobileOriginatorId);
-        else enc.setState(this.getState());
+        enc.setState(this.getState()); // not too sure about this one?
 
         enc.setAlternateID(this.getAlternateID());
         enc.setOccurrenceRemarks(this.getOccurrenceRemarks());
@@ -4705,7 +4562,7 @@ public class Encounter extends Base implements java.io.Serializable {
             jgen.writeStringField("individualId", indiv.getId());
             jgen.writeStringField("individualSex", indiv.getSex());
             jgen.writeStringField("individualTaxonomy", indiv.getTaxonomyString());
-            jgen.writeNumberField("individualNumberEncounters", indiv.siblingCount());
+            jgen.writeNumberField("individualNumberEncounters", indiv.getNumEncounters());
             jgen.writeStringField("individualDisplayName", indiv.getDisplayName());
             jgen.writeArrayFieldStart("individualNames");
             Set<String> names = indiv.getAllNamesList();
@@ -5016,7 +4873,6 @@ public class Encounter extends Base implements java.io.Serializable {
             boolean blocked = true;
             if (canUserEdit(user, myShepherd)) {
                 rtn.put("access", "write");
-                if (fromMobile()) rtn.put("mobileReviewRevision", mobileReviewRevision());
                 blocked = false;
                 // we can allow email being shown when the user has a real
                 // relationship to the encounter (owner/admin/edit-collab);
@@ -5270,7 +5126,6 @@ public class Encounter extends Base implements java.io.Serializable {
     throws ApiException {
         if (patchArr == null)
             throw new ApiException("null patch array", ApiException.ERROR_RETURN_CODE_REQUIRED);
-        if (fromMobile()) EncounterPatchValidator.lockMobilePatch(this, patchArr, user, myShepherd);
         this.setSkipAutoIndexing(true);
         org.json.JSONArray resArr = new org.json.JSONArray();
         Set<Occurrence> occNeedPruning = new HashSet<Occurrence>();
@@ -5531,7 +5386,7 @@ public class Encounter extends Base implements java.io.Serializable {
                 setIndividual(indiv);
                 // this will only set indiv taxonomy if NOT set
                 // so for new indiv and existing with no taxonomy
-                if (!fromMobile() && indiv.getTaxonomyString() == null)
+                if (indiv.getTaxonomyString() == null)
                     indiv.setTaxonomyString(this.getTaxonomyString());
                 // indiv.version will be updated by above calls
                 System.out.println("enc.applyPatchOp() added " + this + " to " + indiv);
