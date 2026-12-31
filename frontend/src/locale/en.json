@@ -946,6 +946,8 @@
   "MOBILE_PACK_NAME": "Pack name",
   "MOBILE_PACK_PIPELINE": "Species and body region",
   "MOBILE_PACK_SELECT": "Choose a species and body region",
+  "MOBILE_PACK_SERVER_DETAILS": "Server setup details",
+  "MOBILE_PACK_UPLOAD_RELEASE": "Release ID for mobile uploads",
   "MOBILE_PACK_ID": "Pack ID",
   "MOBILE_PACK_NEW": "Create a new pack",
   "MOBILE_PACK_EXISTING": "Update a published pack",

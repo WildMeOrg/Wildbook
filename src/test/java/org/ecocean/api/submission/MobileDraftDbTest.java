@@ -228,16 +228,21 @@ class MobileDraftDbTest {
             assertEquals(id,worker.claimNext("context0"));
             // Lose the DB acknowledgement *after* the transaction has committed.
             // The worker must re-read the durable result and evict the stale inverse list.
+            var imported = new java.util.concurrent.atomic.AtomicReference<org.ecocean.submission.Submission>();
             var lostAck = new java.util.concurrent.atomic.AtomicBoolean(false);
             SubmissionJobs interrupted = new SubmissionJobs(factory) {
                 @Override protected void commit(Shepherd sh) {
+                    var completed = imported.getAndSet(null);
+                    boolean resultWritten = completed != null && id.equals(completed.getId()) &&
+                        "imported".equals(completed.getState()) && completed.getResultJson() != null;
                     super.commit(sh);
-                    lostAck.set(true);
-                    throw new IllegalStateException("Simulated acknowledgement loss");
+                    if (resultWritten && lostAck.compareAndSet(false, true))
+                        throw new IllegalStateException("Simulated acknowledgement loss");
                 }
             };
-            runWorker(interrupted, id, storage, target);
+            runWorker(interrupted, id, storage, target, imported::set);
             assertTrue(lostAck.get());
+            assertEquals("imported",phone.lookup(owner,in.getString("observationId"),null,attempt).getString("state"));
             // Check the inverse list through a new PM before dropping the shared cache.
             verifyEncounters(target, phone.results("context0",owner,id,false,0,200));
             org.ecocean.shepherd.core.TestPMFUtil.closePMF("context0");
@@ -251,7 +256,9 @@ class MobileDraftDbTest {
             assertEquals(409, assertThrows(SubmissionException.class,
                 () -> phone.create("context0",owner,next(),new JSONObject(in.toString()).put("previousId",id))).status);
             assertNull(worker.claimNext("context0"));
+            knownRollbackThenNormalImport(in, storage, receive, worker);
             revokedBeforeImport(in, storage, receive, worker);
+            verifySchemaUpgrade();
         } finally {
             org.ecocean.TestIAJsonPropertiesUtil.override(null);
             org.ecocean.media.AssetStore.init(java.util.Collections.emptyList());
@@ -289,6 +296,94 @@ class MobileDraftDbTest {
                 assertEquals("approved".equals(state) ? 2 : 1,enc.getIndividual().refreshNumberEncounters());
                 assertTrue(sh.commitDBTransactionWithStatus());
             } finally { sh.rollbackAndClose(); }
+        }
+    }
+
+    private String queue(JSONObject input, SubmissionFiles storage, SubmissionStore.Receiver receiver) throws Exception {
+        JSONObject created = phone.create("context0",owner,next(),input);
+        String id = created.getString("id");
+        long rev = phone.upload("context0",owner,id,false,created.getLong("revision"),storage,receiver).getLong("revision");
+        JSONObject report = phone.validate("context0",owner,id,false,rev,storage);
+        phone.enqueue("context0",owner,id,false,rev,next(),new JSONObject().put("validationId",report.getString("id")));
+        return id;
+    }
+
+    // Exercise the offline operator procedure only where we can independently prove
+    // no effects. The separate post-copy failure below stays in quarantine.
+    private void knownRollbackThenNormalImport(JSONObject data, SubmissionFiles storage,
+            SubmissionStore.Receiver receiver, SubmissionJobs worker) throws Exception {
+        JSONArray original = data.getJSONArray("animals");
+        JSONObject in = new JSONObject(data.toString()).put("observationId",next())
+            .put("animals",new JSONArray().put(original.get(1)).put(original.get(0)));
+        String id = queue(in,storage,receiver);
+        assertEquals(id,worker.claimNext("context0"));
+        worker.execute("context0",id,(draft,sh) -> {
+            throw new IllegalStateException("Injected before calling the importer");
+        });
+        in.put("previousId",id);
+        assertEquals(409,assertThrows(SubmissionException.class,
+            () -> phone.create("context0",owner,next(),in)).status);
+        Shepherd check = factory.get();
+        try {
+            check.beginDBTransaction();
+            worker.lock(check,"submission:" + id);
+            var draft = worker.find(check,"id == :id",id);
+            assertEquals("context0",draft.getContext());
+            assertEquals(owner,draft.getOwnerId());
+            assertEquals(in.getString("observationId"),MobileObservation.evidence(draft).getString("observationId"));
+            var task = check.getImportTask(draft.getJobId());
+            check.getPM().refresh(task);
+            assertEquals("needs_reconciliation",draft.getState());
+            assertEquals("needs_reconciliation",task.getStatus());
+            assertTrue(task.getEncounters().isEmpty());
+            assertNull(draft.getResultJson());
+            assertNull(check.getOccurrence("wbm-" + in.getString("observationId")));
+            // The fault above proves that no import ran. Empty results alone do not.
+            draft.fail("IMPORT_FAILED",false);
+            task.setStatus("failed");
+            assertTrue(check.commitDBTransactionWithStatus());
+        } finally { check.rollbackAndClose(); }
+        String retry = queue(in,storage,receiver);
+        assertEquals(retry,worker.claimNext("context0"));
+        worker.execute("context0",retry,(draft,sh) ->
+            new SubmissionImporter().execute(draft,draft.getJobId(),sh,storage));
+        JSONObject result = phone.results("context0",owner,retry,false,0,100);
+        assertEquals("imported",result.getString("state"),result.toString());
+        JSONArray rows = result.getJSONArray("rows");
+        assertFalse(rows.getJSONObject(0).getBoolean("linked"));
+        assertTrue(rows.getJSONObject(1).getBoolean("linked"));
+        Shepherd warm = factory.get();
+        try {
+            warm.beginDBTransaction();
+            Encounter linked = warm.getEncounter(rows.getJSONObject(1).getJSONArray("encounterIds").getString(0));
+            assertTrue(linked.getIndividual().getEncounters().contains(linked));
+            assertTrue(linked.awaitingMobileReview());
+        } finally { warm.rollbackAndClose(); }
+    }
+
+    private void verifySchemaUpgrade() throws Exception {
+        String upgrade = Files.readString(Path.of("docs/design/submissions/mobile-columns.sql"));
+        try (var conn = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword());
+                var statement = conn.createStatement()) {
+            // Assert the actual JDO-created names, types and nullability before applying any ALTER.
+            statement.execute(upgrade.substring(upgrade.indexOf("DO $verify$"),upgrade.indexOf("COMMIT;")));
+            statement.execute(upgrade);
+            // Temporary tables take precedence over the populated application tables.
+            for (String table : new String[]{"\"ENCOUNTER\"","\"ANNOTATION\""}) {
+                statement.execute("CREATE TEMP TABLE " + table + " (id integer PRIMARY KEY)");
+                statement.execute("INSERT INTO " + table + " VALUES (1)");
+            }
+            statement.execute(upgrade);
+            statement.execute(upgrade);
+            try (var r = statement.executeQuery("SELECT count(*) FROM \"ENCOUNTER\" JOIN \"ANNOTATION\" USING (id)" +
+                    " WHERE id=1 AND \"MOBILEORIGINATORID\" IS NULL AND \"MOBILEREVIEWERID\" IS NULL" +
+                    " AND \"MOBILEHELDBY\" IS NULL AND \"MOBILEMATCHINTENT\" IS NULL")) {
+                assertTrue(r.next());
+                assertEquals(1,r.getInt(1));
+            }
+            statement.execute("ALTER TABLE \"ANNOTATION\" ALTER COLUMN \"MOBILEMATCHINTENT\" SET DEFAULT true");
+            assertEquals("P0001",assertThrows(java.sql.SQLException.class,() -> statement.execute(upgrade)).getSQLState());
+            statement.execute("ROLLBACK");
         }
     }
 
@@ -346,7 +441,8 @@ class MobileDraftDbTest {
         } finally { check.rollbackAndClose(); }
     }
 
-    private void runWorker(SubmissionJobs worker, String id, SubmissionFiles storage, String target) {
+    private void runWorker(SubmissionJobs worker, String id, SubmissionFiles storage, String target,
+            java.util.function.Consumer<org.ecocean.submission.Submission> afterImport) {
         worker.execute("context0",id,(draft,sh) -> {
             JSONObject result = new SubmissionImporter().execute(draft,draft.getJobId(),sh,storage);
             assertFalse(draft.requestsAi());
@@ -362,6 +458,7 @@ class MobileDraftDbTest {
                     }
                 }
             }
+            afterImport.accept(draft);
             return result;
         });
     }

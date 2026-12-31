@@ -948,6 +948,8 @@
   "MOBILE_PACK_NAME": "Paketname",
   "MOBILE_PACK_PIPELINE": "Art und Körperregion",
   "MOBILE_PACK_SELECT": "Art und Körperregion auswählen",
+  "MOBILE_PACK_SERVER_DETAILS": "Serverkonfiguration",
+  "MOBILE_PACK_UPLOAD_RELEASE": "Versions-ID für Uploads aus der App",
   "MOBILE_PACK_ID": "Paket-ID",
   "MOBILE_PACK_NEW": "Neues Paket erstellen",
   "MOBILE_PACK_EXISTING": "Veröffentlichtes Paket aktualisieren",

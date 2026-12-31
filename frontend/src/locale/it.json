@@ -948,6 +948,8 @@
   "MOBILE_PACK_NAME": "Nome del pacchetto",
   "MOBILE_PACK_PIPELINE": "Specie e regione del corpo",
   "MOBILE_PACK_SELECT": "Scegli una specie e una regione del corpo",
+  "MOBILE_PACK_SERVER_DETAILS": "Configurazione del server",
+  "MOBILE_PACK_UPLOAD_RELEASE": "ID della versione per gli invii dall’app",
   "MOBILE_PACK_ID": "ID del pacchetto",
   "MOBILE_PACK_NEW": "Crea un nuovo pacchetto",
   "MOBILE_PACK_EXISTING": "Aggiorna un pacchetto pubblicato",

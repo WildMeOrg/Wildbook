@@ -60,6 +60,16 @@ class MobileObservationTest {
         }
     }
 
+    @Test void ordinarySubmissionCannotImpersonateTheMobileChannel() {
+        JSONObject envelope = MobileObservation.normalized(input());
+        assertEquals(400, assertThrows(SubmissionException.class, () -> SubmissionJson.create(envelope)).status);
+        envelope.remove("mobile");
+        JSONObject accepted = SubmissionJson.create(envelope);
+        var integration = new org.ecocean.submission.Submission(uuid(),"context0",OWNER,"key","hash",
+            accepted.toString(),1,2);
+        assertNull(MobileObservation.evidence(integration));
+    }
+
     @Test void legacyBoxedJobsStillRequestExtractionWithoutMobileEvidence() {
         var draft = new org.ecocean.submission.Submission(uuid(),"context0",OWNER,"key","hash",null,1,2);
         draft.boxed(true);
