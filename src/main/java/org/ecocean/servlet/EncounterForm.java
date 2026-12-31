@@ -53,7 +53,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import org.ecocean.Annotation;
-import org.ecocean.mmutil.FileUtilities;
 import org.ecocean.User;
 
 /**
@@ -185,7 +184,6 @@ public class EncounterForm extends HttpServlet {
         List<String> filesOK = new ArrayList<String>();
         HashMap<String, String> filesBad = new HashMap<String, String>();
         List<FileItem> formFiles = new ArrayList<FileItem>();
-        List<File> socialFiles = new ArrayList<File>();
 
         // Calendar date = Calendar.getInstance();
         long maxSizeMB = CommonConfiguration.getMaxMediaSizeInMegabytes(context);
@@ -251,20 +249,6 @@ public class EncounterForm extends HttpServlet {
         } else {
             doneMessage = "Sorry this Servlet only handles file upload request";
             System.out.println("Not a multi-part form submission!");
-        }
-        if (formValues.get("social_files_id") != null) {
-            System.out.println("BBB: Social_files_id: " + formValues.get("social_files_id"));
-
-            File socDir = new File(ServletUtilities.dataDir(context,
-                rootDir) + "/social_files/" + formValues.get("social_files_id"));
-            for (File sf : socDir.listFiles()) {
-                socialFiles.add(sf);
-                System.out.println("BBB: Adding social file : " + sf.getName());
-
-                filesOK.add(sf.getName());
-            }
-            filesBad = new HashMap<String, String>();
-            fileSuccess = true;
         }
         session.setAttribute("filesOKMessage",
             (filesOK.isEmpty() ? "none" : Arrays.toString(filesOK.toArray())));
@@ -425,12 +409,6 @@ public class EncounterForm extends HttpServlet {
             boolean llSet = false;
             // System.out.println("Submission detected date: "+enc.getDate());
             String encID = enc.generateEncounterNumber();
-            if ((formValues.get("catalogNumber") != null) &&
-                (!formValues.get("catalogNumber").toString().trim().equals(""))) {
-                if ((!myShepherd.isEncounter(formValues.get("catalogNumber").toString()))) {
-                    encID = formValues.get("catalogNumber").toString().trim();
-                }
-            }
             enc.setEncounterNumber(encID);
 
             // Adding to a project should not generate an error that blocks data capture
@@ -456,18 +434,6 @@ public class EncounterForm extends HttpServlet {
                 // convert each FileItem into a MediaAsset
                 makeMediaAssetsFromJavaFileItemObject(item, encID, astore, enc, newAnnotations,
                     genus, specificEpithet);
-            }
-            System.out.println("BBB: Checking if we have social files...");
-            if (socialFiles.size() > 0) {
-                int numSocialFiles = socialFiles.size();
-                System.out.println("BBB: Trying to persist social files: " + numSocialFiles);
-
-                DiskFileItemFactory factory = new DiskFileItemFactory();
-                for (int q = 0; q < numSocialFiles; q++) {
-                    File item = socialFiles.get(q);
-                    makeMediaAssetsFromJavaFileObject(item, encID, astore, enc, newAnnotations,
-                        genus, specificEpithet);
-                }
             }
             if (formValues.get("mediaAssetSetId") != null) {
                 MediaAssetSet maSet = ((MediaAssetSet)(myShepherd.getPM().getObjectById(
@@ -1067,42 +1033,6 @@ public class EncounterForm extends HttpServlet {
         } else {
             occ.addEncounter(enc);
             System.out.println("        ENCOUNTERFORM: added enc to Occurrence " + occID);
-        }
-    }
-
-    private void makeMediaAssetsFromJavaFileObject(File item, String encID, AssetStore astore,
-        Encounter enc, ArrayList<Annotation> newAnnotations, String genus, String specificEpithet) {
-        System.out.println("Entering makeMediaAssetsFromJavaFileObject");
-
-        JSONObject sp = astore.createParameters(new File(enc.subdir() + File.separator +
-            item.getName()));
-        sp.put("userFilename", item.getName());
-        sp.put("key", Util.hashDirectories(encID) + "/" + item.getName());
-        MediaAsset ma = new MediaAsset(astore, sp);
-        File tmpFile = ma.localPath().toFile(); // conveniently(?) our local version to save ma.cacheLocal() from having to do anything?
-        File tmpDir = tmpFile.getParentFile();
-        if (!tmpDir.exists()) tmpDir.mkdirs();
-// System.out.println("attempting to write uploaded file to " + tmpFile);
-        try {
-            FileUtilities.copyFile(item, tmpFile);
-        } catch (Exception ex) {
-            System.out.println("Could not write " + tmpFile + ": " + ex.toString());
-        }
-        if (tmpFile.exists()) {
-            try {
-                ma.addLabel("_original");
-                ma.copyIn(tmpFile);
-                ma.validateSourceImage();
-                ma.updateMetadata();
-                newAnnotations.add(new Annotation(Util.taxonomyString(genus, specificEpithet), ma));
-                System.out.println("Added new annotation for: " + item.getName());
-            } catch (IOException ioe) {
-                System.out.println("Hit an IOException trying to transform file " + item.getName() +
-                    " into a MediaAsset in EncounterFom.class.");
-                ioe.printStackTrace();
-            }
-        } else {
-            System.out.println("failed to write file " + tmpFile);
         }
     }
 }
