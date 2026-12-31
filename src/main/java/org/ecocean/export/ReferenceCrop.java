@@ -49,10 +49,14 @@ public final class ReferenceCrop {
 
     /**
      * bbox is {x, y, width, height} in the upright frame; theta in radians as stored on the Feature.
-     * A missing or empty box, or one entirely outside the image, yields the whole upright image.
+     * A missing or empty box, one entirely outside the image, or a rotated one larger than the image
+     * yields the whole upright image.
      */
     public static BufferedImage crop(BufferedImage raster, String rotationInfo, int[] bbox, double theta) {
         BufferedImage image = upright(raster, rotationInfo);
+        // A rotated window is allocated at the size of the box, so that size needs a limit.
+        if (theta != 0 && bbox != null && bbox.length == 4 &&
+            (long)bbox[2] * bbox[3] > (long)image.getWidth() * image.getHeight()) return image;
         BufferedImage crop = cropBox(image, bbox, theta);
         return crop == null ? image : crop;
     }
