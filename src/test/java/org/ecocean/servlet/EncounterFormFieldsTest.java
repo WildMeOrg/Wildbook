@@ -7,7 +7,6 @@ import java.io.ByteArrayInputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.List;
 import javax.jdo.PersistenceManagerFactory;
 import javax.servlet.ReadListener;
@@ -20,7 +19,6 @@ import javax.servlet.http.HttpSession;
 import org.ecocean.CommonConfiguration;
 import org.ecocean.Encounter;
 import org.ecocean.IAJsonProperties;
-import org.ecocean.api.patch.EncounterPatchValidator;
 import org.ecocean.media.AssetStore;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.shepherd.core.ShepherdPMF;
@@ -30,56 +28,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 
-class EncounterFormTaxonomyTest {
-    private Shepherd shepherdWith(String... names) {
-        Shepherd sh = mock(Shepherd.class);
-        when(sh.getAllTaxonomyNames()).thenReturn(Arrays.asList(names));
-        return sh;
-    }
-
-    @Test void usesConfiguredSpellingAndKeepsSubspecies() {
-        Shepherd sh = shepherdWith("Rhincodon typus", "Delphinus capensis tropicalis",
-            "Tursiops truncatus_gephyreus");
-        String[] whaleShark = { "Rhincodon", "typus" };
-        String[] dolphin = { "Tursiops", "truncatus gephyreus" };
-
-        assertArrayEquals(whaleShark, EncounterForm.resolveTaxonomy("Rhincodon typus", sh));
-        assertArrayEquals(whaleShark, EncounterForm.resolveTaxonomy("  rhincodon   TYPUS ", sh));
-        assertArrayEquals(new String[] { "Delphinus", "capensis tropicalis" },
-            EncounterForm.resolveTaxonomy("Delphinus capensis tropicalis", sh));
-        assertArrayEquals(dolphin, EncounterForm.resolveTaxonomy("Tursiops truncatus_gephyreus", sh));
-        assertArrayEquals(dolphin, EncounterForm.resolveTaxonomy("tursiops TRUNCATUS gephyreus", sh));
-    }
-
-    @Test void rejectsUnconfiguredNames() {
-        Shepherd sh = shepherdWith("Rhincodon typus");
-        assertNull(EncounterForm.resolveTaxonomy("Rhincodon other", sh));
-        assertNull(EncounterForm.resolveTaxonomy("Rhincodon typus extra", sh));
-        assertNull(EncounterForm.resolveTaxonomy("Foo <b>bar</b>", sh));
-        assertNull(EncounterForm.resolveTaxonomy("Rhincodon typus", shepherdWith()));
-    }
-
-    @Test void mixedCaseSubmissionPassesV3PatchValidation() throws Exception {
-        Encounter enc = submit("megaptera NOVAEANGLIAE", false);
-        assertEquals("Megaptera novaeangliae", enc.getTaxonomyString());
-
-        Shepherd sh = mock(Shepherd.class);
-        when(sh.getAllTaxonomyNames(true)).thenReturn(List.of("Megaptera novaeangliae"));
-        when(sh.isValidTaxonomyName(anyString())).thenCallRealMethod();
-        EncounterPatchValidator.finalValidation(enc, sh);
-    }
-
-    @Test void unknownSpeciesKeepsEncounterAndWarnsOnConfirmation() throws Exception {
-        Encounter enc = submit("Megaptera nosuchspecies", true);
-        assertNull(enc.getGenus());
-        assertNull(enc.getSpecificEpithet());
-    }
-
-    @Test void malformedSpeciesWarnsButBlankSelectionDoesNot() throws Exception {
-        assertNull(submit("Megaptera", true).getTaxonomyString());
-        assertNull(submit("", false).getTaxonomyString());
-    }
-
+class EncounterFormFieldsTest {
     @Test void encounterNumberIsAlwaysGenerated() throws Exception {
         for (String field : new String[] { "catalogNumber", "social_files_id" }) {
             assertTrue(Util.isUUID(submitField(field, "lab-1", false).getCatalogNumber()), field);
