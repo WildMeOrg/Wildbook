@@ -573,7 +573,10 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     // Keep raw membership intact for bidirectional links, deletion and reindexing.
     // Pending phone decisions contribute neither evidence nor permissions.
     private Iterable<Encounter> evidenceEncounters() {
-        return () -> encounters.stream().filter(enc -> !enc.awaitingMobileReview()).iterator();
+        // Start with the persistence wrapper's iterator (not Vector's backing array).
+        return () -> java.util.stream.StreamSupport.stream(
+            java.util.Spliterators.spliteratorUnknownSize(encounters.iterator(), java.util.Spliterator.ORDERED), false)
+            .filter(enc -> !enc.awaitingMobileReview()).iterator();
     }
 
     // refreshDependentProperties persists the excluded count on membership/review changes.
@@ -2697,10 +2700,10 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
                    " collaboration-button\" data-multiuser=\"" + data + "\">&nbsp;</div>";
     }
 
-    void refreshAfterMobileReview() {
+    void refreshAfterMobileReview(boolean withdrawn) {
         dateFirstIdentified = null;
         dateTimeLatestSighting = null;
-        thumbnailUrl = null;
+        if (withdrawn) thumbnailUrl = null;
         refreshDependentProperties();
     }
 

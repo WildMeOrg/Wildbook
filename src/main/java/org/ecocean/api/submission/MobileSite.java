@@ -67,7 +67,8 @@ public final class MobileSite {
     static User human(Shepherd sh, String userId) {
         User user = FreshObjects.load(sh.getPM(), User.class, "uuid == :id", userId);
         if (user == null || user.isServiceAccount() || user.getUsername() == null ||
-                user.getUsername().isBlank() || "public".equalsIgnoreCase(user.getUsername()))
+                user.getUsername().isBlank() || User.isUsernameAnonymous(user.getUsername()) ||
+                "public".equalsIgnoreCase(user.getUsername().trim()))
             throw new SubmissionException(401, "AUTHENTICATION_REQUIRED", "Sign in to Wildbook again");
         return user;
     }

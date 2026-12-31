@@ -1494,6 +1494,7 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setSubmitterID(String username) {
+        if (!java.util.Objects.equals(submitterID, username)) invalidateMobileReview();
         if (username != null) { submitterID = username; } else { submitterID = null; }
     }
 
@@ -2084,6 +2085,7 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public void setVerbatimEventDate(String vet) {
+        if (!java.util.Objects.equals(verbatimEventDate, vet)) invalidateMobileReview();
         if (vet != null) { this.verbatimEventDate = vet; } else { this.verbatimEventDate = null; }
     }
 
@@ -2310,7 +2312,10 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     public String getPatterningCode() { return patterningCode; }
-    public void setPatterningCode(String newCode) { this.patterningCode = newCode; }
+    public void setPatterningCode(String newCode) {
+        if (!java.util.Objects.equals(patterningCode, newCode)) invalidateMobileReview();
+        this.patterningCode = newCode;
+    }
 
     // crawls thru assets and sets date
     public void setDateFromAssets() {
@@ -3301,9 +3306,9 @@ public class Encounter extends Base implements java.io.Serializable {
             .put(getIndividualID()).put(getTaxonomyString()).put(getSex()).put(getState())
             .put(getLocationID()).put(getSubmitterID()).put(getLivingStatus())
             .put(year).put(month).put(day).put(hour).put(minutes).put((Object)dateInMilliseconds)
-            .put((Object)decimalLatitude).put((Object)decimalLongitude);
+            .put((Object)decimalLatitude).put((Object)decimalLongitude).put(verbatimEventDate).put(patterningCode);
         if (measurements != null)
-            for (Measurement m : measurements) if (m != null) revision.put((Object)m.getValue()).put(m.getUnits());
+            for (Measurement m : measurements) if (m != null) revision.put(m.getType()).put((Object)m.getValue()).put(m.getUnits());
         if (annotations != null)
             for (Annotation ann : annotations) if (ann != null) revision.put(ann.getId()).put(ann.getVersion());
         return org.apache.commons.codec.digest.DigestUtils.sha256Hex(revision.toString());
@@ -3318,7 +3323,7 @@ public class Encounter extends Base implements java.io.Serializable {
     }
 
     private void mobileReviewChanged() {
-        if (individual != null) individual.refreshAfterMobileReview();
+        if (individual != null) individual.refreshAfterMobileReview(awaitingMobileReview());
         enqueueAclReindex();
     }
 

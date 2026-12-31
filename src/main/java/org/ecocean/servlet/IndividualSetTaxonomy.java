@@ -68,7 +68,7 @@ public class IndividualSetTaxonomy extends HttpServlet {
             // there is reported as a write conflict, which would be the wrong thing to tell
             // someone whose real problem is a bad id or missing permission. The check needs the
             // transaction open because it walks the individual's lazily loaded encounters.
-            if (!Collaboration.canUserFullyEditMarkedIndividual(changeMe, request)) {
+            if (!Collaboration.canUserSetIndividualTaxonomy(changeMe, request)) {
                 myShepherd.rollbackDBTransaction();
                 response.setStatus(HttpServletResponse.SC_FORBIDDEN);
                 out.println(

@@ -1,6 +1,15 @@
 package org.ecocean.api.submission;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.UUID;
+import org.ecocean.CommonConfiguration;
+import org.ecocean.Encounter;
+import org.ecocean.IAJsonProperties;
+import org.ecocean.LocationID;
+import org.ecocean.MarkedIndividual;
+import org.ecocean.export.MobilePackJobs;
+import org.json.JSONArray;
 import java.util.function.Supplier;
 import org.ecocean.Role;
 import org.ecocean.User;
@@ -20,12 +29,15 @@ class MobileDraftDbTest {
     static TestPostgresContext db;
     static final MobileSite site = MobileObservationTest.SITE;
     static final String owner = MobileObservationTest.OWNER;
+    static final String reviewer = next();
     static Supplier<Shepherd> factory;
     static MobileDrafts phone;
 
     @BeforeAll static void setup() throws Exception {
         db = TestPostgresContext.open(postgres);
-        factory = () -> new Shepherd("context0", db.properties);
+        factory = () -> new Shepherd("context0", db.properties) {
+            @Override public boolean isValidTaxonomyName(String name) { return "Giraffa giraffa giraffa".equals(name); }
+        };
         phone = new MobileDrafts(site, factory);
         Shepherd sh = factory.get();
         try {
@@ -36,6 +48,12 @@ class MobileDraftDbTest {
             Role grant = new Role("field", Role.API_SUBMISSION);
             grant.setContext("context0");
             sh.getPM().makePersistent(grant);
+            User admin = new User("reviewer", reviewer);
+            admin.setUsername("reviewer");
+            Role review = new Role("reviewer", "admin");
+            review.setContext("context0");
+            sh.getPM().makePersistent(admin);
+            sh.getPM().makePersistent(review);
             assertTrue(sh.commitDBTransactionWithStatus());
         } finally { sh.rollbackAndClose(); }
     }
@@ -70,5 +88,259 @@ class MobileDraftDbTest {
             assertEquals(409, assertThrows(SubmissionException.class, () -> phone.create("context0", owner, next(), input)).status);
             assertEquals("cancelled", phone.lookup(owner, batch, null, key).getString("state"));
         }
+    }
+
+    @Test void fullPhotoTwoEncountersWithOneLinkAndLostAcknowledgement(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        String target = setupImport(root);
+        JSONObject job = MobileObservationTest.release();
+        String handle = MobilePackJobs.scopedIdentity(site.instance, target);
+        JSONObject in = MobileObservationTest.input().put("time","13:09").put("utcOffsetMinutes",-420)
+            .put("coordinates",new JSONObject().put("latitude",-2.5).put("longitude",36.321).put("source","photo"))
+            .put("notes","East <water> & herd");
+        in.getJSONArray("animals").getJSONObject(0).put("decision","confirmed").put("individual",handle)
+            .put("similarity",0.87).put("sex","female").put("boxSource","detector").put("confidence",0.92);
+        var image = new java.awt.image.BufferedImage(50,30,java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var bytes = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "jpg", bytes);
+        byte[] jpg = bytes.toByteArray();
+        in.put("photoSha256", org.apache.commons.codec.digest.DigestUtils.sha256Hex(jpg));
+        SubmissionFiles storage = new SubmissionFiles(Files.createDirectories(root.resolve("staging")));
+        String version = in.getString("packVersion");
+        Path file = root.resolve(version + ".json");
+        try (var locations = mockStatic(LocationID.class);
+             var settings = mockStatic(CommonConfiguration.class, CALLS_REAL_METHODS)) {
+            locations.when(LocationID::getLocationIDStructure).thenReturn(new JSONObject("{\"locationID\":[{\"id\":\"area-1\"}]}"));
+            locations.when(() -> LocationID.isValidLocationID("area-1")).thenReturn(true);
+            settings.when(() -> CommonConfiguration.getProperty("mobilePackInstanceUrl","context0")).thenReturn(site.instance);
+            settings.when(() -> CommonConfiguration.getProperty("mobilePackWorkDir","context0")).thenReturn(root.toString());
+            settings.when(() -> CommonConfiguration.getProperty("encounterState0","context0")).thenReturn("approved");
+            settings.when(() -> CommonConfiguration.getApiAccessProperty("mobileSubmissions.installationId","context0")).thenReturn(site.installation);
+            settings.when(() -> CommonConfiguration.getApiAccessProperty("mobileSubmissions.releases","context0")).thenReturn(version);
+            for (String key : new String[]{"mobileSubmissions.enabled","submissions.enabled","submissions.workerEnabled","submissions.commitEnabled"})
+                settings.when(() -> CommonConfiguration.getApiAccessProperty(key,"context0")).thenReturn("true");
+
+            Files.writeString(file, job.toString());
+            String attempt = next();
+            assertEquals("MOBILE_ID_UNAVAILABLE", assertThrows(SubmissionException.class,
+                () -> phone.create("context0",owner,attempt,in)).code);
+            job.put("mobileMembers",new JSONObject().put(handle,target));
+            Files.writeString(file, job.toString());
+            JSONObject created = phone.create("context0",owner,attempt,in);
+            String id = created.getString("id");
+            SubmissionStore.Receiver receive = limit -> storage.write("photo.jpg", new java.io.ByteArrayInputStream(jpg), limit);
+            byte[] replacement = java.util.Arrays.copyOf(jpg, jpg.length + 1);
+            assertEquals("PHOTO_CHANGED", assertThrows(SubmissionException.class,
+                () -> phone.upload("context0",owner,id,false,created.getLong("revision"),storage,
+                    limit -> storage.write("photo.jpg", new java.io.ByteArrayInputStream(replacement), limit))).code);
+            long rev = phone.upload("context0",owner,id,false,created.getLong("revision"),storage,receive).getLong("revision");
+            JSONObject report = phone.validate("context0",owner,id,false,rev,storage);
+            assertTrue(report.getBoolean("valid"),report.toString());
+            assertEquals("unapproved",report.getString("stateAtImport"));
+            assertEquals(owner,report.getString("draftOwnerId"));
+            assertEquals(owner,report.getString("effectiveOwnerId"));
+            assertFalse(report.toString().contains(target));
+            String commit = next();
+            JSONObject payload = new JSONObject().put("validationId",report.getString("id"));
+            Files.delete(file);
+            assertEquals("RELEASE_UNAVAILABLE",assertThrows(SubmissionException.class,
+                () -> phone.enqueue("context0",owner,id,false,rev,commit,payload)).code);
+            Files.writeString(file, job.toString());
+            JSONObject accepted = phone.enqueue("context0",owner,id,false,rev,commit,payload);
+            assertEquals(accepted.getString("operationId"),phone.enqueue("context0",owner,id,false,rev,commit,payload).getString("operationId"));
+            assertEquals("queued",accepted.getString("state"));
+            assertEquals(MobileSite.API+"/"+id,accepted.getString("statusUrl"));
+            SubmissionJobs worker = new SubmissionJobs(factory);
+            assertEquals(id,worker.claimNext("context0"));
+            runWorker(worker, id, storage, target);
+            org.ecocean.shepherd.core.TestPMFUtil.closePMF("context0");
+            JSONObject recovered = phone.lookup(owner,in.getString("observationId"),null,attempt);
+            assertEquals("imported",recovered.getString("state"),recovered.toString());
+            JSONObject result = phone.results("context0",owner,id,false,0,100);
+            assertFalse(result.toString().contains(target));
+            assertEquals(2,result.getJSONArray("rows").length(),result.toString());
+            verifyEncounters(target, result);
+            reviewAndWithdraw(result.getJSONArray("rows").getJSONObject(0).getJSONArray("encounterIds").getString(0));
+            assertEquals(409, assertThrows(SubmissionException.class,
+                () -> phone.create("context0",owner,next(),new JSONObject(in.toString()).put("previousId",id))).status);
+            assertNull(worker.claimNext("context0"));
+            revokedBeforeImport(in, storage, receive, worker);
+        } finally {
+            org.ecocean.TestIAJsonPropertiesUtil.override(null);
+            org.ecocean.media.AssetStore.init(java.util.Collections.emptyList());
+        }
+    }
+
+    private void reviewAndWithdraw(String id) throws Exception {
+        for (String state : new String[]{"approved", "unapproved"}) {
+            Shepherd sh = factory.get();
+            try {
+                sh.beginDBTransaction();
+                Encounter enc = sh.getEncounter(id);
+                assertEquals("approved".equals(state),enc.awaitingMobileReview());
+                JSONObject patch = new JSONObject().put("op","replace").put("path","state").put("value",state)
+                    .put("mobileReviewRevision",enc.mobileReviewRevision());
+                if ("approved".equals(state))
+                    assertThrows(org.ecocean.api.ApiException.class, () -> enc.processPatch(
+                        new JSONArray().put(patch).put(patch), sh.getUserByUUID(reviewer), sh));
+                assertTrue(enc.processPatch(new JSONArray().put(patch),sh.getUserByUUID(reviewer),sh).getBoolean("success"));
+                try (java.sql.Connection other = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(),
+                        postgres.getUsername(), postgres.getPassword());
+                     java.sql.PreparedStatement s = other.prepareStatement(
+                        "SELECT 1 FROM \"ENCOUNTER\" WHERE \"CATALOGNUMBER\" = ? FOR UPDATE NOWAIT")) {
+                    s.setString(1,id);
+                    assertEquals("55P03",assertThrows(java.sql.SQLException.class,s::executeQuery).getSQLState());
+                }
+                assertEquals("approved".equals(state),enc.getAnnotations().get(0).getMatchAgainst());
+                assertEquals("approved".equals(state) ? 2 : 1,enc.getIndividual().refreshNumberEncounters());
+                assertTrue(sh.commitDBTransactionWithStatus());
+            } finally { sh.rollbackAndClose(); }
+        }
+    }
+
+    private void revokedBeforeImport(JSONObject data, SubmissionFiles storage, SubmissionStore.Receiver receiver,
+            SubmissionJobs worker) throws Exception {
+        JSONObject in = new JSONObject(data.toString()).put("observationId",next());
+        JSONObject created = phone.create("context0",owner,next(),in);
+        String id = created.getString("id");
+        long rev = phone.upload("context0",owner,id,false,created.getLong("revision"),storage,receiver).getLong("revision");
+        JSONObject report = phone.validate("context0",owner,id,false,rev,storage);
+        phone.enqueue("context0",owner,id,false,rev,next(),new JSONObject().put("validationId",report.getString("id")));
+        assertEquals(id,worker.claimNext("context0"));
+        Shepherd sh = factory.get();
+        try {
+            sh.beginDBTransaction();
+            sh.getPM().deletePersistentAll(sh.getAllRolesForUserInContext("field","context0"));
+            assertTrue(sh.commitDBTransactionWithStatus());
+            worker.execute("context0",id,(draft,transaction) ->
+                new SubmissionImporter().execute(draft,draft.getJobId(),transaction,storage));
+            JSONObject result = phone.results("context0",owner,id,false,0,100);
+            assertEquals("failed",result.getString("state"),result.toString());
+            assertEquals("MOBILE_ROLE_REQUIRED",result.getJSONArray("errors").getJSONObject(0).getString("code"));
+            assertTrue(result.getJSONArray("rows").isEmpty());
+        } finally {
+            sh.rollbackAndClose();
+            Shepherd restore = factory.get();
+            try {
+                restore.beginDBTransaction();
+                Role grant = new Role("field", Role.API_SUBMISSION);
+                grant.setContext("context0");
+                restore.getPM().makePersistent(grant);
+                assertTrue(restore.commitDBTransactionWithStatus());
+            } finally { restore.rollbackAndClose(); }
+        }
+        JSONObject retry = phone.create("context0",owner,next(),in.put("previousId",id));
+        String retryId = retry.getString("id");
+        assertNotEquals(id,retryId);
+        rev = phone.upload("context0",owner,retryId,false,retry.getLong("revision"),storage,receiver).getLong("revision");
+        report = phone.validate("context0",owner,retryId,false,rev,storage);
+        phone.enqueue("context0",owner,retryId,false,rev,next(),new JSONObject().put("validationId",report.getString("id")));
+        assertEquals(retryId,worker.claimNext("context0"));
+        worker.execute("context0",retryId,(draft,transaction) -> {
+            new SubmissionImporter().execute(draft,draft.getJobId(),transaction,storage);
+            throw new IllegalStateException("Simulate uncertainty after media copy");
+        });
+        JSONObject held = phone.results("context0",owner,retryId,false,0,100);
+        assertEquals("needs_reconciliation",held.getString("state"));
+        assertTrue(held.getJSONArray("rows").isEmpty());
+        assertEquals(409,assertThrows(SubmissionException.class,
+            () -> phone.create("context0",owner,next(),in.put("previousId",retryId))).status);
+        Shepherd check = factory.get();
+        try {
+            check.beginDBTransaction();
+            assertNull(check.getOccurrence("wbm-" + in.getString("observationId")));
+        } finally { check.rollbackAndClose(); }
+    }
+
+    private void runWorker(SubmissionJobs worker, String id, SubmissionFiles storage, String target) {
+        worker.execute("context0",id,(draft,sh) -> {
+            JSONObject result = new SubmissionImporter().execute(draft,draft.getJobId(),sh,storage);
+            assertFalse(draft.requestsAi());
+            try (var db = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())) {
+                for (var row : java.util.Map.of(
+                        "SELECT 1 FROM \"USER_ROLES\" WHERE \"USERNAME\" = ? FOR UPDATE NOWAIT", "field",
+                        "SELECT 1 FROM \"USERS\" WHERE \"UUID\" = ? FOR UPDATE NOWAIT", owner,
+                        "SELECT 1 FROM \"MARKEDINDIVIDUAL\" WHERE \"INDIVIDUALID\" = ? FOR UPDATE NOWAIT", target
+                    ).entrySet()) {
+                    try (var s = db.prepareStatement(row.getKey())) {
+                        s.setString(1,row.getValue());
+                        assertEquals("55P03",assertThrows(java.sql.SQLException.class,s::executeQuery).getSQLState());
+                    }
+                }
+            }
+            return result;
+        });
+    }
+
+    private String setupImport(Path root) throws Exception {
+        IAJsonProperties ia = IAJsonProperties.iaConfig();
+        JSONObject profiles = new JSONObject().put("giraffe_whole",
+            new JSONObject().put("_id_conf",new JSONArray().put(new JSONObject().put("default",true))));
+        ia.setJson(new JSONObject().put("Giraffa",new JSONObject()
+            .put("giraffa",new JSONObject().put("giraffa",profiles))));
+        org.ecocean.TestIAJsonPropertiesUtil.override(ia);
+        Shepherd sh = factory.get();
+        try {
+            org.ecocean.media.FeatureType.initAll(sh);
+            sh.beginDBTransaction();
+            sh.getPM().makePersistent(new org.ecocean.media.LocalAssetStore("pilot",
+                Files.createDirectories(root.resolve("assets")),"http://localhost/assets",true));
+            Encounter reference = new Encounter(false);
+            reference.setSkipAutoIndexing(true);
+            reference.setTaxonomyFromString("Giraffa giraffa giraffa");
+            reference.setSubmitterID("field");
+            reference.setYear(2024);
+            MarkedIndividual identity = new MarkedIndividual("Field animal", reference);
+            identity.setSkipAutoIndexing(true);
+            reference.setIndividual(identity);
+            sh.getPM().makePersistent(identity);
+            String target = identity.getId();
+            assertTrue(sh.commitDBTransactionWithStatus());
+            return target;
+        } finally { sh.rollbackAndClose(); }
+    }
+
+    private void verifyEncounters(String target, JSONObject result) {
+        Shepherd sh = factory.get();
+        try {
+            sh.beginDBTransaction();
+            int mediaId = -1;
+            String sighting = null;
+            for (int i = 0; i < 2; i++) {
+                JSONObject row = result.getJSONArray("rows").getJSONObject(i);
+                assertEquals(i == 0,row.getBoolean("linked"));
+                assertEquals("field",row.getString("submitterAtImport"));
+                assertEquals("unapproved",row.getString("stateAtImport"));
+                Encounter enc = sh.getEncounter(row.getJSONArray("encounterIds").getString(0));
+                assertEquals("field",enc.getSubmitterID());
+                assertEquals("unapproved",enc.getState());
+                assertTrue(enc.awaitingMobileReview());
+                assertEquals(i == 0 ? target : null,enc.getIndividualID());
+                assertEquals("Giraffa giraffa giraffa",enc.getTaxonomyString());
+                assertEquals("area-1",enc.getLocationID());
+                assertEquals(2025,enc.getYear());
+                assertEquals(1,enc.getMonth());
+                assertEquals(5,enc.getDay());
+                assertEquals(13,enc.getHour());
+                assertEquals(9,Integer.parseInt(enc.getMinutes()));
+                assertEquals(-2.5,enc.getDecimalLatitudeAsDouble(),0.00001);
+                assertEquals(36.321,enc.getDecimalLongitudeAsDouble(),0.00001);
+                assertTrue(enc.getRComments().contains("East &lt;water&gt; &amp; herd"));
+                assertEquals(1,enc.getAnnotations().size());
+                var ann = enc.getAnnotations().get(0);
+                assertFalse(ann.getMatchAgainst());
+                assertEquals("giraffe_whole",ann.getIAClass());
+                if (i == 0) {
+                    sighting = enc.getOccurrenceID();
+                    mediaId = ann.getMediaAsset().getIdInt();
+                    assertEquals("female",enc.getSex());
+                    assertTrue(enc.getIndividual().getEncounters().contains(enc));
+                    assertEquals(1, enc.getIndividual().refreshNumberEncounters());
+                    assertNotEquals("female",enc.getIndividual().setSexFromEncounters(true));
+                } else {
+                    assertEquals(sighting,enc.getOccurrenceID());
+                    assertEquals(mediaId,ann.getMediaAsset().getIdInt());
+                }
+            }
+        } finally { sh.rollbackAndClose(); }
     }
 }

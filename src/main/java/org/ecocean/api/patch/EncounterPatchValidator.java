@@ -63,6 +63,8 @@ public class EncounterPatchValidator {
             throw new ApiException("Refresh this encounter", ApiException.ERROR_RETURN_CODE_INVALID);
         } finally { handle.close(); }
         sh.getPM().refresh(enc);
+        if (enc.getAnnotations() != null) sh.getPM().refreshAll(enc.getAnnotations());
+        if (enc.getMeasurements() != null) sh.getPM().refreshAll(enc.getMeasurements());
         if (!enc.fromMobile() || !enc.canUserEdit(user, sh))
             throw new ApiException("Encounter access changed", ApiException.ERROR_RETURN_CODE_FORBIDDEN);
     }

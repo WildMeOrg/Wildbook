@@ -17,14 +17,24 @@ public class SubmissionImporter {
         public PreImportRejection(int status, String code, String message) { super(status, code, message); }
     }
     public JSONObject execute(Submission draft, String taskId, Shepherd sh, SubmissionFiles storage) throws Exception {
+        boolean mobile = MobileObservation.evidence(draft) != null;
         boolean attributed = SubmissionAttribution.requested(draft) != null;
         if (attributed) definite(() -> SubmissionAttribution.serviceOrganization(sh, draft.getOwnerId()));
         User owner = sh.getUserByUUID(draft.getOwnerId());
-        if (owner == null || owner.getUsername() == null || owner.getUsername().isBlank() || !SubmissionPolicy.enrolled(draft.getContext(), draft.getOwnerId()))
+        if (owner == null || owner.getUsername() == null || owner.getUsername().isBlank() || (!mobile && !SubmissionPolicy.enrolled(draft.getContext(), draft.getOwnerId())))
             throw new PreImportRejection(403, "ACCESS_DENIED", "Owner is no longer eligible");
         JSONObject approved = new JSONObject(draft.getValidationJson());
         // the rerun resolves the owner again; a change in between must still end definitely failed
-        SubmissionValidator.Checked rerun = definite(() -> new SubmissionValidator().check(draft, sh, storage));
+        SubmissionValidator.Checked rerun;
+        MobileLinks links = null;
+        if (mobile) {
+            try {
+                links = MobileLinks.verify(draft, approved, sh, true);
+                rerun = new SubmissionValidator().check(draft, sh, storage);
+            } catch (SubmissionException ex) {
+                throw new PreImportRejection(ex.status, ex.code, ex.getMessage());
+            }
+        } else rerun = definite(() -> new SubmissionValidator().check(draft, sh, storage));
         JSONObject checked = rerun.report;
         if (!approved.getBoolean("valid") || approved.getLong("revision") != draft.getRevision() || !checked.getBoolean("valid") || !approved.getString("configDigest").equals(checked.getString("configDigest"))
                 || !approved.getString("manifestDigest").equals(checked.getString("manifestDigest"))
@@ -64,6 +74,7 @@ public class SubmissionImporter {
         Map<Integer, Encounter> resolved = new TreeMap<>(); // by merged row
         BulkImporter importer = new BulkImporter(taskId, merged, media, owner, sh, g.exactSlotMode(), g.groupedMergedIndexes())
             .deferSideEffects(resolved::put).newOccurrencesOnly();
+        if (mobile) importer.mobileOriginator(draft.getOwnerId());
         JSONObject imported = importer.createImport();
         JSONArray mapping = new JSONArray();
         for (int i = 0; i < rows.length(); i++) { // one receipt per source row, in draft order
@@ -78,6 +89,7 @@ public class SubmissionImporter {
                 .put("encounterIds", new JSONArray().put(enc.getId()))
                 .put("occurrenceIds", new JSONArray().put(enc.getOccurrenceID())).put("individualIds", individuals)
                 .put("mediaAssetIds", mediaIds));
+            if (links != null) links.attach(i, enc, mapping.getJSONObject(i));
         }
         task.setEncounters(importer.getEncounters()); task.setProcessingProgress(1.0D); task.setStatus(draft.requestsAi() ? "pending-detection" : "complete");
         sh.getPM().makePersistent(task);

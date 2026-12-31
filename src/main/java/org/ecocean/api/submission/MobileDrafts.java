@@ -49,10 +49,18 @@ public final class MobileDrafts extends SubmissionJobs {
                 if (!observation.equals(MobileObservation.evidence(parent).getString("observationId")) ||
                         !Set.of("cancelled", "expired", "failed").contains(parent.effectiveState()) ||
                         parent.getResultJson() != null) throw conflict();
+                // "failed" means a pre-import refusal. Ambiguous outcomes never get a successor.
+                if ("failed".equals(parent.effectiveState())) {
+                    org.ecocean.servlet.importer.ImportTask task = sh.getImportTask(parent.getJobId());
+                    if (task == null || !"failed".equals(task.getStatus()) ||
+                            task.getEncounters() == null || !task.getEncounters().isEmpty())
+                        throw conflict();
+                }
             }
             checkQuota(sh, context, ownerId);
             JSONObject release = MobileObservation.check(site, ownerId, input, sh);
             JSONArray rows = MobileObservation.rows(input, release);
+            MobileLinks.resolve(input, release, sh, false);
             long now = System.currentTimeMillis();
             Submission draft = new Submission(UUID.randomUUID().toString(), context, ownerId, keyHash,
                 hash, SubmissionJson.canonical(envelope), now, now + SubmissionPolicy.DRAFT_TTL_MILLIS);

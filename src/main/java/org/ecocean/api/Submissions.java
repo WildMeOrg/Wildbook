@@ -37,11 +37,12 @@ public class Submissions extends ApiBase {
                 result = capabilities();
                 if (mobile) {
                     result.remove("attribution");
-                    result.put("commitEnabled", false);
                     result.put("account", actor.mobile);
+                    result.put("commitEnabled", result.getBoolean("commitEnabled") &&
+                        actor.mobile.getBoolean("mobileEnabled") && actor.mobile.getBoolean("workerEnabled"));
                     result.put("processingModes", new org.json.JSONArray().put("import-only"));
                     result.put("operations", new org.json.JSONArray(java.util.List.of("create", "get", "cancel", "upload",
-                        "get-files", "validate", "results", "lookup", "release")));
+                        "get-files", "validate", "commit", "results", "lookup", "release")));
                 }
             } else if (mobile && "GET".equals(method) && path.equals("/release")) {
                 if (!actor.mobile.getBoolean("hasRole"))
@@ -84,7 +85,6 @@ public class Submissions extends ApiBase {
             if (mobile) {
                 result.remove("links");
                 result.remove("importTaskId");
-                if (result.has("statusUrl")) result.put("statusUrl", root + "/" + result.getString("submissionId"));
             }
             String contextPath = request.getContextPath() == null ? "" : request.getContextPath();
             if (result.has("statusUrl")) result.put("statusUrl", contextPath + result.getString("statusUrl"));

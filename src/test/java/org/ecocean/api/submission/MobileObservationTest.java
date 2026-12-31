@@ -60,6 +60,12 @@ class MobileObservationTest {
         }
     }
 
+    @Test void legacyBoxedJobsStillRequestExtractionWithoutMobileEvidence() {
+        var draft = new org.ecocean.submission.Submission(uuid(),"context0",OWNER,"key","hash",null,1,2);
+        draft.boxed(true);
+        assertTrue(draft.requestsAi());
+    }
+
     @Test void onlyTheVerifiedJobMatches() {
         for (String key : new String[]{"packId","archiveSha256","instanceUrl","jobId","status","publication"}) {
             JSONObject bad = release(); bad.remove(key);

@@ -46,7 +46,11 @@ public class Submission {
     public boolean isBoxed() { return Boolean.TRUE.equals(boxed); }
     public void boxed(boolean value) { boxed = value; }
     /** AI work is handed off when identification is requested or boxes were supplied (boxes are always extracted, decision 8). */
-    public boolean requestsAi() { return requestsIdentification() || isBoxed(); }
+    public boolean requestsAi() {
+        // Do not dispatch unreviewed phone photos to external AI services.
+        if (createJson == null) return isBoxed(); // no identification request without a mode
+        return (requestsIdentification() || isBoxed()) && !new JSONObject(createJson).has("mobile");
+    }
     public String getAiState() {
         if (!requestsAi()) return "skipped";
         if (aiState != null) return aiState;
@@ -134,6 +138,9 @@ public class Submission {
             .put("createdAt", Instant.ofEpochMilli(createdAt).toString())
             .put("expiresAt", Instant.ofEpochMilli(expiresAt).toString())
             .put("rowCount", originalCreate ? 0 : new JSONArray(rowsJson).length());
+        if (original.has("mobile"))
+            result.put("mobileDigest", createHash).put("attempt", original.getString("mobileAttempt"))
+                .put("draftOwnerId", ownerId);
         if (original.has("onBehalfOf")) result.put("onBehalfOf", original.getString("onBehalfOf"));
         if (!originalCreate && !"[]".equals(rowsJson)) result.put("rowsDigest", org.ecocean.api.submission.SubmissionJson.hash(rowsJson));
         if (!originalCreate && jobId != null) result.put("operationId", jobId).put("importTaskId", jobId)

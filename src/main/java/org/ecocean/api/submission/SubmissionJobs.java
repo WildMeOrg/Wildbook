@@ -29,8 +29,8 @@ public class SubmissionJobs extends SubmissionStore {
                 if (!hash.equals(draft.getCommitHash())) throw new SubmissionException(409, "IDEMPOTENCY_KEY_REUSED", "Commit key was used with different input");
                 return new JSONObject(draft.getAcceptedJson());
             }
-            if (MobileObservation.evidence(draft) != null)
-                throw new SubmissionException(503, "MOBILE_UNAVAILABLE", "Mobile import is disabled");
+            boolean mobile = MobileObservation.evidence(draft) != null;
+            if (mobile) MobileObservation.uuid(key);
             if (!SubmissionPolicy.commitEnabled(context)) throw new SubmissionException(503, "CAPABILITY_UNAVAILABLE", "Commit is disabled");
             editable(draft); checkRevision(draft, revision);
             if (draft.getValidationJson() != null) {
@@ -52,8 +52,9 @@ public class SubmissionJobs extends SubmissionStore {
                 if (((Number)jobs.execute(context, draft.getOwnerId())).longValue() > 0)
                     throw new SubmissionException(429, "LIMIT_EXCEEDED", "One active job per owner; reconcile existing work first");
             } finally { jobs.closeAll(); }
+            if (mobile) MobileLinks.verify(draft, approved, sh, false);
             User owner = sh.getUserByUUID(draft.getOwnerId());
-            if (owner == null || !SubmissionPolicy.enrolled(context, draft.getOwnerId())) throw new SubmissionException(403, "ACCESS_DENIED", "Owner is not eligible");
+            if (owner == null || (!mobile && !SubmissionPolicy.enrolled(context, draft.getOwnerId()))) throw new SubmissionException(403, "ACCESS_DENIED", "Owner is not eligible");
             // the named collector must still resolve to the approved one; a member owns the import
             User creator = owner;
             if (SubmissionAttribution.requested(draft) != null) {
@@ -69,7 +70,8 @@ public class SubmissionJobs extends SubmissionStore {
             }
             String job = UUID.randomUUID().toString();
             JSONObject accepted = new JSONObject().put("submissionId", id).put("operationId", job).put("importTaskId", job)
-                .put("revision", revision).put("acceptedRevision", revision).put("state", "queued").put("statusUrl", "/api/v3/submissions/" + id);
+                .put("revision", revision).put("acceptedRevision", revision).put("state", "queued")
+                .put("statusUrl", (mobile ? MobileSite.API : "/api/v3/submissions") + "/" + id);
             // bulk-import boxes (spec 4.9): a boxed draft never detects; its boxes are extracted and identified unless import-only
             boolean boxed = hasBoxes(approved.optJSONArray("normalizedRows"));
             draft.boxed(boxed);
@@ -149,19 +151,25 @@ public class SubmissionJobs extends SubmissionStore {
             Submission draft = owned(sh, context, actor, id, admin);
             JSONArray all = draft.getResultJson() == null ? new JSONArray() : new JSONObject(draft.getResultJson()).getJSONArray("rows");
             User user = sh.getUserByUUID(actor);
+            boolean mobile = MobileObservation.evidence(draft) != null;
             boolean receipt = SubmissionAttribution.requested(draft) != null && actor.equals(draft.getOwnerId());
             JSONArray rows = new JSONArray();
             for (int i = offset; i < Math.min(all.length(), (long)offset + limit); i++) {
                 // the account that sent an attributed submission keeps its receipt of the IDs it created
-                JSONObject row = all.getJSONObject(i); boolean visible = admin || receipt;
+                JSONObject row = all.getJSONObject(i);
+                boolean visible = !mobile && (admin || receipt);
                 if (!visible && user != null) {
                     visible = true; JSONArray ids = row.getJSONArray("encounterIds");
                     for (int n = 0; n < ids.length(); n++) {
                         Encounter enc = sh.getEncounter(ids.getString(n));
-                        if (enc == null || !org.ecocean.security.Collaboration.canUserAccessEncounter(enc, user.getUsername(), sh)) { visible = false; break; }
+                        if (enc == null || !(mobile ? enc.canUserView(user, sh) :
+                                org.ecocean.security.Collaboration.canUserAccessEncounter(enc, user.getUsername(), sh))) {
+                            visible = false;
+                            break;
+                        }
                     }
                 }
-                if (visible && MobileObservation.evidence(draft) != null) {
+                if (visible && mobile) {
                     // Allowlist the receipt. In particular, never return internal individual IDs.
                     rows.put(new JSONObject().put("clientRowId", row.getString("clientRowId"))
                         .put("encounterIds", row.getJSONArray("encounterIds"))
@@ -174,6 +182,7 @@ public class SubmissionJobs extends SubmissionStore {
                 .put("derivatives", new JSONObject().put("state", draft.getDerivatives()))
                 .put("detection", draft.detectionPhase()).put("identification", draft.identificationPhase())
                 .put("errors", draft.getErrorCode() == null ? new JSONArray() : new JSONArray().put(new JSONObject().put("code", draft.getErrorCode()).put("message", draft.getErrorMessage())));
+            if (mobile) result.put("omittedRows", Math.max(0, Math.min(limit, all.length() - offset)) - rows.length());
             if ((long)offset + limit < all.length()) result.put("nextCursor", String.valueOf(offset + limit));
             if (draft.getJobId() != null) result.put("links", new JSONObject().put("importTask", "/react/bulk-import-task?id=" + draft.getJobId()));
             return result;
@@ -240,6 +249,8 @@ public class SubmissionJobs extends SubmissionStore {
                 Encounter enc = sh.getEncounter(encounters.getString(i));
                 if (enc == null) continue;
                 indexing.addIndexingQueueEntry(enc, false);
+                if (enc.fromMobile() && enc.getIndividual() != null)
+                    indexing.addIndexingQueueEntry(enc.getIndividual(), false);
                 if (enc.getAnnotations() != null) for (Annotation ann : enc.getAnnotations()) indexing.addIndexingQueueEntry(ann, false);
             }
             JSONArray sightings = records.getJSONArray("sightings");
