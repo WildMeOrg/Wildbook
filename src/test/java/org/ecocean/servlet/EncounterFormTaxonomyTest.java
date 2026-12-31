@@ -24,6 +24,7 @@ import org.ecocean.api.patch.EncounterPatchValidator;
 import org.ecocean.media.AssetStore;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.shepherd.core.ShepherdPMF;
+import org.ecocean.Util;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
@@ -79,8 +80,19 @@ class EncounterFormTaxonomyTest {
         assertNull(submit("", false).getTaxonomyString());
     }
 
+    @Test void encounterNumberIsAlwaysGenerated() throws Exception {
+        for (String field : new String[] { "catalogNumber", "social_files_id" }) {
+            assertTrue(Util.isUUID(submitField(field, "lab-1", false).getCatalogNumber()), field);
+        }
+    }
+
     // Exercise the real multipart parser and capture the encounter passed to persistence.
     private Encounter submit(String species, boolean expectWarning) throws Exception {
+        return submitField("genusSpecies", species, expectWarning);
+    }
+
+    private Encounter submitField(String field, String value, boolean expectWarning)
+    throws Exception {
         HttpServletRequest request = mock(HttpServletRequest.class);
         HttpServletResponse response = mock(HttpServletResponse.class);
         ServletContext context = mock(ServletContext.class);
@@ -93,8 +105,8 @@ class EncounterFormTaxonomyTest {
         when(response.getWriter()).thenReturn(new PrintWriter(new StringWriter()));
         when(request.getMethod()).thenReturn("POST");
         when(request.getContentType()).thenReturn("multipart/form-data; boundary=boundary");
-        byte[] body = ("--boundary\r\nContent-Disposition: form-data; name=\"genusSpecies\"\r\n\r\n"
-            + species + "\r\n--boundary--\r\n").getBytes(StandardCharsets.UTF_8);
+        byte[] body = ("--boundary\r\nContent-Disposition: form-data; name=\"" + field + "\"\r\n\r\n"
+            + value + "\r\n--boundary--\r\n").getBytes(StandardCharsets.UTF_8);
         ByteArrayInputStream input = new ByteArrayInputStream(body);
         when(request.getContentLength()).thenReturn(body.length);
         when(request.getInputStream()).thenReturn(new ServletInputStream() {
