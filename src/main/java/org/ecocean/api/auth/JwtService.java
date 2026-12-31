@@ -130,6 +130,28 @@ public class JwtService {
         return b.signWith(privateKey, Jwts.SIG.RS256).compact();
     }
 
+    /** Separate audience and fixed public client. Never valid for search or general v3 drafts. */
+    public String signMobile(String userId, String site, String installation, long ttlMillis, boolean submit) {
+        long now = System.currentTimeMillis();
+        return Jwts.builder().issuer(issuer).audience().add(audience + "/wildbook-mobile").and()
+            .subject(userId).claim("context", "context0").claim("client", "wildbook-mobile")
+            .claim("site", site).claim("installationId", installation)
+            .claim("mobileScope", submit ? "submit" : "account")
+            .issuedAt(new Date(now)).expiration(new Date(now + Math.min(ttlMillis, 1_800_000)))
+            .id(Util.generateUUID()).signWith(privateKey, Jwts.SIG.RS256).compact();
+    }
+
+    public Jws<Claims> verifyMobile(String token, String site, String installation) {
+        Jws<Claims> result = verify(token, audience + "/wildbook-mobile");
+        Claims c = result.getPayload();
+        if (c.getAudience().size() != 1 || c.getExpiration() == null || c.getSubject() == null ||
+                !"context0".equals(c.get("context")) || !"wildbook-mobile".equals(c.get("client")) ||
+                !site.equals(c.get("site")) || !installation.equals(c.get("installationId")) ||
+                (!"account".equals(c.get("mobileScope")) && !"submit".equals(c.get("mobileScope"))))
+            throw new JwtException("Invalid mobile credential");
+        return result;
+    }
+
     private static void requireSubmissionScope(String scope) {
         if (!org.ecocean.api.submission.SubmissionPolicy.READ.equals(scope)
             && !org.ecocean.api.submission.SubmissionPolicy.WRITE.equals(scope))
