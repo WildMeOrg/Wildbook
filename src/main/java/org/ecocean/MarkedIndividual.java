@@ -480,7 +480,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     }
 
     public boolean addEncounter(Encounter newEncounter) {
-        newEncounter.prepareMobileLink(this);
         // get and therefore set the haplotype if necessary
         getHaplotype();
 
@@ -493,6 +492,7 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         }
         // prevent duplicate addition of encounters
         if (isNew) {
+            newEncounter.addingMobileLink(this);
             encounters.add(newEncounter);
             numberEncounters++;
             refreshDependentProperties();
@@ -513,7 +513,6 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
     }
 
     public boolean addEncounterNoCommit(Encounter newEncounter) {
-        newEncounter.prepareMobileLink(this);
         // get and therefore set the haplotype if necessary
         getHaplotype();
 
@@ -526,6 +525,7 @@ public class MarkedIndividual extends Base implements java.io.Serializable {
         }
         // prevent duplicate addition of encounters
         if (isNew) {
+            newEncounter.addingMobileLink(this);
             encounters.add(newEncounter);
             numberEncounters++;
             refreshDependentProperties();

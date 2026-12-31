@@ -362,7 +362,8 @@ class MobileDraftDbTest {
             assertTrue(linked.getIndividual().getEncounters().contains(linked));
             assertTrue(linked.awaitingMobileReview());
         } finally { warm.rollbackAndClose(); }
-        moveApprovedEncounter(rows.getJSONObject(1).getJSONArray("encounterIds").getString(0));
+        String encounter = rows.getJSONObject(1).getJSONArray("encounterIds").getString(0);
+        for (Move mode : Move.values()) moveApprovedEncounter(encounter, mode);
     }
 
     // Closing a shared PMF mid-test can deadlock a background indexer. Use a
@@ -373,7 +374,9 @@ class MobileDraftDbTest {
         finally { clear.rollbackAndClose(); }
     }
 
-    private void moveApprovedEncounter(String encounterId) throws Exception {
+    private enum Move { REMOVE_FIRST, ADD_FIRST, UNLINK }
+
+    private void moveApprovedEncounter(String encounterId, Move mode) throws Exception {
         String source, destination;
         Shepherd sh = factory.get();
         try {
@@ -386,10 +389,13 @@ class MobileDraftDbTest {
             enc.approveMobile(sh.getUserByUUID(reviewer), sh);
             assertFalse(enc.awaitingMobileReview());
             assertTrue(enc.getAnnotations().get(0).getMatchAgainst());
-            MarkedIndividual other = new MarkedIndividual();
-            other.setSkipAutoIndexing(true);
-            sh.getPM().makePersistent(other);
-            destination = other.getId();
+            destination = null;
+            if (mode != Move.UNLINK) {
+                MarkedIndividual other = new MarkedIndividual();
+                other.setSkipAutoIndexing(true);
+                sh.getPM().makePersistent(other);
+                destination = other.getId();
+            }
             assertTrue(sh.commitDBTransactionWithStatus());
         } finally { sh.rollbackAndClose(); }
         clearSharedCache();
@@ -400,15 +406,16 @@ class MobileDraftDbTest {
             sh.beginDBTransaction();
             Encounter enc = sh.getEncounter(encounterId);
             MarkedIndividual from = sh.getMarkedIndividual(source);
-            MarkedIndividual to = sh.getMarkedIndividual(destination);
+            MarkedIndividual to = destination == null ? null : sh.getMarkedIndividual(destination);
             enc.setSkipAutoIndexing(true);
             enc.getAnnotations().get(0).setSkipAutoIndexing(true);
             from.setSkipAutoIndexing(true);
-            to.setSkipAutoIndexing(true);
+            if (to != null) to.setSkipAutoIndexing(true);
+            if (mode == Move.ADD_FIRST) assertTrue(to.addEncounter(enc));
             assertTrue(from.removeEncounter(enc));
             assertTrue(enc.awaitingMobileReview());
             assertFalse(enc.getAnnotations().get(0).getMatchAgainst());
-            assertTrue(to.addEncounter(enc));
+            if (mode == Move.REMOVE_FIRST) assertTrue(to.addEncounter(enc));
             assertTrue(sh.commitDBTransactionWithStatus());
         } finally { sh.rollbackAndClose(); }
         clearSharedCache();
@@ -420,7 +427,11 @@ class MobileDraftDbTest {
             assertTrue(enc.awaitingMobileReview());
             assertEquals("unapproved",enc.getState());
             assertFalse(enc.getAnnotations().get(0).getMatchAgainst());
-            assertEquals(0,enc.getIndividual().refreshNumberEncounters());
+            assertFalse(sh.getMarkedIndividual(source).getEncounters().contains(enc));
+            if (destination != null) {
+                assertTrue(enc.getIndividual().getEncounters().contains(enc));
+                assertEquals(0,enc.getIndividual().refreshNumberEncounters());
+            }
         } finally { sh.rollbackAndClose(); }
     }
 

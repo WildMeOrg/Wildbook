@@ -3303,6 +3303,12 @@ public class Encounter extends Base implements java.io.Serializable {
         if (mobileReviewerId != null && individual != destination) invalidateMobileReview();
     }
 
+    // Annotation swaps can add to the new list before removing from the old one.
+    // Synchronize mobile owners first so DataNucleus sees the new foreign key.
+    void addingMobileLink(MarkedIndividual destination) {
+        if (fromMobile() && individual != destination) setIndividual(destination);
+    }
+
     // The inverse list can be edited without setIndividual. Drop only this
     // owner, never an identity a caller has already assigned in the same PM.
     void removedMobileLink(MarkedIndividual previous) {
