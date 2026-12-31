@@ -825,7 +825,7 @@ if (sharky.getNames() != null) {
           $(rememberMe).siblings(".nameKey").html(newKey);
           $(rememberMe).siblings(".nameKey").data("oldkey",newKey);
           $(rememberMe).siblings(".nameValue").html(newVal);
-          $(rememberMe).siblings(".nameValue").data("oldvalue",newVal);
+          $(rememberMe).siblings(".nameKey").data("oldvalue",newvalue);
         })
         .fail(function(response) {
           console.log("FAILED callback on individualSetName");

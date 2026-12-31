@@ -13,6 +13,7 @@ import javax.servlet.ServletException;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.util.List;
 
 // handles operations to sharks. possible operations include, create new, add encounter, remove encounter from
 public class IndividualSetName extends HttpServlet {
@@ -132,11 +133,6 @@ public class IndividualSetName extends HttpServlet {
                     return;
                 } else if (changeValueOnly) {
                     mark.getNames().removeValuesByKey(newKey, oldValue);
-                    // label changed too: move the name, do not leave the old one behind
-                    if (Util.stringExists(oldKey) && Util.stringExists(newKey) &&
-                        !newKey.equals(oldKey) && !MultiValue.isDefault(oldKey)) {
-                        mark.getNames().removeKey(oldKey);
-                    }
                     mark.addName(newKey, newValue);
                     mark.refreshNamesCache();
                     myShepherd.updateDBTransaction();
@@ -146,7 +142,14 @@ public class IndividualSetName extends HttpServlet {
                         "\" on Marked Individual " + indID + ".</p>");
                     return;
                 } else if (changeKeyOnly) {
-                    mark.getNames().removeKey(oldKey);
+                    List<String> oldValues = mark.getNames().getValuesByKey(oldKey);
+                    if (!MultiValue.isDefault(oldKey) && (oldValues != null) &&
+                        (oldValues.size() > 1)) {
+                        // the page only shows one value per label, so keep the others
+                        mark.getNames().removeValuesByKey(oldKey, oldValue);
+                    } else {
+                        mark.getNames().removeKey(oldKey);
+                    }
                     mark.addName(newKey, newValue);
                     mark.refreshNamesCache();
                     myShepherd.updateDBTransaction();

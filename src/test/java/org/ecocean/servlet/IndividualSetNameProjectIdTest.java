@@ -3,6 +3,7 @@ package org.ecocean.servlet;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -12,6 +13,9 @@ import static org.mockito.Mockito.when;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import org.ecocean.Encounter;
@@ -87,13 +91,22 @@ class IndividualSetNameProjectIdTest {
         assertEquals(100.0, project.getPercentWithIncrementalIds());
     }
 
-    @Test void correctingAnIdSavedUnderTheProjectNameLeavesNoOldId()
+    @Test void updateKeepsASecondIdSavedUnderTheProjectName()
     throws Exception {
         individual.addNameByKey(PROJECT_NAME, "TT-0001");
-        updateProjectRow("TT-0001", "TT-0002");
-        assertEquals("TT-0002", individual.getName(PREFIX));
-        assertFalse(individual.getNameKeys().contains(PROJECT_NAME));
-        assertEquals("Flipper", individual.getName());
+        individual.addNameByKey(PROJECT_NAME, "TT-0007");
+        updateProjectRow("TT-0001", "TT-0001");
+        assertEquals("TT-0001", individual.getName(PREFIX));
+        assertEquals(List.of("TT-0007"), individual.getNames().getValuesByKey(PROJECT_NAME));
+    }
+
+    /** Static read: the project row on the page has to submit the prefix, not the project name. */
+    @Test void pageSubmitsThePrefix()
+    throws Exception {
+        String jsp = Files.readString(Path.of("src/main/webapp/individuals.jsp"));
+
+        assertTrue(jsp.contains("id=\"nameKey\" value=\"<%=prefixKey%>\""));
+        assertFalse(jsp.contains("id=\"nameKey\" value=\"<%= researchProjName%>\""));
     }
 
     @Test void prefixWinsWhenBothKeysHaveAnId() {
