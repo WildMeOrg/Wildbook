@@ -132,6 +132,11 @@ public class IndividualSetName extends HttpServlet {
                     return;
                 } else if (changeValueOnly) {
                     mark.getNames().removeValuesByKey(newKey, oldValue);
+                    // label changed too: move the name, do not leave the old one behind
+                    if (Util.stringExists(oldKey) && Util.stringExists(newKey) &&
+                        !newKey.equals(oldKey) && !MultiValue.isDefault(oldKey)) {
+                        mark.getNames().removeKey(oldKey);
+                    }
                     mark.addName(newKey, newValue);
                     mark.refreshNamesCache();
                     myShepherd.updateDBTransaction();

@@ -1,6 +1,7 @@
 package org.ecocean.servlet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -84,6 +85,15 @@ class IndividualSetNameProjectIdTest {
         assertEquals("TT-0001", individual.getName(PREFIX));
         assertNull(individual.getName(PROJECT_NAME));
         assertEquals(100.0, project.getPercentWithIncrementalIds());
+    }
+
+    @Test void correctingAnIdSavedUnderTheProjectNameLeavesNoOldId()
+    throws Exception {
+        individual.addNameByKey(PROJECT_NAME, "TT-0001");
+        updateProjectRow("TT-0001", "TT-0002");
+        assertEquals("TT-0002", individual.getName(PREFIX));
+        assertFalse(individual.getNameKeys().contains(PROJECT_NAME));
+        assertEquals("Flipper", individual.getName());
     }
 
     @Test void prefixWinsWhenBothKeysHaveAnId() {
