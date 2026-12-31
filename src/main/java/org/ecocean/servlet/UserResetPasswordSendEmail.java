@@ -19,8 +19,11 @@ import java.util.HashMap;
 import java.util.Map;
 
 public class UserResetPasswordSendEmail extends HttpServlet {
-    // address of this site for links in email: the configured SERVER_URL when there is one
-    static String siteURL(String configured, HttpServletRequest request) {
+    // address of this site for links in email: SERVER_URL, else the address stored at setup, else
+    // the request's
+    static String siteURL(String serverUrl, String stored, HttpServletRequest request) {
+        String configured = Util.stringExists(serverUrl) ? serverUrl.trim() : stored;
+
         if (configured != null) return configured.replaceAll("/+$", "");
         return request.getScheme() + "://" + CommonConfiguration.getURLLocation(request);
     }
@@ -88,8 +91,8 @@ public class UserResetPasswordSendEmail extends HttpServlet {
                     String otpString = UserResetPassword.resetCode(myUser, String.valueOf(time));
 
                     // Build the link and send email.
-                    final String base = siteURL(CommonConfiguration.getServerURL(myShepherd),
-                        request);
+                    final String base = siteURL(System.getenv("SERVER_URL"),
+                        CommonConfiguration.getServerURL(myShepherd), request);
                     final String npLink = String.format(
                         "%s/setNewPassword.jsp?username=%s&time=%s&OTP=%s", base,
                         myUser.getUsername(), time, otpString);
