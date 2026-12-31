@@ -85,8 +85,7 @@ public class UserResetPasswordSendEmail extends HttpServlet {
                     long time = System.currentTimeMillis();
 
                     // OTP string
-                    String otpString = myUser.getPassword() + time + myUser.getSalt();
-                    otpString = ServletUtilities.hashAndSaltPassword(otpString, myUser.getSalt());
+                    String otpString = UserResetPassword.resetCode(myUser, String.valueOf(time));
 
                     // Build the link and send email.
                     final String base = siteURL(CommonConfiguration.getServerURL(myShepherd),
