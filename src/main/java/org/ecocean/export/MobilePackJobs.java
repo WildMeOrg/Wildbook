@@ -258,12 +258,12 @@ public final class MobilePackJobs {
             .put("embeddingModel", profile.model());
         if (job.has("expectedCode") || job.has("expectedRevision"))
             descriptor.put("expectedCode", job.getString("expectedCode")).put("expectedRevision", job.getLong("expectedRevision"));
-        publishRelease(context, job, descriptor, archive, encounterIds);
+        publishRelease(context, job, descriptor, archive, encounterIds, gallery.selectedAssets);
     }
 
     static void publishRelease(String context, JSONObject job, JSONObject descriptor, Path archive,
-        List<String> encounterIds) throws Exception {
-        // Check the publishing administrator and confirmed address again after building the ZIP.
+        List<String> encounterIds, Set<Integer> selectedAssets) throws Exception {
+        // Recheck the publishing administrator and release consent after building the ZIP.
         Shepherd recheck = new Shepherd(context);
         recheck.beginDBTransaction();
         try {
@@ -272,6 +272,10 @@ public final class MobilePackJobs {
             for (String encounterId : encounterIds)
                 if (recheck.getEncounter(encounterId) == null) throw new IllegalArgumentException("Search records changed; export again");
             confirmedExporter(job, owner);
+            if (!MobilePackPhoto.stillPublishable(recheck, selectedAssets)) {
+                job.put("referencesChanged", true);
+                throw new IllegalArgumentException("A reference photo was removed or excluded. Start a new export.");
+            }
         } finally { recheck.rollbackAndClose(); }
         job.put("status", "publishing").put("archiveSha256", descriptor.getJSONObject("archive").getString("sha256"));
         save(context, job.getString("jobId"), job);
@@ -287,26 +291,28 @@ public final class MobilePackJobs {
             owner.getId() == null || !owner.getId().equals(job.opt("ownerId")) ||
             !exporter.emailHash().equals(job.optString("exporterEmailHash")))
             throw new IllegalArgumentException("Review your account email and confirm a new export.");
+        if (!Integer.valueOf(MobilePackArchive.MAX_REFERENCE_PHOTOS).equals(job.opt("confirmedReferenceLimit")))
+            throw new IllegalArgumentException("Review the reference photo limit and confirm a new export.");
         return exporter;
     }
 
     static final class Gallery {
         private final String instance;
         private final Map<String, MobilePackArchive.Individual> groups = new LinkedHashMap<>();
-        private final List<MobilePackPhoto> photos = new ArrayList<>();
+        private final MobilePackReferences references = new MobilePackReferences();
+        private Set<Integer> selectedAssets = Collections.emptySet();
 
         Gallery(String instance) { this.instance = instance; }
 
         void add(MarkedIndividual identity, Annotation annotation, float[] vector) {
             MobilePackArchive.Individual individual = groupIndividual(groups, instance, identity);
             individual.embeddings.add(vector);
-            MobilePackPhoto candidate = MobilePackPhoto.from(individual, annotation);
-            if (candidate != null) photos.add(candidate);
+            MobilePackPhoto candidate = MobilePackPhoto.from(annotation, vector);
+            if (candidate != null) references.add(individual, candidate);
         }
 
         List<MobilePackArchive.Individual> withReferences(String context, Path work, JSONObject job) throws Exception {
-            Set<Path> unreadable = new HashSet<>();
-            for (MobilePackPhoto photo : photos) photo.addReference(context, work, unreadable);
+            selectedAssets = references.select(context, work, groups.size());
             // The source IDs are only for the publishing admin's job status.
             JSONArray missing = new JSONArray();
             groups.forEach((id, individual) -> {

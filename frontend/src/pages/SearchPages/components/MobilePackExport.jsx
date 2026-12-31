@@ -190,7 +190,7 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
   const [profileIndex, setProfileIndex] = useState("");
   const [updating, setUpdating] = useState(false);
   const [target, setTarget] = useState(null);
-  const [confirmedEmail, setConfirmedEmail] = useState("");
+  const [consent, setConsent] = useState(null);
   const [job, setJob] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -241,17 +241,21 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
       )}
     </Card.Body></Card>;
   }
+  const failureMessage = job?.referencesChanged ? "MOBILE_PACK_REFERENCES_CHANGED" : artifactMessages[job?.failedArtifact];
   const publishing = busy || Boolean(job && !["ready", "failed"].includes(job.status));
   const email = configuration.exporterEmail;
-  const confirmation = email && intl.formatMessage({ id: "MOBILE_PACK_PUBLIC_CONFIRM" }, { email });
-  // An older translation without the address must not authorize disclosure.
-  const canConfirm = Boolean(email && confirmation.includes(email));
-  const confirmed = canConfirm && confirmedEmail === email;
+  const limit = configuration.maxReferencePhotos;
+  const confirmation = email && Number.isSafeInteger(limit) && limit > 0
+    ? intl.formatMessage({ id: "MOBILE_PACK_PUBLIC_CONFIRM" }, { email, limit }) : "";
+  // A cached translation must show both values. A digit in the email cannot stand in for the limit.
+  const canConfirm = Boolean(confirmation && confirmation.includes(email) &&
+    confirmation.replace(email, "").includes(String(limit)));
+  const confirmed = canConfirm && consent?.email === email && consent?.limit === limit;
   // The selected profile is sent as taxonomy + feature class so the worker can refuse a mismatched search.
   const profile = profileIndex === "" ? null : configuration.profiles[Number(profileIndex)];
   const chooseProfile = (index) => {
     setProfileIndex(index);
-    setConfirmedEmail("");
+    setConsent(null);
     setJob(null);
     setError("");
   };
@@ -269,11 +273,11 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
     (!updating || (target && compatible(profile, target)));
   const publish = async () => {
     if (!readyToPublish) return;
-    setBusy(true); setError(""); setJob(null); setConfirmedEmail("");
+    setBusy(true); setError(""); setJob(null); setConsent(null);
     try {
       const response = await request({
         searchQueryId, displayName, taxonomy: profile.taxonomy, featureClass: profile.featureClass, confirmPublic: confirmed,
-        confirmedExporterEmail: confirmedEmail,
+        confirmedExporterEmail: consent.email, confirmedReferenceLimit: consent.limit,
         ...(updating ? { packId: target.packId, expectedCode: target.code, expectedRevision: target.revision } : {}),
       });
       if (accessDenied(response)) {
@@ -282,7 +286,7 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
       }
       if ([409, 422, 503].includes(response.status)) {
         let updated = await response.json();
-        if (updated.error === "confirmExporterEmail") {
+        if (["confirmExporterEmail", "confirmReferenceLimit"].includes(updated.error)) {
           // Only the signed-in admin's settings response contains the current address.
           const settings = await fetch("/api/v3/mobile-packs", { cache: "no-store" });
           if (accessDenied(settings)) { setConfiguration(null); return; }
@@ -384,11 +388,11 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
           </Form.Group>
           {canConfirm ? (
             <Form.Check id="mobile-pack-confirm" className="mb-3 text-break" checked={confirmed}
-              onChange={(event) => setConfirmedEmail(event.target.checked ? email : "")}
+              onChange={(event) => setConsent(event.target.checked ? { email, limit } : null)}
               disabled={publishing} label={confirmation} />
           ) : (
             <Alert variant="warning">
-              <FormattedMessage id={email ? "MOBILE_PACK_CHANGED" : "MOBILE_PACK_EMAIL_REQUIRED"} />
+              <FormattedMessage id={email ? "MOBILE_PACK_RELOAD_CONSENT" : "MOBILE_PACK_EMAIL_REQUIRED"} />
             </Alert>
           )}
           <Button onClick={publish} disabled={!readyToPublish}>
@@ -417,8 +421,8 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
               ))}
             </ul>
           </>
-        ) : artifactMessages[job.failedArtifact]
-          ? <FormattedMessage id={artifactMessages[job.failedArtifact]} />
+        ) : failureMessage
+          ? <FormattedMessage id={failureMessage} />
           : job.message || <FormattedMessage id="MOBILE_PACK_ERROR" />}
       </Alert>}
     </Card.Body></Card>

@@ -104,7 +104,7 @@ class MobilePackExportTest {
             when(request.getParameter("jobId")).thenReturn(id);
             JSONObject job = new JSONObject().put("status", "failed").put("packId", "pk-one")
                 .put("owner", "owner").put("failedArtifact", "detectorModel").put("searchQueryId", "private")
-                .put("missingReferences", new JSONArray().put(new JSONObject().put("individualId", "animal-1")))
+                .put("referencesChanged", true).put("missingReferences", new JSONArray().put(new JSONObject().put("individualId", "animal-1")))
                 .put("ownerId", "user-1").put("exporterEmailHash", "private-hash");
             jobs.when(() -> MobilePackJobs.read("context0", id)).thenReturn(job);
             when(user.getUsername()).thenReturn("another-admin");
@@ -119,6 +119,7 @@ class MobilePackExportTest {
             when(user.getEmailAddress()).thenReturn("private@example.org");
             api.doGet(request, response);
             assertEquals("detectorModel", new JSONObject(out.toString()).getString("failedArtifact"));
+            assertTrue(new JSONObject(out.toString()).getBoolean("referencesChanged"));
             assertEquals("animal-1", new JSONObject(out.toString()).getJSONArray("missingReferences")
                 .getJSONObject(0).getString("individualId"));
             assertFalse(out.toString().contains("private"));
@@ -208,6 +209,7 @@ class MobilePackExportTest {
             out.getBuffer().setLength(0);
             new MobilePackExport().doGet(request, response);
             assertEquals(email, new JSONObject(out.toString()).getString("exporterEmail"));
+            assertEquals(6, new JSONObject(out.toString()).getInt("maxReferencePhotos"));
             assertFalse(out.toString().contains("admin-login"));
 
             body.put("taxonomy", "Giraffa giraffa giraffa").put("featureClass", "giraffe_whole");
@@ -223,7 +225,18 @@ class MobilePackExportTest {
             verify(response, times(2)).setStatus(409);
             jobs.verify(() -> MobilePackJobs.submit(anyString(), any()), never());
             out.getBuffer().setLength(0);
-            body.put("confirmedExporterEmail", email).put("exportedBy", "ignored@example.org")
+            body.put("confirmedExporterEmail", email);
+            // An old client must not silently publish a larger gallery.
+            for (Object limit : new Object[] { null, 2, "6", 6.1 }) {
+                body.put("confirmedReferenceLimit", limit);
+                when(in.readNBytes(4097)).thenReturn(body.toString().getBytes(StandardCharsets.UTF_8));
+                new MobilePackExport().doPost(request, response);
+                assertEquals("confirmReferenceLimit", new JSONObject(out.toString()).getString("error"));
+                out.getBuffer().setLength(0);
+            }
+            verify(response, times(6)).setStatus(409);
+            jobs.verify(() -> MobilePackJobs.submit(anyString(), any()), never());
+            body.put("confirmedReferenceLimit", 6).put("exportedBy", "ignored@example.org")
                 .put("publishedAt", "2000-01-01T00:00:00Z");
             when(in.readNBytes(4097)).thenReturn(body.toString().getBytes(StandardCharsets.UTF_8));
             jobs.when(() -> MobilePackJobs.submit(eq("context0"), any())).thenReturn("job-id");
@@ -233,7 +246,7 @@ class MobilePackExportTest {
             String hash = Exporter.forAccount("admin-login", email).emailHash();
             jobs.verify(() -> MobilePackJobs.submit(eq("context0"), argThat(job ->
                 hash.equals(job.optString("exporterEmailHash")) && "user-1".equals(job.optString("ownerId")) &&
-                !job.toString().contains("@") && !job.has("publishedAt"))));
+                job.getInt("confirmedReferenceLimit") == 6 && !job.toString().contains("@") && !job.has("publishedAt"))));
 
             // A bare or mistyped ID must not fall through to a fresh registration.
             body.put("packId", "pk-one");
@@ -251,7 +264,7 @@ class MobilePackExportTest {
             verify(response, times(2)).setStatus(202);
             jobs.verify(() -> MobilePackJobs.submit(eq("context0"), argThat(job ->
                 "pk-one".equals(job.optString("packId")) && "ABCD2345".equals(job.optString("expectedCode")) &&
-                job.optLong("expectedRevision") == 2 && "user-2".equals(job.optString("ownerId")) &&
+                job.getInt("confirmedReferenceLimit") == 6 && job.optLong("expectedRevision") == 2 && "user-2".equals(job.optString("ownerId")) &&
                 Exporter.forAccount("second-admin", "second@example.org").emailHash().equals(job.optString("exporterEmailHash")))));
         }
     }

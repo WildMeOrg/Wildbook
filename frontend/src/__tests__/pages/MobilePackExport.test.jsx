@@ -13,8 +13,8 @@ const dialog = (open = true, searchQueryId = "saved-search") => (
 );
 const renderExport = () => render(dialog());
 const exporterEmail = "publisher+packs@example.org";
-const acknowledgement = (email = exporterEmail) =>
-  screen.getByRole("checkbox", { name: messages.MOBILE_PACK_PUBLIC_CONFIRM.replace("{email}", email) });
+const acknowledgement = (email = exporterEmail, limit = 6) =>
+  screen.getByRole("checkbox", { name: messages.MOBILE_PACK_PUBLIC_CONFIRM.replace("{email}", email).replace("{limit}", limit) });
 const packSection = () => screen.getByRole("region", { name: messages.MOBILE_PACKS });
 const packLink = () => screen.getByRole("link", { name: messages.MOBILE_PACKS });
 
@@ -26,7 +26,7 @@ function expectNoPackSection() {
 }
 
 const response = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
-const configuration = { enabled: true, exporterEmail, profiles: [{ taxonomy: "Equus caballus", species: "horse", featureClass: "horse+face", label: "Equus caballus — horse+face" }] };
+const configuration = { enabled: true, exporterEmail, maxReferencePhotos: 6, profiles: [{ taxonomy: "Equus caballus", species: "horse", featureClass: "horse+face", label: "Equus caballus — horse+face" }] };
 const incomplete = { label: "Equus grevyi — zebra", fields: ["mobileDetector.configUrl"] };
 
 const published = { displayName: "Local horses", species: "horse", featureClass: "horse+face",
@@ -177,7 +177,7 @@ it("requires an explicit public-release acknowledgement and sends the saved sear
   const [, options] = global.fetch.mock.calls[1];
   expect(options.headers["X-Requested-With"]).toBe("XMLHttpRequest");
   expect(JSON.parse(options.body)).toEqual({ searchQueryId: "saved-search", displayName: "Example horses",
-    taxonomy: "Equus caballus", featureClass: "horse+face", confirmPublic: true, confirmedExporterEmail: exporterEmail });
+    taxonomy: "Equus caballus", featureClass: "horse+face", confirmPublic: true, confirmedExporterEmail: exporterEmail, confirmedReferenceLimit: 6 });
 });
 
 it("disables publishing when the account has no publishable address", async () => {
@@ -203,17 +203,36 @@ it("requires new consent if the signed-in account email changes", async () => {
   expect(screen.queryByText(exporterEmail, { exact: false })).toBeNull();
 });
 
-it.each(["de", "en", "es", "fr", "it"])("includes the account email in the %s consent text", (locale) => {
-  const translation = require(`../../locale/${locale}.json`);
-  expect(translation.MOBILE_PACK_PUBLIC_CONFIRM).toContain("{email}");
+it("requires fresh consent if the server changes the reference photo limit", async () => {
+  global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
+    .mockImplementationOnce(() => response({ error: "confirmReferenceLimit" }, 409))
+    .mockImplementationOnce(() => response({ ...configuration, maxReferencePhotos: 4 }));
+  renderExport();
+  await publish();
+  expect(await screen.findByText(messages.MOBILE_PACK_CHANGED)).toBeVisible();
+  expect(acknowledgement(exporterEmail, 4)).not.toBeChecked();
+  expect(screen.getByRole("button", { name: messages.MOBILE_PACK_PUBLISH })).toBeDisabled();
 });
 
-it("cannot publish using a stale translation that omits the address", async () => {
-  global.fetch = jest.fn(() => response(configuration));
-  render(<IntlProvider locale="en" messages={{ ...messages, MOBILE_PACK_PUBLIC_CONFIRM: "I agree." }}>
+it("cannot publish if an older server omits the limit", async () => {
+  global.fetch = jest.fn(() => response({ ...configuration, maxReferencePhotos: undefined }));
+  renderExport();
+  expect(await screen.findByText(messages.MOBILE_PACK_RELOAD_CONSENT)).toBeVisible();
+  expect(screen.getByRole("button", { name: messages.MOBILE_PACK_PUBLISH })).toBeDisabled();
+});
+
+it.each(["de", "en", "es", "fr", "it"])("includes the account email and photo limit in the %s consent text", (locale) => {
+  const translation = require(`../../locale/${locale}.json`);
+  expect(translation.MOBILE_PACK_PUBLIC_CONFIRM).toContain("{email}");
+  expect(translation.MOBILE_PACK_PUBLIC_CONFIRM).toContain("{limit}");
+});
+
+it.each(["I agree.", "Publish {limit} photos.", "Publish photos and {email}."])("rejects stale consent text %s", async (text) => {
+  global.fetch = jest.fn(() => response({ ...configuration, exporterEmail: "publisher6@example.org" }));
+  render(<IntlProvider locale="en" messages={{ ...messages, MOBILE_PACK_PUBLIC_CONFIRM: text }}>
     <ExportDialog open setOpen={() => {}} searchQueryId="saved-search" />
   </IntlProvider>);
-  expect(await screen.findByText(messages.MOBILE_PACK_CHANGED)).toBeVisible();
+  expect(await screen.findByText(messages.MOBILE_PACK_RELOAD_CONSENT)).toBeVisible();
   expect(screen.getByRole("button", { name: messages.MOBILE_PACK_PUBLISH })).toBeDisabled();
 });
 
@@ -240,7 +259,7 @@ it.each(["", "ab", " abcd-2345 ", "pk-test", "pk-test_123"])(
     await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(3));
     expect(JSON.parse(global.fetch.mock.calls[2][1].body)).toMatchObject({
       packId: published.packId, expectedCode: published.code, expectedRevision: published.revision,
-      confirmPublic: true, confirmedExporterEmail: exporterEmail, searchQueryId: "saved-search", taxonomy: "Equus caballus",
+      confirmPublic: true, confirmedExporterEmail: exporterEmail, confirmedReferenceLimit: 6, searchQueryId: "saved-search", taxonomy: "Equus caballus",
     });
   }
 );
@@ -315,7 +334,7 @@ it("removes the section and link if access is lost during lookup", async () => {
 it("clears the selection and public acknowledgement if a profile is removed before submission", async () => {
   const other = { taxonomy: "Giraffa giraffa giraffa", featureClass: "giraffe", label: "Giraffa giraffa giraffa — giraffe" };
   global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
-    .mockImplementationOnce(() => response({ enabled: true, profiles: [other] }, 422));
+    .mockImplementationOnce(() => response({ enabled: true, profiles: [other], maxReferencePhotos: 6 }, 422));
   renderExport();
   await publish();
   expect(await screen.findByText(messages.MOBILE_PACK_CHANGED)).toBeVisible();
@@ -398,13 +417,14 @@ it("requires a fresh acknowledgement and removes a previous QR when the next att
 });
 
 it.each([
-  ["detectorConfig", messages.MOBILE_PACK_CONFIG_ERROR],
-  ["detectorJson", messages.MOBILE_PACK_YOLO_ERROR],
-])("displays the %s error without a QR code or private details", async (artifact, message) => {
+  [{ failedArtifact: "detectorConfig" }, messages.MOBILE_PACK_CONFIG_ERROR],
+  [{ failedArtifact: "detectorJson" }, messages.MOBILE_PACK_YOLO_ERROR],
+  [{ referencesChanged: true }, messages.MOBILE_PACK_REFERENCES_CHANGED],
+])("displays the %j error without a QR code or private details", async (failure, message) => {
   global.fetch = jest.fn().mockImplementationOnce(() => response(configuration))
     .mockImplementationOnce(() => response({ jobId: "job-one", packId: "pk-one" }))
     .mockImplementationOnce(() => response({ jobId: "job-one", status: "failed",
-      failedArtifact: artifact, message: "private detail" }));
+      ...failure, message: "private detail" }));
   renderExport();
   await publish();
   expect(await screen.findByText(message, {}, { timeout: 3000 })).toBeVisible();

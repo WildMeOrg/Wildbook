@@ -101,6 +101,17 @@ public final class ReferenceCrop {
             return region.intersects(centres) && !region.contains(centres);
         }
 
+        /** Source coverage in crop coordinates. Null means the crop has no rotation padding. */
+        Shape content(int rawWidth, int rawHeight, String rotationInfo) {
+            if (theta == 0) return null;
+            boolean rotated = rotationInfo != null && (rotationInfo.contains("90") || rotationInfo.contains("270"));
+            Shape frame = new Rectangle2D.Double(-(double)pixels[0], -(double)pixels[1],
+                rotated ? rawHeight : rawWidth, rotated ? rawWidth : rawHeight);
+            Shape content = AffineTransform.getRotateInstance(-theta, pixels[2] / 2.0, pixels[3] / 2.0)
+                .createTransformedShape(frame);
+            return content.contains(0, 0, pixels[2], pixels[3]) ? null : content;
+        }
+
         BufferedImage crop(BufferedImage raster, String rotationInfo) {
             if (!usable(raster.getWidth(), raster.getHeight(), rotationInfo)) return null;
             BufferedImage image = upright(raster, rotationInfo);

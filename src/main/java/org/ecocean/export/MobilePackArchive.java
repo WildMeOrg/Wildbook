@@ -13,6 +13,8 @@ import org.json.*;
 
 /** Streams the existing mobile v1 ZIP format; contains no database or cloud dependencies. */
 public final class MobilePackArchive {
+    public static final int MAX_REFERENCE_PHOTOS = 6;
+
     /** The only account detail allowed in a public archive. */
     public static final class Exporter {
         public final String email;
@@ -51,6 +53,16 @@ public final class MobilePackArchive {
         }
     }
 
+    static double magnitude(float[] vector) {
+        double sum = 0;
+        for (float value : vector) {
+            if (!Float.isFinite(value)) throw new IllegalArgumentException("Non-finite embedding");
+            sum += (double)value * value;
+        }
+        if (sum == 0) throw new IllegalArgumentException("Zero embedding");
+        return Math.sqrt(sum);
+    }
+
     public static JSONObject write(Path output, MobilePackConfiguration profile, String displayName,
         String instanceUrl, Exporter exporter, List<Individual> individuals, Path detector, Path detectorConfig) throws Exception {
         if (exporter == null) throw new IllegalArgumentException("A confirmed exporter email is required");
@@ -69,6 +81,8 @@ public final class MobilePackArchive {
                 for (Individual individual : individuals) {
                     if (!identities.add(individual.id) || individual.embeddings.isEmpty() || individual.photos.isEmpty())
                         throw new IllegalArgumentException("Each unique individual needs embeddings and a reference photo");
+                    if (individual.photos.size() > MAX_REFERENCE_PHOTOS)
+                        throw new IllegalArgumentException("Too many reference photos for one individual");
                     JSONArray photos = new JSONArray();
                     for (int n = 0; n < individual.photos.size(); n++) photos.put("ref_" + n + ".jpg");
                     index.put(new JSONObject().put("id", individual.id).put("name", individual.name)
@@ -78,12 +92,8 @@ public final class MobilePackArchive {
                     for (float[] vector : individual.embeddings) {
                         if (vector.length != 2152) throw new IllegalArgumentException("Wrong embedding dimension");
                         ByteBuffer bytes = ByteBuffer.allocate(2152 * 4).order(ByteOrder.LITTLE_ENDIAN);
-                        double norm = 0;
-                        for (float value : vector) {
-                            if (!Float.isFinite(value)) throw new IllegalArgumentException("Non-finite embedding");
-                            bytes.putFloat(value); norm += (double)value * value;
-                        }
-                        if (norm == 0) throw new IllegalArgumentException("Zero embedding");
+                        magnitude(vector);
+                        for (float value : vector) bytes.putFloat(value);
                         stream.write(bytes.array());
                     }
                     offset += individual.embeddings.size();

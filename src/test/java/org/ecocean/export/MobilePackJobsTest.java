@@ -10,6 +10,9 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import javax.jdo.PersistenceManager;
+import javax.jdo.Query;
 import org.ecocean.CommonConfiguration;
 import org.ecocean.MarkedIndividual;
 import org.ecocean.User;
@@ -24,7 +27,7 @@ import org.mockito.MockedStatic;
 class MobilePackJobsTest {
     @TempDir Path directory;
 
-    @Test void rechecksEmailBeforeUploadAndRecordsRegistryConfirmationPrivately() throws Exception {
+    @Test void rechecksConsentAndSelectedAssetsBeforeUploadAndRecordsConfirmationPrivately() throws Exception {
         User admin = mock(User.class);
         when(admin.getId()).thenReturn("account-1");
         when(admin.getUsername()).thenReturn("admin-login");
@@ -32,25 +35,50 @@ class MobilePackJobsTest {
         when(admin.getEmailAddress()).thenReturn("first@example.org");
         JSONObject job = new JSONObject().put("jobId", java.util.UUID.randomUUID().toString())
             .put("owner", admin.getUsername()).put("ownerId", admin.getId())
+            .put("confirmedReferenceLimit", 6)
             .put("exporterEmailHash", MobilePackArchive.Exporter.forAccount(admin.getUsername(), admin.getEmailAddress()).emailHash());
         MobilePackJobs.confirmedExporter(job, admin);
         Path archive = directory.resolve("pack.zip");
         String hash = "a".repeat(64);
         JSONObject descriptor = new JSONObject().put("archive", new JSONObject().put("sha256", hash));
-        try (MockedConstruction<Shepherd> db = mockConstruction(Shepherd.class,
-                (s, c) -> when(s.getUser("admin-login")).thenReturn(admin));
+        Set<Integer> selected = Set.of(7);
+        PersistenceManager pm = mock(PersistenceManager.class);
+        Query query = mock(Query.class);
+        when(pm.newQuery(eq("javax.jdo.query.SQL"), anyString())).thenReturn(query);
+        try (MockedConstruction<Shepherd> db = mockConstruction(Shepherd.class, (s, c) -> {
+                when(s.getUser("admin-login")).thenReturn(admin);
+                when(s.getPM()).thenReturn(pm);
+            });
             MockedStatic<CommonConfiguration> settings = mockStatic(CommonConfiguration.class);
             MockedConstruction<MobilePackPublisher> registry = mockConstruction(MobilePackPublisher.class,
                 (p, c) -> when(p.publish(descriptor, archive)).thenReturn(new JSONObject().put("code", "ABCD2345")))) {
             settings.when(() -> CommonConfiguration.getProperty("mobilePackWorkDir", "test")).thenReturn(directory.toString());
             when(admin.getEmailAddress()).thenReturn("changed@example.org");
             assertThrows(IllegalArgumentException.class, () ->
-                MobilePackJobs.publishRelease("test", job, descriptor, archive, List.of()));
+                MobilePackJobs.publishRelease("test", job, descriptor, archive, List.of(), selected));
             assertTrue(registry.constructed().isEmpty());
             assertFalse(job.has("publicationConfirmedAt"));
 
             when(admin.getEmailAddress()).thenReturn("first@example.org");
-            MobilePackJobs.publishRelease("test", job, descriptor, archive, List.of());
+            job.remove("confirmedReferenceLimit");
+            assertThrows(IllegalArgumentException.class, () ->
+                MobilePackJobs.publishRelease("test", job, descriptor, archive, List.of(), selected));
+            assertTrue(registry.constructed().isEmpty());
+            job.put("confirmedReferenceLimit", 6);
+            // The selected file has since disappeared or acquired an exclusion alongside its star.
+            for (List<Object[]> rows : List.of(List.<Object[]>of(), List.of(
+                new Object[] {7, "ProfilePhoto", "star"}, new Object[] {7, " nOpRoFiLePhOtO ", "hidden"}))) {
+                when(query.executeWithArray(7)).thenReturn(rows);
+                JSONObject refused = new JSONObject(job.toString());
+                assertThrows(IllegalArgumentException.class, () ->
+                    MobilePackJobs.publishRelease("test", refused, descriptor, archive, List.of(), selected));
+                assertTrue(registry.constructed().isEmpty());
+                assertTrue(refused.getBoolean("referencesChanged"));
+                assertFalse(refused.has("archiveSha256"));
+            }
+            when(query.executeWithArray(7)).thenReturn(List.<Object[]>of(new Object[] {7, null, null}));
+            MobilePackJobs.publishRelease("test", job, descriptor, archive, List.of(), selected);
+            verify(query, times(3)).closeAll();
             assertEquals(hash, job.getString("archiveSha256"));
             assertEquals("ABCD2345", job.getJSONObject("publication").getString("code"));
             assertNotNull(java.time.Instant.parse(job.getString("publicationConfirmedAt")));
@@ -67,6 +95,10 @@ class MobilePackJobsTest {
         JSONObject job = new JSONObject().put("owner", admin.getUsername()).put("ownerId", admin.getId());
         assertThrows(IllegalArgumentException.class, () -> MobilePackJobs.confirmedExporter(job, admin));
         job.put("exporterEmailHash", MobilePackArchive.Exporter.forAccount(admin.getUsername(), email).emailHash());
+        assertThrows(IllegalArgumentException.class, () -> MobilePackJobs.confirmedExporter(job, admin));
+        job.put("confirmedReferenceLimit", 2);
+        assertThrows(IllegalArgumentException.class, () -> MobilePackJobs.confirmedExporter(job, admin));
+        job.put("confirmedReferenceLimit", 6);
         assertEquals(email, MobilePackJobs.confirmedExporter(job, admin).email);
         when(admin.getEmailAddress()).thenReturn("changed@example.org");
         Exception ex = assertThrows(IllegalArgumentException.class, () -> MobilePackJobs.confirmedExporter(job, admin));

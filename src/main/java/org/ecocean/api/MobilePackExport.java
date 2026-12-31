@@ -7,6 +7,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import javax.servlet.http.*;
 import org.ecocean.*;
+import org.ecocean.export.MobilePackArchive;
 import org.ecocean.export.MobilePackArchive.Exporter;
 import org.ecocean.export.MobilePackJobs;
 import org.ecocean.export.MobilePackConfiguration;
@@ -79,10 +80,16 @@ public class MobilePackExport extends ApiBase {
                 response.getWriter().write("{\"error\":\"confirmExporterEmail\"}");
                 return;
             }
+            if (!Integer.valueOf(MobilePackArchive.MAX_REFERENCE_PHOTOS).equals(body.opt("confirmedReferenceLimit"))) {
+                response.setStatus(409);
+                response.getWriter().write("{\"error\":\"confirmReferenceLimit\"}");
+                return;
+            }
             String instance = CommonConfiguration.getProperty("mobilePackInstanceUrl", context);
             MobilePackConfiguration.https(instance);
             JSONObject job = new JSONObject().put("owner", owner).put("searchQueryId", query)
                 .put("ownerId", ownerId).put("exporterEmailHash", exporter.emailHash())
+                .put("confirmedReferenceLimit", MobilePackArchive.MAX_REFERENCE_PHOTOS)
                 .put("taxonomy", taxonomy).put("featureClass", feature).put("displayName", display)
                 .put("packId", packId).put("instanceUrl", instance);
             if (update) job.put("expectedCode", body.getString("expectedCode"))
@@ -162,6 +169,7 @@ public class MobilePackExport extends ApiBase {
             }
         }
         return new JSONObject().put("enabled", true).put("profiles", profiles)
+            .put("maxReferencePhotos", MobilePackArchive.MAX_REFERENCE_PHOTOS)
             .put("unavailableProfiles", unavailable).put("missingTaxonomies", missing);
     }
 
@@ -198,6 +206,7 @@ public class MobilePackExport extends ApiBase {
                 .put("status", job.getString("status")).put("skippedCount", job.optInt("skippedCount"));
             if (job.has("message")) status.put("message", job.getString("message"));
             if (job.has("failedArtifact")) status.put("failedArtifact", job.getString("failedArtifact"));
+            if (job.optBoolean("referencesChanged")) status.put("referencesChanged", true);
             if (job.has("missingReferences")) status.put("missingReferences", job.getJSONArray("missingReferences"));
             if (job.has("publication")) status.put("publication", job.getJSONObject("publication"));
             response.getWriter().write(status.toString());

@@ -120,6 +120,38 @@ public class MobilePackArchiveTest {
         }
     }
 
+    @Test void theArchivePreservesAllSixPhotoPositionsAndRejectsMore() throws Exception {
+        MobilePackArchive.Individual animal = new MobilePackArchive.Individual("animal", "Example");
+        float[] vector = new float[2152];
+        vector[0] = 1;
+        animal.embeddings.add(vector);
+        for (int i = 0; i < 6; i++)
+            animal.photos.add(Files.write(directory.resolve("photo-" + i), new byte[] {(byte)i}));
+        Path detector = Files.write(directory.resolve("detector.onnx"), new byte[] {1, 2, 3});
+        Path config = config();
+        Path output = directory.resolve("pack.zip");
+        MobilePackConfiguration profile = new MobilePackConfiguration(profile());
+        String site = "https://wildbook.example.org";
+        MobilePackArchive.write(output, profile, "Pack", site, EXPORTER, List.of(animal), detector, config);
+        try (ZipFile zip = new ZipFile(output.toFile())) {
+            byte[] json = zip.getInputStream(zip.getEntry("embeddings/index.json")).readAllBytes();
+            JSONObject index = new JSONObject(new String(json, java.nio.charset.StandardCharsets.UTF_8));
+            JSONArray refs = index.getJSONArray("individuals").getJSONObject(0).getJSONArray("referencePhotos");
+            assertEquals("1.0", index.getString("formatVersion"));
+            assertEquals(6, refs.length());
+            for (int i = 0; i < 6; i++) {
+                assertEquals("ref_" + i + ".jpg", refs.getString(i));
+                ZipEntry entry = zip.getEntry("reference_photos/animal/" + refs.getString(i));
+                assertArrayEquals(new byte[] {(byte)i}, zip.getInputStream(entry).readAllBytes());
+            }
+        }
+        animal.photos.add(animal.photos.get(0));
+        Path invalid = directory.resolve("overflow.zip");
+        assertThrows(IllegalArgumentException.class, () ->
+            MobilePackArchive.write(invalid, profile, "Pack", site, EXPORTER, List.of(animal), detector, config));
+        assertFalse(Files.exists(invalid));
+    }
+
     @Test void onlyADistinctSingleAccountEmailCanBePublished() {
         assertNull(MobilePackArchive.Exporter.forAccount(null, EMAIL));
         assertNull(MobilePackArchive.Exporter.forAccount(EMAIL.toUpperCase(Locale.ROOT), " " + EMAIL));

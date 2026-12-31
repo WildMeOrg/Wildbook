@@ -26,7 +26,10 @@ class MobilePackPhotoTest {
     @TempDir Path work;
     private final MobilePackJobs.Gallery gallery = new MobilePackJobs.Gallery("https://wildbook.example.org");
     private final JSONObject job = new JSONObject();
-    private final MobilePackArchive.Individual animal = new MobilePackArchive.Individual("A", "Example");
+
+    private static MobilePackPhoto candidate(Annotation annotation) {
+        return MobilePackPhoto.from(annotation, new float[] {1});
+    }
 
     private MediaAsset asset(String name) {
         MediaAsset asset = spy(new MediaAsset());
@@ -63,35 +66,35 @@ class MobilePackPhotoTest {
         for (String key : List.of("x", "y", "width", "height")) {
             JSONObject missing = box(0);
             missing.remove(key);
-            assertNull(MobilePackPhoto.from(animal, annotation(asset, missing)));
+            assertNull(candidate(annotation(asset, missing)));
             for (Object value : List.of(JSONObject.NULL, "bad", "NaN", "Infinity", 1L << 32, true))
-                assertNull(MobilePackPhoto.from(animal, annotation(asset, box(0).put(key, value))));
+                assertNull(candidate(annotation(asset, box(0).put(key, value))));
         }
-        assertNull(MobilePackPhoto.from(animal, annotation(asset, box(0).put("width", 0.9))));
-        assertNull(MobilePackPhoto.from(animal, annotation(asset, box(0).put("theta", "bad"))));
-        assertNull(MobilePackPhoto.from(animal, annotation(asset, null)));
-        assertNotNull(MobilePackPhoto.from(animal, annotation(asset, box(0).put("x", "1.5").put("width", 10.7))));
+        assertNull(candidate(annotation(asset, box(0).put("width", 0.9))));
+        assertNull(candidate(annotation(asset, box(0).put("theta", "bad"))));
+        assertNull(candidate(annotation(asset, null)));
+        assertNotNull(candidate(annotation(asset, box(0).put("x", "1.5").put("width", 10.7))));
     }
 
     @Test void distinguishesUnityFromMissingAmbiguousOrMalformedGeometry() {
         MediaAsset asset = asset("photo.png");
-        assertNull(MobilePackPhoto.from(animal, new Annotation("species", new ArrayList<Feature>())));
+        assertNull(candidate(new Annotation("species", new ArrayList<Feature>())));
         Annotation unity = new Annotation("species", asset);
-        assertNotNull(MobilePackPhoto.from(animal, unity));
+        assertNotNull(candidate(unity));
         unity.getFeature().setParameters(box(5));
-        assertNull(MobilePackPhoto.from(animal, unity));
+        assertNull(candidate(unity));
         unity.getFeature().setParametersAsString("not JSON");
-        assertNull(MobilePackPhoto.from(animal, unity));
+        assertNull(candidate(unity));
         Annotation cropped = annotation(asset, box(0));
         Feature other = new Feature(new FeatureType("other"), null);
         asset.addFeature(other);
         cropped.addFeature(other);
-        assertNotNull(MobilePackPhoto.from(animal, cropped));
+        assertNotNull(candidate(cropped));
         cropped.addFeature(asset.generateUnityFeature());
-        assertNull(MobilePackPhoto.from(animal, cropped));
+        assertNull(candidate(cropped));
     }
 
-    @Test void keepsEveryVectorAndFillsTwoSlotsOnlyWithSuccessfulCrops() throws Exception {
+    @Test void keepsEveryVectorAndSelectsOnlySuccessfulViews() throws Exception {
         MediaAsset asset = asset("photo.png");
         writePhoto(asset.localPath());
         MediaAsset broken = asset("unreadable.png");
@@ -99,14 +102,20 @@ class MobilePackPhotoTest {
         MarkedIndividual identity = identity("first");
         float[] vector = {1};
         gallery.add(identity, annotation(asset, null), vector);
-        gallery.add(identity, annotation(asset, box(40)), vector);
-        gallery.add(identity, annotation(broken, box(0)), vector);
-        gallery.add(identity, annotation(asset, box(0)), vector);
-        gallery.add(identity, annotation(asset, box(20)), vector);
+        for (Annotation unusable : List.of(annotation(asset, box(40)), annotation(broken, box(0)))) {
+            unusable.setViewpoint("left");
+            gallery.add(identity, unusable, vector);
+        }
+        Annotation substitute = annotation(asset, box(0));
+        substitute.setViewpoint("frontleft");
+        gallery.add(identity, substitute, vector);
+        Annotation rightView = annotation(asset, box(20));
+        rightView.setViewpoint("right");
+        gallery.add(identity, rightView, vector);
         gallery.add(identity, annotation(asset("unused.png"), box(0)), vector);
         try (MockedConstruction<Shepherd> db = mockConstruction(Shepherd.class)) {
             MobilePackArchive.Individual result = gallery.withReferences("test", work, job).get(0);
-            assertTrue(db.constructed().isEmpty(), "No fetch after the second successful crop");
+            assertTrue(db.constructed().isEmpty(), "No fallback fetch when a retained view is usable");
             assertEquals(6, result.embeddings.size());
             assertEquals(2, result.photos.size());
             BufferedImage left = ImageIO.read(result.photos.get(0).toFile());
@@ -146,8 +155,12 @@ class MobilePackPhotoTest {
         MediaAsset local = asset("photo.png");
         writePhoto(local.localPath());
         MarkedIndividual first = identity("first");
-        for (MediaAsset asset : List.of(unavailable, incomplete, incomplete, local))
-            gallery.add(first, annotation(asset, box(0)), new float[] {1});
+        int index = 0;
+        for (MediaAsset asset : List.of(unavailable, incomplete, incomplete, local)) {
+            Annotation annotation = annotation(asset, box(0));
+            annotation.setId("annotation-" + index++);
+            gallery.add(first, annotation, new float[] {1});
+        }
         try (MockedConstruction<Shepherd> db = mockConstruction(Shepherd.class, (s, c) -> {
             when(s.getMediaAsset("1")).thenReturn(unavailable);
             when(s.getMediaAsset("2")).thenReturn(incomplete);
