@@ -18,6 +18,7 @@
   --%>
 <!DOCTYPE html>
 <html>
+<%@ page import="org.apache.commons.lang3.StringEscapeUtils" %>
 <%@ page contentType="text/html; charset=utf-8" language="java"
      import="org.ecocean.shepherd.core.ShepherdProperties,
              org.ecocean.servlet.ServletUtilities,
@@ -207,7 +208,6 @@ if(request.getUserPrincipal()!=null){
 
       <script type="text/javascript"  src="<%=urlLoc %>/JavascriptGlobals.js"></script>
       <script type="text/javascript"  src="<%=urlLoc %>/javascript/collaboration.js"></script>
-      <script type="text/javascript"  src="<%=urlLoc %>/javascript/translator.js"></script>
 
       <script type="text/javascript" src="<%=urlLoc %>/javascript/notifications.js"></script>
 
@@ -507,7 +507,7 @@ if(request.getUserPrincipal()!=null){
 
 
       <!-- Start Open Graph Tags -->
-        <meta property="og:url" content="<%=request.getRequestURI() %>?<%=request.getQueryString() %>" />
+        <meta property="og:url" content="<%=StringEscapeUtils.escapeHtml4(request.getRequestURI()) %>?<%=StringEscapeUtils.escapeHtml4(request.getQueryString()) %>" />
         <meta property="og:site_name" content="<%=CommonConfiguration.getHTMLTitle(context) %>"/>
       <!-- End Open Graph Tags -->
 
