@@ -1344,6 +1344,17 @@ public class Shepherd {
         }
     }
 
+    // every project with exactly one of these prefixes: nothing keeps a prefix unique
+    public List<Project> getProjectsByPrefixes(Collection<String> prefixes) {
+        if (Util.collectionIsEmptyOrNull(prefixes)) return new ArrayList<Project>();
+        Query query = getPM().newQuery(Project.class, ":prefixes.contains(projectIdPrefix)");
+        try {
+            return new ArrayList<Project>((Collection)query.execute(prefixes));
+        } finally {
+            query.closeAll();
+        }
+    }
+
     public Project getProjectByUuid(String id) {
         Project project = null;
         String filter = "SELECT FROM org.ecocean.Project WHERE id == \"" + id.trim() + "\"";

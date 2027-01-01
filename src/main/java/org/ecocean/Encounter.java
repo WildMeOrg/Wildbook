@@ -5052,7 +5052,7 @@ public class Encounter extends Base implements java.io.Serializable {
         Occurrence existingOcc = (occurrenceId == null) ? null : myShepherd.getOccurrence(
             occurrenceId);
         if ((existingOcc != null) && !existingOcc.canUserAccess(user, myShepherd))
-            throw new ApiException("user cannot modify " + existingOcc,
+            throw new ApiException("user cannot modify this occurrence",
                     ApiException.ERROR_RETURN_CODE_FORBIDDEN);
 
         // these need validation (will throw ApiException if fail)

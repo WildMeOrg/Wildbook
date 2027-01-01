@@ -41,6 +41,7 @@ class AnnotationCreateFromApiPermissionTest {
                 () -> Annotation.createFromApi(payload, new ArrayList<File>(), sh));
             assertEquals(ApiException.ERROR_RETURN_CODE_FORBIDDEN,
                 ex.getErrors().getJSONObject(0).getString("code"));
+            assertEquals("user cannot modify this encounter", ex.getMessage());
         }
         verify(pm, never()).makePersistent(any());
     }
@@ -66,6 +67,7 @@ class AnnotationCreateFromApiPermissionTest {
                 () -> Annotation.createFromApi(payload, new ArrayList<File>(), sh));
             assertEquals(ApiException.ERROR_RETURN_CODE_FORBIDDEN,
                 ex.getErrors().getJSONObject(0).getString("code"));
+            assertEquals("user cannot modify this encounter", ex.getMessage());
         }
         verify(pm, never()).makePersistent(any());
     }

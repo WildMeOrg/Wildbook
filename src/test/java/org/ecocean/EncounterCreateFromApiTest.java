@@ -103,6 +103,7 @@ class EncounterCreateFromApiTest {
         ApiException ex = assertThrows(ApiException.class, () -> createIntoOccurrence(false));
         assertEquals(ApiException.ERROR_RETURN_CODE_FORBIDDEN,
             ex.getErrors().getJSONObject(0).getString("code"));
+        assertEquals("user cannot modify this occurrence", ex.getMessage());
     }
 
     @Test void createFromApiJoinsAnAccessibleOccurrence()

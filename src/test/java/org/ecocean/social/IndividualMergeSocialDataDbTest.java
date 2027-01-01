@@ -20,9 +20,12 @@ import org.ecocean.CommonConfiguration;
 import org.ecocean.Encounter;
 import org.ecocean.MarkedIndividual;
 import org.ecocean.OpenSearch;
+import org.ecocean.Project;
+import org.ecocean.User;
 import org.ecocean.scheduled.ScheduledIndividualMerge;
 import org.ecocean.scheduled.WildbookScheduledTask;
 import org.ecocean.servlet.MergeIndividual;
+import org.ecocean.servlet.ProjectGet;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.shepherd.core.TestPMFUtil;
 import org.junit.jupiter.api.AfterAll;
@@ -101,6 +104,29 @@ class IndividualMergeSocialDataDbTest {
                 assertEquals(0, relationships(sh).size(), path.toString());
             });
         }
+    }
+
+    // IDs but no encounters in the projects; the two projects share a prefix with a stray space, and
+    // the user takes part in only one of them
+    @Test void aProjectTheUserCannotSeeIsFoundByItsIds()
+    throws Exception {
+        storeIndividuals();
+        String prefix = "PRJ-" + primaryId + " ";
+        String username = "user-" + primaryId;
+        inTransaction(sh -> {
+            User user = new User(username, "x", "y");
+            sh.getPM().makePersistent(user);
+            primary(sh).addName(prefix, "1");
+            secondary(sh).addName(prefix, "2");
+            Project seen = new Project(prefix);
+            seen.addUser(user);
+            sh.getPM().makePersistent(seen);
+        });
+        inTransaction(sh -> assertFalse(ProjectGet.hasHiddenProjectConflict(
+            List.of(primary(sh), secondary(sh)), sh.getUser(username), false, sh)));
+        inTransaction(sh -> sh.getPM().makePersistent(new Project(prefix)));
+        inTransaction(sh -> assertTrue(ProjectGet.hasHiddenProjectConflict(
+            List.of(primary(sh), secondary(sh)), sh.getUser(username), false, sh)));
     }
 
     @Test void repeatedRelationshipsAreDroppedAndDifferentOnesMove()

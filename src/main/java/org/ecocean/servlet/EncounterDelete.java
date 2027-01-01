@@ -86,8 +86,10 @@ public class EncounterDelete extends HttpServlet {
         if ((request.getParameter("number") != null) &&
             (myShepherd.isEncounter(request.getParameter("number")))) {
             Encounter enc2trash = myShepherd.getEncounter(request.getParameter("number"));
-            // only someone who may edit the persisted encounter may delete it
-            if (!ServletUtilities.isUserAuthorizedForEncounter(enc2trash, request, myShepherd)) {
+            // only someone who may edit the persisted encounter may delete it: the same rule as the
+            // write access the encounter page shows its Delete button for
+            if ((enc2trash == null) ||
+                !enc2trash.canUserEdit(myShepherd.getUser(request), myShepherd)) {
                 myShepherd.rollbackDBTransaction();
                 myShepherd.closeDBTransaction();
                 response.setStatus(HttpServletResponse.SC_FORBIDDEN);

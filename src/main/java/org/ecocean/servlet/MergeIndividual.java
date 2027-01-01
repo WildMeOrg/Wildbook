@@ -71,6 +71,17 @@ public class MergeIndividual extends HttpServlet {
                 myShepherd.closeDBTransaction();
                 return;
             }
+            // the merge page stops here too, but it only knows what ProjectGet tells it
+            if (ProjectGet.hasHiddenProjectConflict(Arrays.asList(mark1, mark2),
+                myShepherd.getUser(request), request.isUserInRole("admin"), myShepherd)) {
+                myShepherd.rollbackAndClose();
+                response.setContentType("text/plain");
+                response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                out.println(
+                    "These individuals both have an ID in a project you do not have access to. Ask a site administrator to help merge them.");
+                out.close();
+                return;
+            }
             oldName1 = mark1.getDisplayName(request,
                 myShepherd) + "(" + Util.prettyUUID(mark1.getIndividualID()) + ")";
             oldName2 = mark2.getDisplayName(request,

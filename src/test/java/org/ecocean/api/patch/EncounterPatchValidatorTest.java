@@ -306,6 +306,7 @@ class EncounterPatchValidatorTest {
         });
         assertEquals(ApiException.ERROR_RETURN_CODE_FORBIDDEN,
             ex.getErrors().getJSONObject(0).getString("code"));
+        assertEquals("user cannot modify this individual", ex.getMessage());
         verify(mockEnc, never()).applyPatchOp(eq("individualId"), any(), anyString());
     }
 

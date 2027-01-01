@@ -170,7 +170,7 @@ public class DeleteImportTask extends HttpServlet {
             out.println(ServletUtilities.getHeader(request));
             response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
             out.println(
-                "<strong>Error:</strong> I was unable to remove your ImportTask. I cannot find the task that you intended it for in the database.");
+                "<strong>Error:</strong> I was unable to remove your ImportTask. It is not in the database, or you do not have permission to delete it.");
             out.println(ServletUtilities.getFooter(context));
             myShepherd.rollbackDBTransaction();
             myShepherd.closeDBTransaction();

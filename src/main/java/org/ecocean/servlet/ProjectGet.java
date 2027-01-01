@@ -15,7 +15,9 @@ import org.json.JSONObject;
 
 import java.io.*;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public class ProjectGet extends HttpServlet {
     private static final long serialVersionUID = 1L;
@@ -257,6 +259,7 @@ public class ProjectGet extends HttpServlet {
             // get all projects for an array of markedIndividuals
             JSONArray individualIdsArr = j.optJSONArray("individualIdsForProj");
             JSONArray returnProjArr = new JSONArray();
+            List<MarkedIndividual> indivs = new ArrayList<MarkedIndividual>();
             successStatus = false;
             if (individualIdsArr != null && individualIdsArr.length() > 0) {
                 for (int i = 0; i < individualIdsArr.length(); i++) {
@@ -265,6 +268,7 @@ public class ProjectGet extends HttpServlet {
                     if (Util.stringExists(individualId)) {
                         MarkedIndividual ind = myShepherd.getMarkedIndividual(individualId);
                         if (ind != null) {
+                            indivs.add(ind);
                             List<Project> projects = myShepherd.getAllProjectsForMarkedIndividual(
                                 ind);
                             JSONArray projectArr = new JSONArray();
@@ -281,6 +285,9 @@ public class ProjectGet extends HttpServlet {
                     }
                 }
                 res.put("projectByIndividArr", returnProjArr);
+                // says that there is one, but not which
+                res.put("hiddenProjectConflict",
+                    hasHiddenProjectConflict(indivs, currentUser, isAdmin, myShepherd));
                 res.put("success", true);
                 complete = true;
             }
@@ -367,6 +374,26 @@ public class ProjectGet extends HttpServlet {
 
     private void addErrorMessage(JSONObject res, String error) {
         res.put("error", error);
+    }
+
+    // true when two of these individuals have an ID in the same project and the user may not see
+    // that project: merging them would drop an ID that only its participants can choose between.
+    // goes by the IDs, as an individual can have one without an encounter in the project
+    public static boolean hasHiddenProjectConflict(List<MarkedIndividual> indivs, User user,
+        boolean isAdmin, Shepherd myShepherd) {
+        if (isAdmin && (user != null)) return false;
+        Set<String> seen = new HashSet<String>();
+        Set<String> shared = new HashSet<String>(); // what two of them have a name under
+        for (MarkedIndividual indiv : indivs) {
+            for (String key : indiv.getNameKeys()) {
+                if (indiv.getNamesList(key).stream().anyMatch(Util::stringExists) &&
+                    !seen.add(key)) shared.add(key);
+            }
+        }
+        for (Project project : myShepherd.getProjectsByPrefixes(shared)) {
+            if (!canUserViewProject(project, user, isAdmin)) return true;
+        }
+        return false;
     }
 
     // a project, and the encounters and names it holds, is visible to its participants (the

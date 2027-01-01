@@ -1693,7 +1693,7 @@ public class Annotation extends Base implements java.io.Serializable {
             // adding an annotation changes the encounter, so the caller must be able to edit it,
             // and to edit an encounter that shows the asset (unless none does yet)
             if (!enc.canUserEdit(user, myShepherd) || !canUserEditAsset(ma, user, myShepherd))
-                throw new ApiException("user cannot modify " + enc,
+                throw new ApiException("user cannot modify this encounter",
                         ApiException.ERROR_RETURN_CODE_FORBIDDEN);
         }
         // as noted above, last-minute decision to make an encounter required:

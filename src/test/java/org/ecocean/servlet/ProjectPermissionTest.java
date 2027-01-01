@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -14,17 +16,22 @@ import java.io.PrintWriter;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import org.ecocean.Encounter;
+import org.ecocean.MarkedIndividual;
+import org.ecocean.MultiValue;
 import org.ecocean.Project;
 import org.ecocean.User;
+import org.ecocean.security.Collaboration;
 import org.ecocean.shepherd.core.Shepherd;
 import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedConstruction;
+import org.mockito.MockedStatic;
 
 /**
  * ProjectGet only returns projects the caller takes part in (or all of them to an admin).
@@ -120,5 +127,104 @@ class ProjectPermissionTest {
         assertTrue(ProjectGet.canUserViewProject(project, bob, true));
         assertFalse(ProjectGet.canUserViewProject(project, bob, false));
         assertFalse(ProjectGet.canUserViewProject(project, null, true));
+    }
+
+    private MarkedIndividual named(String... keysAndNames) {
+        MultiValue names = new MultiValue();
+        for (int i = 0; i < keysAndNames.length; i += 2) {
+            names.addValuesByKey(keysAndNames[i], keysAndNames[i + 1]);
+        }
+        MarkedIndividual indiv = mock(MarkedIndividual.class);
+        when(indiv.getNameKeys()).thenReturn(names.getKeyList());
+        when(indiv.getNamesList(any())).thenAnswer(a -> names.getValuesAsList(a.getArgument(0)));
+        return indiv;
+    }
+
+    // "Alternate ID" is a name both have too, but no project
+    private List<MarkedIndividual> pair() {
+        return List.of(named("PRJ", "PRJ-1", "Alternate ID", "a"),
+                named("Alternate ID", "b", "PRJ", "PRJ-2"));
+    }
+
+    @Test void hiddenConflictNeedsTwoIdsInAProjectTheUserCannotSee() {
+        Shepherd sh = mock(Shepherd.class);
+        when(sh.getProjectsByPrefixes(any())).thenAnswer(a ->
+            ((Collection)a.getArgument(0)).contains("PRJ") ? List.of(project) : List.of());
+        bobTakesPart(false);
+        assertTrue(ProjectGet.hasHiddenProjectConflict(pair(), bob, false, sh));
+        assertFalse(ProjectGet.hasHiddenProjectConflict(pair(), bob, true, sh));
+        assertTrue(ProjectGet.hasHiddenProjectConflict(pair(), null, true, sh)); // as the page does
+        // a blank first ID does not hide the one after it
+        assertTrue(ProjectGet.hasHiddenProjectConflict(List.of(named("PRJ", "", "PRJ", "PRJ-1"),
+            named("PRJ", "PRJ-2")), bob, false, sh));
+        assertFalse(ProjectGet.hasHiddenProjectConflict(List.of(named("PRJ", "PRJ-1"),
+            named("Alternate ID", "b")), bob, false, sh));
+        assertFalse(ProjectGet.hasHiddenProjectConflict(List.of(named("Alternate ID", "a"),
+            named("Alternate ID", "b")), bob, false, sh));
+        assertTrue(ProjectGet.hasHiddenProjectConflict(List.of(named("PRJ", "PRJ-1"),
+            mock(MarkedIndividual.class), named("PRJ", "PRJ-3")), bob, false, sh));
+        bobTakesPart(true);
+        assertFalse(ProjectGet.hasHiddenProjectConflict(pair(), bob, false, sh));
+    }
+
+    private MockedConstruction<Shepherd> shepherdsFor(List<MarkedIndividual> indivs) {
+        when(project.getProjectIdPrefix()).thenReturn("PRJ");
+        return mockConstruction(Shepherd.class, (mock, ctx) -> {
+            when(mock.getUser(any(HttpServletRequest.class))).thenReturn(bob);
+            for (int i = 0; i < 2; i++) {
+                when(mock.getMarkedIndividual("i" + i)).thenReturn(indivs.get(i));
+                when(mock.getMarkedIndividualQuiet("i" + i)).thenReturn(indivs.get(i));
+            }
+            when(mock.getProjectsByPrefixes(any())).thenAnswer(a ->
+                ((Collection)a.getArgument(0)).contains("PRJ") ? List.of(project) : List.of());
+        });
+    }
+
+    @Test void projectGetReportsAHiddenConflictWithoutNamingTheProject() throws Exception {
+        payload("{\"individualIdsForProj\":[{\"indId\":\"i0\"},{\"indId\":\"i1\"}]}");
+        bobTakesPart(false);
+        try (MockedConstruction<Shepherd> sh = shepherdsFor(pair())) {
+            new ProjectGet().doPost(request, response);
+        }
+        assertTrue(json().getBoolean("hiddenProjectConflict"));
+        assertEquals("[[],[]]", json().getJSONArray("projectByIndividArr").toString());
+        assertFalse(body.toString().contains("PRJ"));
+    }
+
+    @Test void mergeIsRefusedAndNothingScheduledOnAHiddenConflict() throws Exception {
+        when(request.getParameter("id1")).thenReturn("i0");
+        when(request.getParameter("id2")).thenReturn("i1");
+        when(request.getUserPrincipal()).thenReturn(() -> "bob");
+        bobTakesPart(false);
+        List<MarkedIndividual> both = pair();
+        try (MockedConstruction<Shepherd> sh = shepherdsFor(both)) {
+            new MergeIndividual().doPost(request, response);
+            Shepherd s = sh.constructed().get(0);
+            verify(s).rollbackAndClose();
+            verify(s, never()).storeNewScheduledIndividualMerge(any());
+            verify(s, never()).commitDBTransaction();
+        }
+        verify(response).setStatus(HttpServletResponse.SC_FORBIDDEN);
+        verify(both.get(0), never()).mergeAndThrowawayIndividual(any(), any(), any());
+        assertFalse(body.toString().contains("PRJ"));
+    }
+
+    @Test void aMergeWithNoConflictGoesAhead() throws Exception {
+        when(request.getParameter("id1")).thenReturn("i0");
+        when(request.getParameter("id2")).thenReturn("i1");
+        when(request.getUserPrincipal()).thenReturn(() -> "bob");
+        List<MarkedIndividual> two = List.of(mock(MarkedIndividual.class),
+            mock(MarkedIndividual.class));
+        when(two.get(0).getIndividualID()).thenReturn("i0");
+        when(two.get(1).getIndividualID()).thenReturn("i1");
+        bobTakesPart(false);
+        try (MockedStatic<Collaboration> collab = mockStatic(Collaboration.class);
+            MockedConstruction<Shepherd> sh = shepherdsFor(two)) {
+            collab.when(() -> Collaboration.canUserFullyEditMarkedIndividual(any(), any()))
+                .thenReturn(false);
+            new MergeIndividual().doPost(request, response);
+            verify(sh.constructed().get(0)).storeNewScheduledIndividualMerge(any());
+        }
+        verify(response, never()).setStatus(HttpServletResponse.SC_FORBIDDEN);
     }
 }

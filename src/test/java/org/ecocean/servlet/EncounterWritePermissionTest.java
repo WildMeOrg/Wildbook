@@ -69,10 +69,31 @@ class EncounterWritePermissionTest {
             when(enc.getIndividualID()).thenReturn(null);
             servlet.doPost(request, response);
             Shepherd s = sh.constructed().get(0);
+            verify(enc).canUserEdit(bob, s);
             verify(response).setStatus(HttpServletResponse.SC_FORBIDDEN);
             verify(s, never()).throwAwayEncounter(any(Encounter.class));
             verify(s, never()).commitDBTransaction();
             verify(s).closeDBTransaction();
+        }
+    }
+
+    // an individual is still assigned, so the servlet stops later, without a 403
+    @Test void encounterDeleteLetsAnEditorPastTheCheck(@TempDir File tmp) throws Exception {
+        ServletContext sc = mock(ServletContext.class);
+        when(sc.getRealPath("/")).thenReturn(new File(tmp, "ROOT").getPath());
+        ServletConfig config = mock(ServletConfig.class);
+        when(config.getServletContext()).thenReturn(sc);
+        EncounterDelete servlet = new EncounterDelete();
+        servlet.init(config);
+        try (MockedStatic<CommonConfiguration> cc = mockStatic(CommonConfiguration.class);
+            MockedStatic<ServletUtilities> su = mockStatic(ServletUtilities.class);
+            MockedConstruction<Shepherd> sh = shepherds(true)) {
+            su.when(() -> ServletUtilities.getContext(any())).thenReturn("context0");
+            cc.when(() -> CommonConfiguration.getDataDirectoryName(anyString())).thenReturn("data");
+            when(enc.getIndividualID()).thenReturn("indiv-1");
+            servlet.doPost(request, response);
+            verify(response, never()).setStatus(HttpServletResponse.SC_FORBIDDEN);
+            verify(sh.constructed().get(0), never()).throwAwayEncounter(any(Encounter.class));
         }
     }
 }

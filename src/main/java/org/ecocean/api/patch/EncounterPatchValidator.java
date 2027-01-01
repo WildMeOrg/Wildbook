@@ -266,7 +266,7 @@ public class EncounterPatchValidator {
                                 ApiException.ERROR_RETURN_CODE_REQUIRED);
                     // exists, but user cannot change
                     if (!occ.canUserAccess(user, myShepherd))
-                        throw new ApiException("user cannot modify " + occ,
+                        throw new ApiException("user cannot modify this occurrence",
                                 ApiException.ERROR_RETURN_CODE_FORBIDDEN);
                     if (!occ.hasEncounter(enc))
                         throw new ApiException("encounter is not in occurrence " + value,
@@ -430,7 +430,7 @@ public class EncounterPatchValidator {
         Shepherd myShepherd)
     throws ApiException {
         if (!indiv.canUserView(user, myShepherd))
-            throw new ApiException("user cannot modify " + indiv,
+            throw new ApiException("user cannot modify this individual",
                     ApiException.ERROR_RETURN_CODE_FORBIDDEN);
         return indiv;
     }
@@ -441,7 +441,7 @@ public class EncounterPatchValidator {
 
         if (occ != null) {
             if (!occ.canUserAccess(user, myShepherd))
-                throw new ApiException("user cannot modify " + occ,
+                throw new ApiException("user cannot modify this occurrence",
                         ApiException.ERROR_RETURN_CODE_FORBIDDEN);
             return occ;
         }
