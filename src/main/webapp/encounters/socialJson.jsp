@@ -94,22 +94,21 @@ if(request.getParameter("specificEpithet")!=null){
 	specificEpithet=request.getParameter("specificEpithet");
 }
 
-String filter="SELECT FROM org.ecocean.MarkedIndividual where encounters.contains(enc1) && enc1.genus==\'"+genus+"' && enc1.specificEpithet=='"+specificEpithet+"' VARIABLES org.ecocean.Encounter enc1";
+String filter="SELECT FROM org.ecocean.MarkedIndividual where encounters.contains(enc1) && enc1.genus == :genus && enc1.specificEpithet == :specificEpithet VARIABLES org.ecocean.Encounter enc1";
+Map<String,Object> queryParams=new HashMap<String,Object>();
 
-
-String individualIDFilter="";
-if(request.getParameter("individualID")!=null){
-	//individualIDFilter = request.getParameter("individualID");
-	individualIDFilter=" && enc.individual.individualID == '"+request.getParameter("individualID")+"'";
-	
-	//filter="SELECT FROM org.ecocean.MarkedIndividual where individualID == '"+request.getParameter("individualID")+"' || ((rel.individual1 == this || rel.individual2==this) && (rel.markedIndividualName1 =='"+request.getParameter("individualID")+"' || rel.markedIndividualName2 =='"+request.getParameter("individualID")+"')) VARIABLES org.ecocean.social.Relationship rel";
-	//filter="SELECT FROM org.ecocean.MarkedIndividual where individualID == '"+request.getParameter("individualID")+"' || ((rel.individual1 == this && rel.markedIndividualName2 =='"+request.getParameter("individualID")+"') || (rel.individual2==this && rel.markedIndividualName1 =='"+request.getParameter("individualID")+"')) VARIABLES org.ecocean.social.Relationship rel";
-	filter="SELECT FROM org.ecocean.Occurrence where encounters.size() > 1 && encounters.contains(enc) && enc.individual != null "+individualIDFilter+" VARIABLES org.ecocean.Encounter enc";
-
+String individualID=request.getParameter("individualID");
+if(individualID!=null){
+	filter="SELECT FROM org.ecocean.Occurrence where encounters.size() > 1 && encounters.contains(enc) && enc.individual != null && enc.individual.individualID == :individualID VARIABLES org.ecocean.Encounter enc";
+	queryParams.put("individualID", individualID);
+}
+else{
+	queryParams.put("genus", genus);
+	queryParams.put("specificEpithet", specificEpithet);
 }
 
 
-String cacheName="socialJson_"+individualIDFilter+"_"+genus+"_"+specificEpithet;
+String cacheName="socialJson_"+(individualID==null ? "" : "id:"+individualID)+"_"+genus+"_"+specificEpithet;
 
 
 Query query=null;
@@ -148,7 +147,7 @@ try {
 		
 		ArrayList<MarkedIndividual> uniqueIndividuals=new ArrayList<MarkedIndividual>();
 	
-		Collection result = (Collection)query.execute();
+		Collection result = (Collection)query.executeWithMap(queryParams);
 		ArrayList<Occurrence> occurs=new ArrayList<Occurrence>(result);
 		
 		JSONArray jarray=new JSONArray();

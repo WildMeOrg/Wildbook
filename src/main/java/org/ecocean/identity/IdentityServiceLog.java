@@ -114,13 +114,13 @@ public class IdentityServiceLog implements java.io.Serializable {
         String serviceJobID, Shepherd myShepherd) {
         Extent cls = myShepherd.getPM().getExtent(IdentityServiceLog.class, true);
         Query qry = myShepherd.getPM().newQuery(cls,
-            "this.taskID == \"" + taskID + "\" && this.serviceName == \"" + serviceName +
-            "\" && this.serviceJobID == \"" + serviceJobID + "\"");
+            "this.taskID == :task && this.serviceName == :service && this.serviceJobID == :job");
 
         qry.setOrdering("timestamp");
         ArrayList<IdentityServiceLog> log = new ArrayList<IdentityServiceLog>();
         try {
-            Collection coll = (Collection)(qry.execute());
+            Collection coll = (Collection)(qry.execute(String.valueOf(taskID), serviceName,
+                String.valueOf(serviceJobID)));
             log = new ArrayList<IdentityServiceLog>(coll);
         } catch (Exception ex) {
             // return new ArrayList<IdentityServiceLog>();
@@ -137,12 +137,12 @@ public class IdentityServiceLog implements java.io.Serializable {
         // myShepherd.beginDBTransaction();
         Extent cls = myShepherd.getPM().getExtent(IdentityServiceLog.class, true);
         Query qry = myShepherd.getPM().newQuery(cls,
-            "this.taskID == \"" + taskID + "\" && this.serviceName == \"" + serviceName + "\"");
+            "this.taskID == :task && this.serviceName == :service");
 
         qry.setOrdering("timestamp");
         ArrayList<IdentityServiceLog> log = new ArrayList<IdentityServiceLog>();
         try {
-            Collection coll = (Collection)(qry.execute());
+            Collection coll = (Collection)(qry.execute(String.valueOf(taskID), serviceName));
             log = new ArrayList<IdentityServiceLog>(coll);
         } catch (Exception ex) {
             // return new ArrayList<IdentityServiceLog>();
@@ -159,13 +159,12 @@ public class IdentityServiceLog implements java.io.Serializable {
 // System.out.println("serviceName=(" + serviceName + ") serviceJobID=(" + serviceJobID + ")");
         Extent cls = myShepherd.getPM().getExtent(IdentityServiceLog.class, true);
         Query qry = myShepherd.getPM().newQuery(cls,
-            "this.serviceName == \"" + serviceName + "\" && this.serviceJobID == \"" +
-            serviceJobID + "\"");
+            "this.serviceName == :service && this.serviceJobID == :job");
 
         qry.setOrdering("timestamp");
         ArrayList<IdentityServiceLog> log = new ArrayList<IdentityServiceLog>();
         try {
-            Collection coll = (Collection)(qry.execute());
+            Collection coll = (Collection)(qry.execute(serviceName, String.valueOf(serviceJobID)));
             log = new ArrayList<IdentityServiceLog>(coll);
         } catch (Exception ex) {
             // return new ArrayList<IdentityServiceLog>();
