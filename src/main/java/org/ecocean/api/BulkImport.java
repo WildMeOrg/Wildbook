@@ -306,6 +306,9 @@ public class BulkImport extends ApiBase {
                     }
                 }
             }
+            // an encounter ID already in use fails the import, whatever the tolerance
+            if (BulkImportUtil.rejectEncounterIdsInUse(validatedRows, myShepherd))
+                toleranceFailImportOnError = true;
             BulkImporter.logProgress(bulkImportId, "doPost: post-validated", startTime);
             // related to how to set owner when none given in row
             boolean nullSubmitterIsPublic = payload.optBoolean("nullSubmitterIsPublic", false);

@@ -245,7 +245,9 @@ class BulkBoxImportApiTest {
              MockedStatic<IA> ia = mockStatic(IA.class);
              MockedStatic<MediaAsset> media = mockStatic(MediaAsset.class, CALLS_REAL_METHODS);   // a full static mock would also stub the enhancer's dnGet* accessors
              MockedStatic<AssetStore> stores = mockStatic(AssetStore.class, CALLS_REAL_METHODS);
-             MockedStatic<org.ecocean.Util> util = mockStatic(org.ecocean.Util.class, CALLS_REAL_METHODS)) {
+             MockedStatic<org.ecocean.Util> util = mockStatic(org.ecocean.Util.class, CALLS_REAL_METHODS);
+             MockedStatic<org.ecocean.api.bulk.BulkImportUtil> bulkUtil = mockStatic(org.ecocean.api.bulk.BulkImportUtil.class, CALLS_REAL_METHODS)) {
+            bulkUtil.when(() -> org.ecocean.api.bulk.BulkImportUtil.encounterIdsInUse(org.mockito.ArgumentMatchers.anyCollection(), org.mockito.ArgumentMatchers.any())).thenReturn(new java.util.HashSet<String>()); // the encounter IDs are new
             util.when(() -> org.ecocean.Util.fastFileValidation(any(File.class))).thenAnswer(inv -> { fastValidated.add(((File)inv.getArgument(0)).getName()); return inv.callRealMethod(); });
             util.when(() -> org.ecocean.Util.fastImageDimensions(any(File.class))).thenAnswer(inv -> { dimensionsRead.add(((File)inv.getArgument(0)).getName()); return inv.callRealMethod(); });
             files.when(() -> UploadedFiles.getUploadDir(any(HttpServletRequest.class), any(String.class))).thenReturn(uploadDir.toFile());
