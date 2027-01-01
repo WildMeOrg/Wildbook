@@ -100,6 +100,8 @@ services:
       # https://github.com/WildMeOrg/Wildbook/commit/6d65e70e43691f1b281bb76edf151e5c7cdb7403
       ADMIN_EMAIL: "${EDM_AUTHENTICATIONS_USERNAME__DEFAULT}"
       ADMIN_PASSWORD: "${EDM_AUTHENTICATIONS_PASSWORD__DEFAULT}"
+      # public address of this Wildbook, used for links in emails
+      SERVER_URL: "${WILDBOOK_URL}"
       # JAVA_OPTS from old-world wildbook, was 16G heap memory, current recommendation is 8
       # JUL bridge routes java.util.logging (DataNucleus, Tomcat internals) through Log4j2
       # After an OutOfMemoryError the JVM is left half-alive: background threads (queue
