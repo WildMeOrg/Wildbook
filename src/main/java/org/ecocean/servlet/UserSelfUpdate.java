@@ -1,6 +1,7 @@
 package org.ecocean.servlet;
 
 import org.ecocean.*;
+import org.ecocean.security.SameOriginCheck;
 import org.ecocean.shepherd.core.Shepherd;
 
 import javax.servlet.http.HttpServlet;
@@ -19,13 +20,31 @@ public class UserSelfUpdate extends HttpServlet {
         super.init(config);
     }
 
+    // account changes are made by POST
     public void doGet(HttpServletRequest request, HttpServletResponse response)
     throws ServletException, IOException {
-        doPost(request, response);
+        response.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+    }
+
+    // trimmed because login trims it too
+    static boolean currentPasswordMatches(User user, String given) {
+        return given != null && user.checkPassword(given.trim());
+    }
+
+    // a new password or a different email address needs the current password
+    static boolean needsCurrentPassword(User user, String password, String emailAddress) {
+        if (!password.equals("")) return true;
+        if (emailAddress == null) return false;
+        String current = (user.getEmailAddress() == null) ? "" : user.getEmailAddress();
+        return !emailAddress.trim().equals(current);
     }
 
     public void doPost(HttpServletRequest request, HttpServletResponse response)
     throws ServletException, IOException {
+        if (!SameOriginCheck.allows(request)) {
+            response.sendError(HttpServletResponse.SC_FORBIDDEN);
+            return;
+        }
         String context = "context0";
         // context=ServletUtilities.getContext(request);
 
@@ -57,6 +76,21 @@ public class UserSelfUpdate extends HttpServlet {
         myShepherd.setAction("UserSelfUpdate.class");
 
         User newUser = myShepherd.getUser(username);
+        if (newUser != null && needsCurrentPassword(newUser, password,
+            request.getParameter("emailAddress")) &&
+            !currentPasswordMatches(newUser, request.getParameter("currentPassword"))) {
+            myShepherd.closeDBTransaction();
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            out.println(ServletUtilities.getHeader(request));
+            out.println(
+                "<strong>Failure:</strong> Please enter your current password to change your password or email address.");
+            out.println("<p><a href=\"" + request.getScheme() + "://" +
+                CommonConfiguration.getURLLocation(request) + "/myAccount.jsp" +
+                "\">Return to Your Account" + "</a></p>\n");
+            out.println(ServletUtilities.getFooter(context));
+            out.close();
+            return;
+        }
         if (newUser != null) {
             myShepherd.beginDBTransaction();
             // set password

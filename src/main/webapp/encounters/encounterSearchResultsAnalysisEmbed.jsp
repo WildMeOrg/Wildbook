@@ -7,7 +7,9 @@
     
 
   <%
-  // System.out.println("jdoQLstring is: "+request.getParameter("jdoqlString"));
+  // set by the page that includes this one
+  String jdoqlString=(String)request.getAttribute("jdoqlString");
+  if(jdoqlString==null) return;
   String context="context0";
   context=ServletUtilities.getContext(request);
   
@@ -76,7 +78,7 @@
     //EncounterQueryResult queryResult = EncounterQueryProcessor.processQuery(myShepherd, request, order);
     //rEncounters = queryResult.getResult();
 
-    Query acceptedEncounters = myShepherd.getPM().newQuery(request.getParameter("jdoqlString"));
+    Query acceptedEncounters = myShepherd.getPM().newQuery(jdoqlString);
     acceptedEncounters.setOrdering("dwcDateAddedLong ascending");
     Collection c = (Collection) (acceptedEncounters.execute());
     rEncounters=new Vector(c);

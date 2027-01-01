@@ -12,7 +12,8 @@ import static org.mockito.Mockito.*;
 
 class BulkImporterSightingCoordinatesTest {
     // Encounter.id must be a UUID, otherwise validation drops it and the row gets a new encounter
-    private static final String REUSED = "3f6a1c2e-0b7d-4e5f-9a8b-1c2d3e4f5a6b", REPEATED = "7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e";
+    private static final String EXISTING = "3f6a1c2e-0b7d-4e5f-9a8b-1c2d3e4f5a6b", REPEATED = "7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e",
+        UNCHECKABLE = "0c1d2e3f-4a5b-4c6d-8e7f-a0b1c2d3e4f5"; // the lookup fails for this one
     private static Encounter located(String id, double lat, double lon) {
         Encounter enc = new Encounter(); enc.setId(id); enc.setDecimalLatitude(lat); enc.setDecimalLongitude(lon);
         return enc;
@@ -26,7 +27,9 @@ class BulkImporterSightingCoordinatesTest {
     }
     /** Coordinates each sighting has at the moment it is handed to persistence, keyed by sighting ID. */
     private static Map<String, List<Double>> importRows(boolean deferred, JSONObject... rows) throws Exception {
-        Shepherd sh = mock(Shepherd.class); when(sh.getContext()).thenReturn("context0");
+        return importRows(deferred, mock(Shepherd.class), rows);
+    }
+    private static Map<String, List<Double>> importRows(boolean deferred, Shepherd sh, JSONObject... rows) throws Exception { when(sh.getContext()).thenReturn("context0");
         javax.jdo.PersistenceManager pm = mock(javax.jdo.PersistenceManager.class); when(sh.getPM()).thenReturn(pm);
         when(sh.getUser(anyString())).thenReturn(mock(User.class));
         when(sh.isValidTaxonomyName(anyString())).thenReturn(true);
@@ -38,7 +41,6 @@ class BulkImporterSightingCoordinatesTest {
             if (id == null) return new Occurrence(Util.generateUUID());
             return existing.containsKey(id) ? existing.get(id) : new Occurrence(id);
         });
-        when(sh.getEncounter(REUSED)).thenReturn(located(REUSED, 30.0, 40.0));
         Map<String, List<Double>> persisted = new HashMap<>();
         org.mockito.stubbing.Answer<Object> record = inv -> {
             Object obj = inv.getArgument(0);
@@ -52,7 +54,17 @@ class BulkImporterSightingCoordinatesTest {
         doAnswer(record).when(pm).makePersistent(any());
         List<Map<String, Object>> validated = new ArrayList<>();
         for (JSONObject row : rows) validated.add(BulkImportUtil.validateRow(row, sh));
-        try (MockedStatic<MediaAsset> media = mockStatic(MediaAsset.class)) {
+        try (MockedStatic<MediaAsset> media = mockStatic(MediaAsset.class);
+            MockedStatic<BulkImportUtil> util = mockStatic(BulkImportUtil.class, CALLS_REAL_METHODS)) {
+            // the database already holds EXISTING
+            util.when(() -> BulkImportUtil.encounterIdsInUse(anyCollection(), any())).thenAnswer(inv -> {
+                Set<String> inUse = new HashSet<>();
+                for (Object id : (Collection<?>)inv.getArgument(0)) {
+                    if (UNCHECKABLE.equals(id)) throw new RuntimeException("database unavailable");
+                    if (EXISTING.equals(id)) inUse.add(EXISTING);
+                }
+                return inUse;
+            });
             BulkImporter importer = new BulkImporter(deferred ? "reserved-task" : null, validated, null, null, sh);
             if (deferred) importer.deferSideEffects((index, encounter) -> {});
             importer.createImport();
@@ -62,7 +74,6 @@ class BulkImporterSightingCoordinatesTest {
 
     @Test void everyRowOfASightingCountsAndExistingCoordinatesAreKept() throws Exception {
         JSONObject unnamed = row(null, 18.0, 28.0);
-        JSONObject reused = row("reuse", null, null).put("Encounter.id", REUSED); // only the loaded encounter has coordinates
         Map<String, List<Double>> got = importRows(false,
             row("solo", 10.0, 20.0),
             row("last-only", null, null), row("last-only", 11.0, 21.0),
@@ -73,7 +84,7 @@ class BulkImporterSightingCoordinatesTest {
             row("repeat", 50.0, 60.0).put("Encounter.id", REPEATED), row("repeat", 51.0, 61.0).put("Encounter.id", REPEATED),
             row("existing-coords", 15.0, 25.0),
             row("existing-encounter", 17.0, 27.0),
-            unnamed, reused);
+            unnamed);
         assertEquals(Arrays.asList(10.0, 20.0), got.get("solo"), "a one-row sighting gets its row's coordinates");
         assertEquals(Arrays.asList(11.0, 21.0), got.get("last-only"), "the last row is considered");
         assertEquals(Arrays.asList(12.0, 22.0), got.get("pair"), "the first row with coordinates wins");
@@ -83,10 +94,41 @@ class BulkImporterSightingCoordinatesTest {
         assertEquals(Arrays.asList(51.0, 61.0), got.get("repeat"), "an encounter repeated across rows contributes its last row's values");
         assertEquals(Arrays.asList(1.0, 2.0), got.get("existing-coords"), "existing sighting coordinates are never overwritten");
         assertEquals(Arrays.asList(16.0, 26.0), got.get("existing-encounter"), "an existing encounter comes before imported rows");
-        assertEquals(Arrays.asList(30.0, 40.0), got.get("reuse"), "an existing encounter loaded by ID contributes its coordinates");
         List<List<Double>> unnamedSightings = new ArrayList<>();
         for (Map.Entry<String, List<Double>> entry : got.entrySet()) if (Util.isUUID(entry.getKey())) unnamedSightings.add(entry.getValue());
         assertEquals(Arrays.asList(Arrays.asList(18.0, 28.0)), unnamedSightings, "a row without a sighting ID gets its own located sighting");
+    }
+
+    @Test void anEncounterIdAlreadyInTheDatabaseFailsTheImport() throws Exception {
+        Shepherd sh = mock(Shepherd.class);
+        javax.servlet.ServletException ex = assertThrows(javax.servlet.ServletException.class, () ->
+            importRows(false, sh, row("solo", 10.0, 20.0), row("taken", 30.0, 40.0).put("Encounter.id", EXISTING.toUpperCase())));
+        assertTrue(ex.getMessage().contains("Encounter ID unavailable"), ex.getMessage());
+        assertRefusedBeforeAnyRow(sh);
+    }
+
+    @Test void theCatalogNumberAliasIsCheckedToo() throws Exception {
+        Shepherd sh = mock(Shepherd.class);
+        javax.servlet.ServletException ex = assertThrows(javax.servlet.ServletException.class, () ->
+            importRows(false, sh, row("taken", 30.0, 40.0).put("Encounter.catalogNumber", EXISTING)));
+        assertTrue(ex.getMessage().contains("Encounter ID unavailable"), ex.getMessage());
+        assertRefusedBeforeAnyRow(sh);
+    }
+
+    @Test void anUncheckableEncounterIdFailsTheImport() throws Exception {
+        Shepherd sh = mock(Shepherd.class);
+        javax.servlet.ServletException ex = assertThrows(javax.servlet.ServletException.class, () ->
+            importRows(false, sh, row("unknown", 30.0, 40.0).put("Encounter.id", UNCHECKABLE)));
+        assertTrue(ex.getMessage().contains("could not check"), ex.getMessage());
+        assertRefusedBeforeAnyRow(sh);
+    }
+
+    // refused before any row is processed: nothing is loaded, created or saved
+    private static void assertRefusedBeforeAnyRow(Shepherd sh) {
+        verify(sh, never()).getEncounter(anyString());
+        verify(sh, never()).getOrCreateOccurrence(any());
+        verify(sh, never()).storeNewOccurrence(any());
+        verify(sh, never()).storeNewEncounter(any(), any());
     }
 
     @Test void deferredImportsDeriveTheSameWay() throws Exception {

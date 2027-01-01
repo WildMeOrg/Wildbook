@@ -81,17 +81,20 @@ Shepherd myShepherd=new Shepherd(context);
 myShepherd.setAction("occurrenceGraphJson.jsp");
 
 
+Map<String,Object> queryParams=new HashMap<String,Object>();
 String genusFilter="";
 String cacheName="occurrenceGraphJson";;
 if(request.getParameter("genus")!=null){
-	genusFilter="&& enc.genus == '"+request.getParameter("genus")+"'";
+	genusFilter=" && enc.genus == :genus";
+	queryParams.put("genus", request.getParameter("genus"));
 	cacheName = cacheName+"_"+request.getParameter("genus");
 }
 
 String cacheIDFilter="";
 String individualIDFilter="";
 if(request.getParameter("individualID")!=null){
-	individualIDFilter=" && enc.individual.individualID == '"+request.getParameter("individualID")+"'";
+	individualIDFilter=" && enc.individual.individualID == :individualID";
+	queryParams.put("individualID", request.getParameter("individualID"));
 	cacheName = cacheName+"_"+request.getParameter("individualID");
 }
 
@@ -136,7 +139,7 @@ try {
 		
 		myShepherd.beginDBTransaction();
 	
-		Collection result = (Collection)query.execute();
+		Collection result = (Collection)query.executeWithMap(queryParams);
 		ArrayList<Occurrence> rels=new ArrayList<Occurrence>(result);
 		
 		
