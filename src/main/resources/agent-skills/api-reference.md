@@ -129,6 +129,10 @@ silent empty result):
 `{"hits":{"hits":[{"_source":…}]}}` shape, and the hit total lives only in the `X-Wildbook-Total-Hits`
 header, never in the body.
 
+For a scored shortlist from one catalog photo, use [similarity by annotation ID](#similarity-by-annotation-id)
+when the scope fits. The general search below can work across larger catalogs, with limits on recall.
+Each token kNN page searches the current index. Changes between requests can repeat or skip hits.
+
 **Nearest-neighbour (`knn`) search on `annotation`.** A `knn` clause against an embedding vector field is
 accepted, so you can ask "which catalog photos look most like this one?" directly instead of paging
 the catalog and comparing every pair yourself. `embeddings` is a **nested** field, so the `knn` must
@@ -183,6 +187,48 @@ Be considerate with volume. An instance whose vector index has no approximate-se
 answers every kNN with an exact scan of all stored vectors — seconds of CPU per query, and
 substantially slower while that instance is busy ingesting. A few hundred queries is reasonable; a
 sweep of many thousands is not, and belongs in a Wildbook-side identification run instead.
+
+### Similarity by annotation ID
+
+Send `POST /api/v3/similarity` with a **Read data** bearer token and a JSON object.
+
+```json
+{"annotationId":"photo-id","methodVersion":"msv5-dinov3","locationId":"reef","k":10}
+```
+
+Only `annotationId` is required. The photo must be visible and have a known encounter,
+taxonomy and viewpoint. Use `method` and/or `methodVersion` to select one versioned
+model if the photo has more than one. Wildbook chooses the vector field. For repeated
+extractions of the same model it takes the newest query embedding, breaking timestamp
+ties by greatest embedding ID. A candidate's best score for that model counts once.
+No vectors or search queries need to be sent or saved.
+
+Candidates must be visible, marked `matchAgainst`, from a different encounter, and match
+the photo's taxonomy, viewpoint, model, version and vector length. Optional `locationId`,
+`projectId` and `candidateIds` (1–2,000 IDs) further restrict the candidates. These
+options apply together and do not restrict the query photo. A location ID matches
+exactly and excludes child locations. The body limit is 128 KiB.
+
+Wildbook scores **at most 2,000 eligible annotations** exactly, before picking the first
+`k` (1–100, default 20). A larger scope returns `422`. Narrow it or use a Wildbook
+identification run. A successful response looks like this.
+
+```json
+{"annotationId":"photo-id","method":"miewid","methodVersion":"msv5-dinov3","candidateCount":1,"neighbors":[{"id":"other-photo","cosineSimilarity":0.82}]}
+```
+
+`candidateCount` counts eligible annotations scored, including those outside the first
+`k`. Results are sorted by decreasing cosine similarity (−1 to 1), then ID. The score
+measures visual similarity. It does not give the probability that two photos show the
+same animal. Resolve the returned IDs with `media/resolve` to inspect the photos together.
+An empty list applies only to the selected scope in the current index.
+
+- `404` means the query photo is unavailable. Missing, inaccessible and unindexed IDs respond alike.
+- `422` can also mean missing photo metadata, no usable versioned embedding, or an
+  ambiguous selection. Check the error before changing the scope.
+- `429` means the token search limit is busy. Honor `Retry-After`. Direct and replayed
+  annotation searches with `knn`, `script_score` or `wrapper` share this limit.
+- `503` means the lookup could not complete. Do not treat this as zero matches.
 
 ### Media resolve — `POST /api/v3/media/resolve`
 Resolve up to 100 annotation IDs you are allowed to see into displayable image references:

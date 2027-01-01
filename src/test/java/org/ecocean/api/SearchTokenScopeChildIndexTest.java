@@ -22,6 +22,7 @@ import org.eclipse.jetty.servlet.FilterHolder;
 import org.eclipse.jetty.servlet.ServletContextHandler;
 import org.eclipse.jetty.servlet.ServletHolder;
 import org.ecocean.CommonConfiguration;
+import org.ecocean.Embedding;
 import org.ecocean.OpenSearch;
 import org.ecocean.Role;
 import org.ecocean.User;
@@ -78,7 +79,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
             .withPassword("wildbook");
 
     @Container static GenericContainer<?> opensearch = new GenericContainer<>(DockerImageName.parse(
-        "opensearchproject/opensearch:3.1.0"))
+        System.getProperty("wildbook.test.opensearchImage", "opensearchproject/opensearch:3.1.0")))
             .withExposedPorts(9200, 9300)
             .withEnv("discovery.type", "single-node")
             .withEnv("plugins.security.disabled", "true")
@@ -137,6 +138,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
         ctx.setContextPath("/");
         ctx.addServlet(new ServletHolder(new SearchApi()), "/api/v3/search/*");
+        ctx.addServlet(new ServletHolder(new SimilarityApi()), "/api/v3/similarity");
         server.setHandler(ctx);
         server.start();
 
@@ -245,17 +247,37 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         // alice sees annA (her parent encA) + annB (parent encB grants her via viewUsers); NOT annC.
         JSONObject annA = childAclDoc("annA", false, new String[] { aliceUuid }, new String[] {});
         annA.put("encounterId", "encA");
-        annA.put("viewpoint", "left");
+        withEmbeddings(annA, 1.0, 1.0);
+        // Duplicate extractions of v2152. The newest wins, with embedding ID breaking ties.
+        annA.getJSONArray("embeddings").put(0, vector(2152, -1).put("created", 2).put("id", "a"))
+            .put(vector(2152, 1).put("created", 2).put("id", "b"))
+            .put(vector(2152, -1).put("created", 1).put("id", "z"));
         putDoc(os, "annotation", "annA", annA);
 
         JSONObject annB = childAclDoc("annB", false, new String[] { bobUuid },
             new String[] { aliceUuid });
         annB.put("encounterId", "encB");
+        withEmbeddings(annB, 0.8, -0.6);
+        // Nearer siblings of the wrong version and method must never contribute to the score.
+        annB.getJSONArray("embeddings").put(vector(2152, 1.0).put("methodVersion", "different"))
+            .put(vector(1536, 1.0).put("method", "different"))
+            .put(vector(2152, 0.1)); // same-version duplicate: keep the best match
         putDoc(os, "annotation", "annB", annB);
 
         JSONObject annC = childAclDoc("annC", false, new String[] { bobUuid }, new String[] {});
         annC.put("encounterId", "encC");
+        withEmbeddings(annC, 0.99, 0.99);
         putDoc(os, "annotation", "annC", annC);
+        // Insert in reverse ID order so an equal score must be broken by annotation ID.
+        putDoc(os, "annotation", "annAA", new JSONObject(annC.toString()).put("id", "annAA"));
+        // Visible to the admin, but individually disqualified by the four matching rules.
+        for (var rule : java.util.Map.of("encounterId", "encA", "encounterTaxonomy", "Whale",
+            "viewpoint", "right", "matchAgainst", false).entrySet()) {
+            String id = "other-" + rule.getKey();
+            JSONObject excluded = new JSONObject(annC.toString()).put("id", id)
+                .put(rule.getKey(), rule.getValue());
+            putDoc(os, "annotation", id, excluded);
+        }
 
         // --- individuals (denormalized ACL union over member encounters) ---
         // indShared: alice satisfies via submitterUserIds + viewUsers. Carries aggregates that the
@@ -282,6 +304,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         os.getRestResponse(new org.opensearch.client.Request("POST", "/annotation/_refresh"));
         os.getRestResponse(new org.opensearch.client.Request("POST", "/individual/_refresh"));
         System.out.println("Seeded encounter/annotation/individual docs and refreshed indices");
+    }
+
+    private static void withEmbeddings(JSONObject doc, double classic, double dino) {
+        doc.put("viewpoint", "left").put("matchAgainst", true).put("encounterTaxonomy", "Fish")
+            .put("encounterLocationId", "reef").put("encounterProjectIds", new JSONArray().put("project"))
+            .put("embeddings", new JSONArray().put(vector(2152, classic)).put(vector(1536, dino)));
+    }
+
+    private static JSONObject vector(int size, double cosine) {
+        double[] values = new double[size];
+        values[0] = cosine;
+        values[1] = Math.sqrt(1 - cosine * cosine);
+        return new JSONObject().put("method", "miewid").put("methodVersion", "v" + size)
+            .put(Embedding.vectorFieldName(size), new JSONArray(values));
     }
 
     /** Encounter ACL doc: single submitterUserId. */
@@ -344,6 +380,97 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
     // =========================================================================
     // Tests
     // =========================================================================
+
+    private static Response similar(String uuid, JSONObject body) {
+        return given().header("Authorization", "Bearer " + testJwtService.sign(uuid, "context0", 60_000L))
+            .contentType(io.restassured.http.ContentType.JSON).body(body.toString())
+            .post("/api/v3/similarity");
+    }
+
+    @Test void similarityScoresVisibleNeighborsBeforeLimitingK() {
+        JSONObject request = new JSONObject().put("annotationId", "annA").put("k", 1);
+        assertEquals(422, similar(aliceUuid, request).statusCode(), "seed has two versions");
+        for (int dim : new int[] {2152, 1536}) {
+            request.put("methodVersion", "v" + dim);
+            Response r = similar(aliceUuid, request);
+            assertEquals(200, r.statusCode(), r.asString());
+            JSONObject result = new JSONObject(r.asString());
+            assertEquals(Set.of("annotationId", "method", "methodVersion", "candidateCount", "neighbors"),
+                result.keySet());
+            assertEquals(1, result.getInt("candidateCount"));
+            JSONObject first = result.getJSONArray("neighbors").getJSONObject(0);
+            assertEquals(Set.of("id", "cosineSimilarity"), first.keySet());
+            assertEquals("annB", first.getString("id"));
+            assertEquals(dim == 2152 ? 0.8 : -0.6, first.getDouble("cosineSimilarity"), 1e-5);
+        }
+        JSONObject admin = new JSONObject(similar(adminUuid, request).asString());
+        assertEquals(3, admin.getInt("candidateCount"),
+            "even an admin gets only eligible annotations from different encounters");
+        assertEquals(1, admin.getJSONArray("neighbors").length());
+        assertEquals("annAA", admin.getJSONArray("neighbors").getJSONObject(0).getString("id"));
+        // Supplying IDs still checks every permission and excludes self. Admin sees the closer C.
+        request.put("candidateIds", new JSONArray().put("annA").put("annB").put("annC"));
+        assertEquals("annB", similar(aliceUuid, request).jsonPath().getString("neighbors[0].id"));
+        assertEquals("annC", similar(adminUuid, request).jsonPath().getString("neighbors[0].id"));
+        request.put("locationId", "reef").put("projectId", "other");
+        assertEquals(0, similar(aliceUuid, request).jsonPath().getInt("candidateCount"));
+    }
+
+    @Test void similarityRequiresReadTokenAndVisibleSeed() {
+        assertEquals(401, given().post("/api/v3/similarity").statusCode());
+        String submissions = testJwtService.signSubmission(aliceUuid, "context0", 60_000L, "submissions:read");
+        assertEquals(401, given().header("Authorization", "Bearer " + submissions)
+            .post("/api/v3/similarity").statusCode());
+        Response hidden = similar(aliceUuid, new JSONObject().put("annotationId", "annC"));
+        Response missing = similar(aliceUuid, new JSONObject().put("annotationId", "absent"));
+        assertEquals(404, hidden.statusCode());
+        assertEquals(404, missing.statusCode());
+        assertEquals(missing.asString(), hidden.asString());
+    }
+
+    @Test void similarityRejectsOversizedAndAmbiguousBodies() {
+        String auth = "Bearer " + testJwtService.sign(aliceUuid, "context0", 60_000L);
+        for (String body : new String[] {"{\"annotationId\":\"annA\",\"annotationId\":\"annB\"}",
+            "{\"annotationId\":\"annA\"} {}"}) {
+            assertEquals(400, given().header("Authorization", auth).contentType("application/json")
+                .body(body).post("/api/v3/similarity").statusCode());
+        }
+        assertEquals(413, similar(aliceUuid,
+            new JSONObject().put("annotationId", "x".repeat(128 * 1024))).statusCode());
+    }
+
+    @Test void lookupAndReplayedKnnShareCapacityAndLeaveUiSnapshotAlone() throws Exception {
+        OpenSearch os = new OpenSearch();
+        String snapshot = os.createPit("annotation");
+        JSONObject request = new JSONObject().put("annotationId", "annA").put("methodVersion", "v2152");
+        assertEquals(200, similar(aliceUuid, request).statusCode());
+        String auth = "Bearer " + testJwtService.sign(aliceUuid, "context0", 60_000L);
+        JSONObject knn = new JSONObject().put("embeddings.vector", new JSONObject()
+            .put("vector", vector(2152, 1).getJSONArray("vector")).put("k", 10));
+        JSONObject body = new JSONObject().put("_source", new JSONArray().put("id"))
+            .put("query", new JSONObject().put("nested", new JSONObject().put("path", "embeddings")
+                .put("query", new JSONObject().put("knn", knn))));
+        Response search = given().header("Authorization", auth).contentType("application/json")
+            .body(body.toString()).post("/api/v3/search/annotation?sort=id&sortOrder=desc");
+        assertEquals(200, search.statusCode());
+        assertEquals("annB", search.jsonPath().getString("hits[0].id"));
+        String replay = "/api/v3/search/" + search.header("X-Wildbook-Search-Query-Id");
+        assertEquals(200, given().header("Authorization", auth).get(replay).statusCode());
+        assertEquals(snapshot, OpenSearch.PIT_CACHE.get("annotation"));
+
+        int held = 0;
+        try {
+            while (TokenVectorLimit.acquire()) held++;
+            Response busy = similar(aliceUuid, request);
+            assertEquals(429, busy.statusCode());
+            assertEquals("2", busy.header("Retry-After"));
+            assertEquals(429, given().header("Authorization", auth).get(replay).statusCode());
+            assertEquals(200, search(aliceUuid, "annotation").statusCode(), "ordinary searches still run");
+        } finally {
+            while (held-- > 0) TokenVectorLimit.release();
+        }
+        assertEquals(200, similar(aliceUuid, request).statusCode());
+    }
 
     @Test void tokenAnnotationSearch_scopedToVisibleEncounters() throws Exception {
         Response r = search(aliceUuid, "annotation");

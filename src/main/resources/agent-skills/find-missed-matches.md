@@ -26,12 +26,12 @@ all-pairs comparison gets slow well before that).
 1. Search `POST /api/v3/search/annotation` for the scope, paging with `from`/`size`
    (`from + size <= 10,000`). Keep each photo's marking-pattern vector, `encounterId`, `viewpoint`,
    and `methodVersion`.
-   *Checking a short list of photos against a whole catalog instead?* Don't page the catalog — send
-   each photo's vector as a nearest-neighbour (`knn`) query and let Wildbook return its closest
-   matches. See *Nearest-neighbour search* in **api-reference**, which also covers the traps: the
-   `nested` wrapper those queries need, which vector field each model's vectors live in, why the
-   `methodVersion` filter goes inside the `knn` clause, and the fact that similarity values are not returned, so you
-   compute them yourself from the vectors.
+   *Checking just a few photos?* Use `POST /api/v3/similarity` with each annotation ID
+   to get scored matches from up to 2,000 eligible photos without downloading vectors.
+   A shortlist cannot establish a cutoff or reveal every possible split. For a broader
+   search, see the `nested` nearest-neighbour (`knn`) example in **api-reference**.
+   Put `methodVersion` inside the `knn` filter. General search omits numeric scores
+   and can miss visible matches when the closest photos are outside your permissions.
 2. Resolve the annotation IDs with `POST /api/v3/media/resolve` (<=100 per call) to attach
    `individualId` and the croppable image.
 3. Group strictly by `viewpoint` + `methodVersion` — never compare across them.
