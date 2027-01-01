@@ -59,6 +59,7 @@ export default function CollaborationMessages({
                 setLoading(true);
                 const response = await fetch(
                   `/Collaborate?json=1&username=${username}&approve=${button.class}&actionForExisting=${button.class}${collabString}`,
+                  { method: "POST" },
                 );
                 const data = await response.json();
                 if (data.error) {
