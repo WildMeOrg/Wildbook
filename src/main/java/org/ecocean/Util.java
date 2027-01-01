@@ -155,6 +155,16 @@ public class Util {
         return (uuid.substring(0, 8) + "...");
     }
 
+    // true only for the canonical 8-4-4-4-12 form (UUID.fromString alone also accepts "1-1-1-1-1")
+    public static boolean isCanonicalUUID(String s) {
+        if (s == null) return false;
+        try {
+            return UUID.fromString(s).toString().equals(s.toLowerCase());
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     public static boolean isUUID(String s) {
         if (s == null) return false;
         boolean ok = true;
@@ -1085,6 +1095,26 @@ public class Util {
         return sanitizeUserInput(input);
     }
 
+    // encodes a value for use inside a quoted JavaScript string within an HTML page
+    public static String escapeJsString(String value) {
+        if (value == null) return null;
+        return org.apache.commons.lang3.StringEscapeUtils.escapeEcmaScript(value).replace("<",
+                "\\u003C");
+    }
+
+    // HTML-encodes text whose only markup is line breaks, keeping the breaks
+    public static String escapeHtmlKeepLineBreaks(String value) {
+        if (value == null) return null;
+        return org.apache.commons.lang3.StringEscapeUtils.escapeHtml4(value).replaceAll(
+                "&lt;br\\s*/?&gt;", "<br />");
+    }
+
+    // URL-encodes a single query-string name or value; null becomes empty
+    public static String urlEncode(String value) {
+        if (value == null) return "";
+        return java.net.URLEncoder.encode(value, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
     public static String sanitizeUserInput(String input) {
         if (input == null) return null;
         final String[] forbidden = {
@@ -1231,8 +1261,8 @@ public class Util {
 
     /**
      * Bulk-import boxes (spec 4.2): {width, height} of an image read from its header alone, on the
-     * raw pixel grid (no EXIF rotation), the same grid AssetStore.extractMetadataAttributes stores
-     * from a full decode; null when the file is null, missing, has no ImageIO reader, or the
+     * raw pixel grid (no EXIF rotation), as AssetStore.extractMetadataAttributes
+     * stores; null when the file is null, missing, has no ImageIO reader, or the
      * reader cannot read the header. Does not decode pixels, so it is safe to run on every boxed
      * file of a validate-only request.
      */
@@ -1396,7 +1426,10 @@ public class Util {
         java.awt.Dimension dim = new java.awt.Dimension();
         JSONObject attr = AssetStore.extractMetadataAttributes(file);
         // optInt will truncate values that are floats
-        dim.setSize(attr.optInt("width"), attr.optInt("height"));
+        int width = attr.optInt("width");
+        int height = attr.optInt("height");
+        // the callers size a canvas from this; 0x0 when there is no usable image
+        if ((long)width * height <= AssetStore.MAX_IMAGE_PIXELS) dim.setSize(width, height);
         return dim;
     }
 

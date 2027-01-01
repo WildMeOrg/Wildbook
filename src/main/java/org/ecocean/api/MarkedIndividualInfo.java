@@ -166,7 +166,7 @@ public class MarkedIndividualInfo extends ApiBase {
         return rtn;
     }
 
-    // this basically needs no args, i guess? based on code from iaResults.jsp
+    // this basically needs no args, i guess? based on code from the retired classic match results page
     private List<JSONObject> userNames(Shepherd myShepherd, User user) {
         List<JSONObject> rtn = new ArrayList<JSONObject>();
         if (user == null) return rtn; // snh

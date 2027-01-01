@@ -9,11 +9,13 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import org.ecocean.Annotation;
@@ -207,5 +209,69 @@ class WildbookIAMForcedIdTest {
         when(noAcm.getAcmId()).thenReturn(null);
         assertFalse(plugin.registerImageForced(noAcm));
         assertFalse(plugin.registerImageForced(null));
+    }
+
+    // ---- sendMediaAssets batches (issue #1713) ----
+
+    static List<Integer> postedBatchSizes() {
+        List<Integer> sizes = new ArrayList<Integer>();
+        for (JSONObject body : POST_BODIES) sizes.add(body.getJSONArray("image_uuid_list").length());
+        return sizes;
+    }
+
+    @Test void skippedLastAssetDoesNotLoseTheAssetsQueuedBeforeIt() throws Exception {
+        WildbookIAM plugin = new WildbookIAM("context0") {
+            @Override public List<String> iaImageIds() { return Arrays.asList(ACM_ID); }
+        };
+        MediaAsset corrupt = validAsset();
+        when(corrupt.isValidImageForIA()).thenReturn(Boolean.FALSE);
+        MediaAsset notImage = validAsset();
+        when(notImage.isMimeTypeMajor("image")).thenReturn(false);
+        MediaAsset known = validAsset();
+        when(known.getAcmId()).thenReturn(ACM_ID);
+        for (MediaAsset last : Arrays.asList(corrupt, notImage, known)) {
+            MediaAsset good = validAsset();
+            when(good.getAcmId()).thenReturn(null);
+            when(good.getUUID()).thenReturn(ANN_ID);
+            withWbia(null, null, reply(echo(MA_ACM)), () -> {
+                JSONObject rtn = plugin.sendMediaAssets(new ArrayList<MediaAsset>(Arrays.asList(good, last)), true);
+                assertEquals(Arrays.asList(1), postedBatchSizes());
+                assertEquals(ANN_ID, WildbookIAM.fromFancyUUID(
+                    POST_BODIES.get(0).getJSONArray("image_uuid_list").getJSONObject(0)));
+                verify(good).setAcmId(MA_ACM);
+                assertEquals(1, rtn.getJSONArray("batchResults").length());
+            });
+        }
+    }
+
+    @Test void otherBatchBoundariesAreUnchanged() throws Exception {
+        WildbookIAM plugin = new WildbookIAM("context0");
+        MediaAsset good = validAsset();
+        MediaAsset corrupt = validAsset();
+        when(corrupt.isValidImageForIA()).thenReturn(Boolean.FALSE);
+        // the first batch ends at index 30, so it holds 31
+        ArrayList<MediaAsset> full = new ArrayList<MediaAsset>(Collections.nCopies(31, good));
+        ArrayList<MediaAsset> two = new ArrayList<MediaAsset>(Collections.nCopies(32, good));
+        ArrayList<MediaAsset> fullThenCorrupt = new ArrayList<MediaAsset>(full);
+        fullThenCorrupt.add(corrupt);
+        ArrayList<MediaAsset> corruptAtBoundary = new ArrayList<MediaAsset>(two);
+        corruptAtBoundary.set(30, corrupt);
+        withWbia(null, null, reply(echo(MA_ACM)), () -> {
+            plugin.sendMediaAssets(full, false);
+            assertEquals(Arrays.asList(31), postedBatchSizes());
+            POST_BODIES.clear();
+            plugin.sendMediaAssets(two, false);
+            assertEquals(Arrays.asList(31, 1), postedBatchSizes());
+            POST_BODIES.clear();
+            plugin.sendMediaAssets(fullThenCorrupt, false);
+            assertEquals(Arrays.asList(31), postedBatchSizes(), "nothing queued after the full batch: no empty POST");
+            POST_BODIES.clear();
+            plugin.sendMediaAssets(corruptAtBoundary, false);
+            assertEquals(Arrays.asList(31), postedBatchSizes());
+            POST_BODIES.clear();
+            JSONObject rtn = plugin.sendMediaAssets(new ArrayList<MediaAsset>(Arrays.asList(corrupt)), false);
+            assertTrue(POST_BODIES.isEmpty());
+            assertEquals(0, rtn.getJSONArray("batchResults").length());
+        });
     }
 }

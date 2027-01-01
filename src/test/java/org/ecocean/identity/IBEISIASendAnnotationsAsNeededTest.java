@@ -18,8 +18,10 @@ import static org.mockito.Mockito.when;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.ecocean.Annotation;
@@ -53,6 +55,9 @@ class IBEISIASendAnnotationsAsNeededTest {
         final List<String> sentAnns = new ArrayList<String>();   // non-forced sendAnnotations
         final List<String> sentAssets = new ArrayList<String>(); // non-forced sendMediaAssets
         final Set<String> failAcmIds = new HashSet<String>();    // forced annotation POSTs that fail
+        final Map<MediaAsset, String> assignOnSend = new HashMap<MediaAsset, String>(); // acmIds WBIA returns
+        IOException sendMediaAssetsException = null;
+        IOException sendAnnotationsException = null;
 
         FakePlugin() { super("context0"); }
 
@@ -66,13 +71,20 @@ class IBEISIASendAnnotationsAsNeededTest {
             return annOk && !failAcmIds.contains(ann.getAcmId());
         }
 
-        @Override public JSONObject sendAnnotations(ArrayList<Annotation> anns, boolean checkFirst, Shepherd sh) {
+        @Override public JSONObject sendAnnotations(ArrayList<Annotation> anns, boolean checkFirst, Shepherd sh)
+        throws IOException {
+            if (sendAnnotationsException != null) throw sendAnnotationsException;
             for (Annotation a : anns) sentAnns.add(a.getId());
             return new JSONObject();
         }
 
-        @Override public JSONObject sendMediaAssets(ArrayList<MediaAsset> mas, boolean checkFirst) {
-            for (MediaAsset m : mas) sentAssets.add(m.getAcmId());
+        @Override public JSONObject sendMediaAssets(ArrayList<MediaAsset> mas, boolean checkFirst)
+        throws IOException {
+            if (sendMediaAssetsException != null) throw sendMediaAssetsException;
+            for (MediaAsset m : mas) {
+                sentAssets.add(m.getAcmId());
+                if (assignOnSend.containsKey(m)) m.setAcmId(assignOnSend.get(m));
+            }
             return new JSONObject();
         }
 
@@ -106,12 +118,37 @@ class IBEISIASendAnnotationsAsNeededTest {
 
     static final Set<String> INVALID = new HashSet<String>();      // ids validForIdentification rejects
     static final List<String> IDENTIFY_CALLS = new ArrayList<String>();
+    static final List<List<Annotation>> IDENTIFY_TARGETS = new ArrayList<List<Annotation>>();
 
     static MediaAsset asset(String acmId) {
         MediaAsset ma = mock(MediaAsset.class);
         when(ma.getAcmId()).thenReturn(acmId);
         when(ma.getUUID()).thenReturn(MA_UUID);
         return ma;
+    }
+
+    /** Stateful: setAcmId is visible to getAcmId. */
+    static MediaAsset statefulAsset(String acmId) {
+        MediaAsset ma = asset(acmId);
+        final String[] acm = { acmId };
+        when(ma.getAcmId()).thenAnswer(inv -> acm[0]);
+        doAnswer(inv -> {
+            acm[0] = inv.getArgument(0);
+            return null;
+        }).when(ma).setAcmId(any());
+        return ma;
+    }
+
+    /** A shepherd beginIdentifyAnnotations can run with. */
+    static Shepherd identifyShepherd() {
+        Shepherd sh = shepherd();
+        when(sh.getPM()).thenReturn(mock(PersistenceManager.class, Mockito.RETURNS_DEEP_STUBS));
+        return sh;
+    }
+
+    static JSONObject beginIdentify(Shepherd sh, Annotation query, Annotation... targets) {
+        return IBEISIA.beginIdentifyAnnotations(new ArrayList<Annotation>(Arrays.asList(query)),
+            new ArrayList<Annotation>(Arrays.asList(targets)), null, null, sh, null, "http://x", false);
     }
 
     static Shepherd shepherd() {
@@ -132,6 +169,7 @@ class IBEISIASendAnnotationsAsNeededTest {
     throws Exception {
         INVALID.clear();
         IDENTIFY_CALLS.clear();
+        IDENTIFY_TARGETS.clear();
         try (MockedStatic<IBEISIA> ibeis = mockStatic(IBEISIA.class, inv -> {
                  String m = inv.getMethod().getName();
                  if (m.equals("getPluginInstance")) return plugin;
@@ -141,6 +179,7 @@ class IBEISIASendAnnotationsAsNeededTest {
                  if (m.equals("isIAPrimed")) return true;
                  if (m.equals("sendIdentify")) {
                      IDENTIFY_CALLS.add("called");
+                     IDENTIFY_TARGETS.add(inv.getArgument(1));
                      return new JSONObject().put("status", new JSONObject().put("success", false).put("message", "stub"));
                  }
                  return inv.callRealMethod();
@@ -478,6 +517,139 @@ class IBEISIASendAnnotationsAsNeededTest {
             assertEquals(1, plugin.annCalls.size());
             assertFalse(IBEISIA.iaCheckMissing(missing(ACM_Q), "context0", sh), "now-TRUE annotation takes the legacy branch");
             assertEquals(1, plugin.annCalls.size(), "no new forced call");
+        });
+    }
+
+    @Test void legacySendMediaAssetsExceptionThrowsAndPreservesReport() throws Exception {
+        FakePlugin plugin = new FakePlugin();
+        plugin.legacyKnown = Arrays.asList(ACM_N);
+        plugin.sendMediaAssetsException = new IOException("image POST 502");
+        Annotation q = ann("q", ACM_Q, null, asset(MA_UUID));
+        Shepherd sh = shepherd();
+        withPlugin(plugin, new ArrayList<String>(), null, () -> {
+            JSONObject report = new JSONObject();
+            IOException ex = assertThrows(IOException.class, () -> IBEISIA.sendAnnotationsAsNeeded(
+                new ArrayList<Annotation>(Arrays.asList(q)), new ArrayList<Annotation>(), sh, report));
+            assertTrue(ex.getMessage().contains("image POST 502"));
+            assertTrue(plugin.sentAnns.isEmpty(), "sendAnnotations must not run after sendMediaAssets throws");
+            JSONObject legacy = report.getJSONObject("legacy");
+            assertEquals(1, legacy.getInt("numAnnotsToSend"));
+            assertEquals(1, legacy.getInt("numAssetsToSend"));
+            assertTrue(legacy.getString("sendAnnotMAException").contains("image POST 502"));
+        });
+    }
+
+    @Test void legacySendAnnotationsExceptionThrowsAndPreservesMediaAssetResult() throws Exception {
+        FakePlugin plugin = new FakePlugin();
+        plugin.legacyKnown = Arrays.asList(ACM_N);
+        plugin.sendAnnotationsException = new IOException("annot POST 502");
+        Annotation q = ann("q", ACM_Q, Boolean.TRUE, asset(MA_UUID));
+        Shepherd sh = shepherd();
+        withPlugin(plugin, new ArrayList<String>(), null, () -> {
+            JSONObject report = new JSONObject();
+            IOException ex = assertThrows(IOException.class, () -> IBEISIA.sendAnnotationsAsNeeded(
+                new ArrayList<Annotation>(Arrays.asList(q)), new ArrayList<Annotation>(), sh, report));
+            assertTrue(ex.getMessage().contains("annot POST 502"));
+            assertEquals(Arrays.asList(MA_UUID), plugin.sentAssets);
+            JSONObject legacy = report.getJSONObject("legacy");
+            assertTrue(legacy.has("sendMediaAssets"), "sendMediaAssets result is preserved when sendAnnotations throws");
+            assertTrue(legacy.getString("sendAnnotMAException").contains("annot POST 502"));
+        });
+    }
+
+    @Test void legacySendFailureAbortsBeginIdentifyWithoutCallingSendIdentify() throws Exception {
+        FakePlugin plugin = new FakePlugin();
+        plugin.legacyKnown = Arrays.asList(ACM_N);
+        plugin.sendAnnotationsException = new IOException("WBIA timeout");
+        Annotation q = ann("q", ACM_Q, null, asset(MA_UUID));
+        Annotation t = ann("t", ACM_N, Boolean.TRUE, asset(MA_UUID));
+        Shepherd sh = mock(Shepherd.class);
+        when(sh.getContext()).thenReturn("context0");
+        when(sh.getPM()).thenReturn(mock(PersistenceManager.class, Mockito.RETURNS_DEEP_STUBS));
+        withPlugin(plugin, new ArrayList<String>(), null, () -> {
+            JSONObject res = IBEISIA.beginIdentifyAnnotations(
+                new ArrayList<Annotation>(Arrays.asList(q)),
+                new ArrayList<Annotation>(Arrays.asList(t)),
+                null, null, sh, null, "http://x", false);
+            assertFalse(res.getBoolean("success"));
+            assertTrue(res.getString("error").contains("WBIA timeout"));
+            assertTrue(IDENTIFY_CALLS.isEmpty(), "sendIdentify must not run when legacy registration throws");
+            JSONObject legacy = res.getJSONObject("sendAnnotationsAsNeeded").getJSONObject("legacy");
+            assertTrue(legacy.getString("sendAnnotMAException").contains("WBIA timeout"));
+        });
+    }
+
+    // ---- issue #1713: legacy annotations whose image has no acmId ----
+
+    @Test void legacyQueryThatCannotBeSentFailsBeforeIdentify() throws Exception {
+        // the image send returns normally but assigns nothing; or there is no image at all
+        for (MediaAsset ma : new MediaAsset[] { asset(null), asset(""), null }) {
+            FakePlugin plugin = new FakePlugin();
+            plugin.legacyKnown = Arrays.asList(ACM_N);
+            Annotation q = ann("q-unsendable", ACM_Q, null, ma);
+            Annotation t = ann("t", ACM_N, Boolean.TRUE, asset(MA_UUID));
+            Shepherd sh = identifyShepherd();
+            withPlugin(plugin, new ArrayList<String>(), null, () -> {
+                JSONObject res = beginIdentify(sh, q, t);
+                assertFalse(res.getBoolean("success"));
+                assertTrue(IDENTIFY_CALLS.isEmpty(), "sendIdentify must not run for a query WBIA was never given");
+                assertTrue(res.getString("error").contains("q-unsendable"), "names the annotation");
+                assertTrue(res.getString("error").contains("media asset"), "names the cause");
+                assertFalse(plugin.sentAnns.contains("q-unsendable"));
+            });
+        }
+    }
+
+    @Test void legacyImageAcmIdAssignedDuringTheCallIsRecovered() throws Exception {
+        FakePlugin plugin = new FakePlugin();
+        plugin.legacyKnown = Arrays.asList(ACM_N);
+        MediaAsset qAsset = statefulAsset(null);
+        MediaAsset tAsset = statefulAsset(null);
+        plugin.assignOnSend.put(qAsset, MA_UUID);
+        plugin.assignOnSend.put(tAsset, ACM_T);
+        Annotation q = ann("q", ACM_Q, null, qAsset);
+        Annotation t = ann("t", ACM_T, Boolean.TRUE, tAsset);
+        Shepherd sh = identifyShepherd();
+        withPlugin(plugin, new ArrayList<String>(), null, () -> {
+            JSONObject res = beginIdentify(sh, q, t);
+            assertEquals(Arrays.asList("q", "t"), plugin.sentAnns);
+            assertEquals(Arrays.asList(Arrays.asList(t)), IDENTIFY_TARGETS);
+            assertEquals(0, res.getJSONObject("sendAnnotationsAsNeeded").getJSONArray("droppedTargets").length());
+        });
+    }
+
+    @Test void onlyUnsendableLegacyTargetsAreDroppedAndOrderIsKept() throws Exception {
+        FakePlugin plugin = new FakePlugin();
+        plugin.legacyKnown = Arrays.asList(ACM_N);
+        Annotation q = ann("q", ACM_N, null, asset(null));                    // known to WBIA: nothing to send
+        Annotation known = ann("known", ACM_N, Boolean.TRUE, asset(null));    // likewise
+        Annotation noAcmId = ann("noAcmId", ACM_T, null, asset(null));
+        Annotation pending = ann("pending", ACM_Q, Boolean.FALSE, asset(MA_UUID));
+        Annotation noAsset = ann("noAsset", ACM_T, Boolean.TRUE, null);
+        Annotation good = ann("good", ACM_T, null, asset(MA_UUID));
+        Shepherd sh = identifyShepherd();
+        withPlugin(plugin, new ArrayList<String>(), null, () -> {
+            JSONObject res = beginIdentify(sh, q, known, noAcmId, pending, noAsset, good);
+            assertEquals(Arrays.asList(Arrays.asList(known, pending, good)), IDENTIFY_TARGETS);
+            assertEquals(Arrays.asList("noAcmId", "noAsset"),
+                res.getJSONObject("sendAnnotationsAsNeeded").getJSONArray("droppedTargets").toList());
+            assertEquals(Arrays.asList("good"), plugin.sentAnns);
+            assertEquals(Arrays.asList(ACM_Q), plugin.annCalls, "the pending path is unchanged");
+        });
+    }
+
+    @Test void allLegacyTargetsUnsendableFailsBeginIdentify() throws Exception {
+        FakePlugin plugin = new FakePlugin();
+        plugin.legacyKnown = Arrays.asList(ACM_N);
+        Annotation q = ann("q", ACM_N, null, asset(MA_UUID));
+        Annotation t = ann("t", ACM_T, null, asset(null));
+        Shepherd sh = identifyShepherd();
+        withPlugin(plugin, new ArrayList<String>(), null, () -> {
+            JSONObject res = beginIdentify(sh, q, t);
+            assertFalse(res.getBoolean("success"));
+            assertTrue(IDENTIFY_CALLS.isEmpty());
+            assertTrue(res.getString("error").contains("all target annotations were dropped"));
+            assertEquals("t", res.getJSONObject("sendAnnotationsAsNeeded").getJSONArray("droppedTargets").getString(0));
         });
     }
 }

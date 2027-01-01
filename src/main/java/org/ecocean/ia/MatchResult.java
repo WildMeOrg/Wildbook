@@ -909,7 +909,7 @@ public class MatchResult implements java.io.Serializable {
      * MediaAsset.toSimpleJSONObject() resolves its url through the no-argument safeURL(), which has
      * no request and so always resolves as anonymous -- pinning every caller to the "mid" (1024px)
      * derivative. The match-results endpoint is login-gated (GenericObject returns 401 without a
-     * currentUser), and the legacy iaResults page served "master" (4096px) here via
+     * currentUser), and the retired classic match results page served "master" (4096px) here via
      * sanitizeJson(request, ...), so 1024px is both a regression and too small to inspect fluke or
      * fin detail at zoom.
      *

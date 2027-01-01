@@ -6,9 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
@@ -50,6 +52,7 @@ import org.ecocean.media.MediaAsset;
 import org.ecocean.media.MediaAssetMetadata;
 import org.ecocean.servlet.IAGateway;
 import org.ecocean.servlet.importer.ImportTask;
+import org.ecocean.shepherd.core.AdvisoryLock;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.shepherd.core.ShepherdPMF;
 import org.json.JSONArray;
@@ -121,6 +124,9 @@ class BulkBoxImportApiTest {
         when(user.getUsername()).thenReturn("fake-username");
         occ = mock(Occurrence.class);
         held = new ImportTask(null, BULK_ID);
+        // the request reserves (persists) the task; later lookups read the reserved one
+        doAnswer(inv -> { held = inv.getArgument(0); return held; }).when(mockPM).makePersistent(any(ImportTask.class));
+        when(mockPM.getObjectById(eq(User.class), any())).thenReturn(user);   // the reservation's creator
         assets.clear();
         handoffs.clear();
         corrupt.clear();
@@ -234,10 +240,14 @@ class BulkBoxImportApiTest {
                  when(mock.isValidTaxonomyName(any(String.class))).thenAnswer(inv -> !"Genus nope".equals(inv.getArgument(0)));
                  when(mock.getOrCreateOccurrence(any(String.class))).thenReturn(occ);
                  when(mock.getOrCreateOccurrence(null)).thenReturn(occ);
-                 when(mock.getImportTask(any(String.class))).thenReturn(held);
+                 when(mock.findImportTask(any())).thenReturn(null);   // guard and reservation: no prior task
+                 when(mock.getImportTask(any(String.class))).thenAnswer(inv -> held);
+                 when(mock.isDBTransactionActive()).thenReturn(true);
+                 when(mock.commitDBTransactionWithStatus()).thenReturn(true);
                  when(mock.getPM()).thenReturn(mockPM);
                  when(mock.getContext()).thenReturn("context0");
              });
+             MockedStatic<AdvisoryLock> lock = mockStatic(AdvisoryLock.class, CALLS_REAL_METHODS);
              MockedStatic<UploadedFiles> files = mockStatic(UploadedFiles.class, CALLS_REAL_METHODS);
              MockedStatic<ShepherdPMF> pmf = mockStatic(ShepherdPMF.class);
              MockedStatic<FeatureType> ft = mockStatic(FeatureType.class);
@@ -245,7 +255,10 @@ class BulkBoxImportApiTest {
              MockedStatic<IA> ia = mockStatic(IA.class);
              MockedStatic<MediaAsset> media = mockStatic(MediaAsset.class, CALLS_REAL_METHODS);   // a full static mock would also stub the enhancer's dnGet* accessors
              MockedStatic<AssetStore> stores = mockStatic(AssetStore.class, CALLS_REAL_METHODS);
-             MockedStatic<org.ecocean.Util> util = mockStatic(org.ecocean.Util.class, CALLS_REAL_METHODS)) {
+             MockedStatic<org.ecocean.Util> util = mockStatic(org.ecocean.Util.class, CALLS_REAL_METHODS);
+             MockedStatic<org.ecocean.api.bulk.BulkImportUtil> bulkUtil = mockStatic(org.ecocean.api.bulk.BulkImportUtil.class, CALLS_REAL_METHODS)) {
+            bulkUtil.when(() -> org.ecocean.api.bulk.BulkImportUtil.encounterIdsInUse(org.mockito.ArgumentMatchers.anyCollection(), org.mockito.ArgumentMatchers.any())).thenReturn(new java.util.HashSet<String>()); // the encounter IDs are new
+            lock.when(() -> AdvisoryLock.tryXact(any(), anyLong())).thenReturn(true);
             util.when(() -> org.ecocean.Util.fastFileValidation(any(File.class))).thenAnswer(inv -> { fastValidated.add(((File)inv.getArgument(0)).getName()); return inv.callRealMethod(); });
             util.when(() -> org.ecocean.Util.fastImageDimensions(any(File.class))).thenAnswer(inv -> { dimensionsRead.add(((File)inv.getArgument(0)).getName()); return inv.callRealMethod(); });
             files.when(() -> UploadedFiles.getUploadDir(any(HttpServletRequest.class), any(String.class))).thenReturn(uploadDir.toFile());
@@ -650,5 +663,71 @@ class BulkBoxImportApiTest {
         assertEquals("complete", held.getStatus());
         assertTrue(handoffs.isEmpty());
         assertFalse(res.getBoolean("annotationsImported"));
+    }
+
+    // ---- zero-padded slot columns ----
+
+    static final String[] PADDED = { "Encounter.mediaAsset01", "Encounter.mediaAsset01.bbox", "Encounter.mediaAsset01.iaClass" };
+
+    @Test void zeroPaddedBoxColumnsAreCheckedAndImported() throws Exception {
+        // the file checks see the padded box: out of bounds is an error on the padded column
+        JSONObject res = post(payload(PADDED, new Object[] { "a.jpg", "10,10,200,10", "body" }).put("validateOnly", true));
+        assertFalse(res.getBoolean("success"), res.toString());
+        JSONObject e = error(res, 0, "Encounter.mediaAsset01.bbox");
+        assertNotNull(e, res.toString());
+        assertTrue(e.getString("details").contains("exceeds image 200x150"), e.toString());
+        // and a good one is a box, not an un-boxed photo
+        res = post(payload(PADDED, new Object[] { "a.jpg", "1,1,5,5", "body" }).put("validateOnly", true));
+        assertTrue(res.getBoolean("success"), res.toString());
+        assertNull(warning(res, "UNBOXED_PHOTOS"), res.toString());
+        res = post(payload(PADDED, new Object[] { "a.jpg", "1,1,5,5", "body" }));
+        assertEquals(200, res.getInt("statusCode"), res.toString());
+        Encounter enc = encounterWith("a.jpg");
+        assertNotNull(enc);
+        assertEquals(1, boxIds(enc).size(), "the padded box was imported");
+        assertEquals(boxIds(enc), envelopeIds());
+    }
+
+    @Test void sameNumberedColumnTwiceIsRejectedUpFront() throws Exception {
+        String[] fields = { "Encounter.mediaAsset1", "Encounter.mediaAsset01", "Encounter.mediaAsset1.bbox", "Encounter.mediaAsset1.iaClass" };
+        JSONObject res = post(payload(fields, new Object[] { "a.jpg", "b.jpg", "1,1,5,5", "body" }).put("validateOnly", true));
+        assertEquals(400, res.getInt("statusCode"), res.toString());
+        assertTrue(res.toString().contains("Encounter.mediaAsset01"), res.toString());
+    }
+
+    @Test void tolerantImportNeverStoresABoxAtARejectedAngle() throws Exception {
+        String[] fields = { "Encounter.mediaAsset0", "Encounter.mediaAsset0.bbox", "Encounter.mediaAsset0.iaClass", "Encounter.mediaAsset0.theta" };
+        JSONObject res = post(tolerant(payload(fields, new Object[] { "a.jpg", "1,1,5,5", "body", "sideways" }, new Object[] { "b.jpg", "1,1,5,5", "body", "0.5" })));
+        assertEquals(200, res.getInt("statusCode"), res.toString());
+        assertNotNull(error(res, 0, "Encounter.mediaAsset0.theta"), res.toString());
+        assertEquals(0, boxIds(encounterWith("a.jpg")).size(), "the photo is imported without its box");
+        assertEquals(1, boxIds(encounterWith("b.jpg")).size());
+        assertEquals(boxIds(encounterWith("b.jpg")), envelopeIds());
+    }
+
+    @Test void rejectedAngleNeverMakesAnotherRowsBoxADuplicate() throws Exception {
+        String[] fields = { "Encounter.mediaAsset0", "Encounter.mediaAsset0.bbox", "Encounter.mediaAsset0.iaClass", "Encounter.mediaAsset0.theta" };
+        // same photo, same box: the first row's angle is rejected, the second row's is a real 0
+        JSONObject res = post(tolerant(payload(fields, new Object[] { "a.jpg", "1,1,5,5", "body", "sideways" }, new Object[] { "a.jpg", "1,1,5,5", "body", "0" })));
+        assertEquals(200, res.getInt("statusCode"), res.toString());
+        assertNotNull(error(res, 0, "Encounter.mediaAsset0.theta"), res.toString());
+        assertNull(error(res, 1, "Encounter.mediaAsset0.bbox"), "the valid box is not a duplicate: " + res);
+        int boxes = 0;
+        for (Encounter enc : held.getEncounters()) boxes += boxIds(enc).size();
+        assertEquals(1, boxes, "exactly the valid box is imported");
+        assertEquals(1, envelopeIds().size());
+    }
+
+    @Test void strictImportRejectsABadAngleAndEveryAngleRejectedStaysBoxed() throws Exception {
+        String[] fields = { "Encounter.mediaAsset0", "Encounter.mediaAsset0.bbox", "Encounter.mediaAsset0.iaClass", "Encounter.mediaAsset0.theta" };
+        JSONObject res = post(payload(fields, new Object[] { "a.jpg", "1,1,5,5", "body", "sideways" }));
+        assertEquals(400, res.getInt("statusCode"), res.toString());
+        assertNotNull(error(res, 0, "Encounter.mediaAsset0.theta"), res.toString());
+        // tolerant: the only box is withheld, and the import is still a boxed one (no detection)
+        res = post(tolerant(payload(fields, new Object[] { "a.jpg", "1,1,5,5", "body", "sideways" })));
+        assertEquals(200, res.getInt("statusCode"), res.toString());
+        assertTrue(res.getBoolean("annotationsImported"), res.toString());
+        assertEquals(0, boxIds(encounterWith("a.jpg")).size());
+        assertTrue(stamped(held));
     }
 }

@@ -223,4 +223,80 @@ class IndexingJobWiringTest {
         assertFalse(im.getIndexingQueue().contains("enc-gone"));
         scheduled(exec, 1);
     }
+
+    // ---- document deletes (addUnindexQueueEntry) ----------------------------------------------
+
+    private static IndexingManager managerDeleting(ScheduledExecutorService exec, FakeWork work,
+        List<String> deletes, RuntimeException deleteFailure) {
+        return new IndexingManager(exec) {
+            @Override IndexingManager.IndexingWork newIndexingWork(String objectID) {
+                work.events.add("open");
+                return work;
+            }
+
+            @Override void deleteDocument(String indexName, String objectID) {
+                deletes.add(indexName + "/" + objectID);
+                if (deleteFailure != null) throw deleteFailure;
+            }
+        };
+    }
+
+    // After the delete commits there is no row: the job must delete by the captured index name
+    // and id without opening a Shepherd or loading anything (the load-first unindex above gives
+    // up on the missing row and leaves the document behind).
+    @Test void documentDelete_neverLoads_deletesByCapturedIndexAndId_thenReleases() {
+        ScheduledExecutorService exec = mock(ScheduledExecutorService.class);
+        FakeWork work = new FakeWork(null, null);
+        List<String> deletes = new ArrayList<String>();
+        IndexingManager im = managerDeleting(exec, work, deletes, null);
+
+        im.addUnindexQueueEntry("enc-del", Encounter.class, "encounter");
+        scheduled(exec, 1).get(0).run();
+
+        assertEquals(List.of("encounter/enc-del"), deletes);
+        assertEquals(List.of(), work.events, "no Shepherd, no load");
+        assertFalse(im.getIndexingQueue().contains("enc-del"));
+        scheduled(exec, 1); // nothing further
+    }
+
+    // Not retried: a document whose row is gone is what the reconciler's needRemoval pass removes.
+    @Test void documentDeleteFailure_isTerminal_andNotRetried() {
+        ScheduledExecutorService exec = mock(ScheduledExecutorService.class);
+        List<String> deletes = new ArrayList<String>();
+        IndexingManager im = managerDeleting(exec, new FakeWork(null, null), deletes,
+            new RuntimeException("opensearch down"));
+
+        im.addUnindexQueueEntry("enc-del-fail", Encounter.class, "encounter");
+        scheduled(exec, 1).get(0).run();
+
+        assertEquals(List.of("encounter/enc-del-fail"), deletes);
+        assertFalse(im.getIndexingQueue().contains("enc-del-fail"), "failure is terminal");
+        scheduled(exec, 1);
+    }
+
+    // An index job that loaded the object before the delete committed must not write its
+    // document back after the delete: the delete queues behind it and runs last.
+    @Test void documentDelete_arrivingWhileAnIndexJobRuns_runsAfterIt() {
+        ScheduledExecutorService exec = mock(ScheduledExecutorService.class);
+        FakeWork work = new FakeWork(encounter("enc-race"), null);
+        List<String> deletes = new ArrayList<String>();
+        IndexingManager im = managerDeleting(exec, work, deletes, null);
+
+        im.addIndexingQueueEntry("enc-race", Encounter.class, false);
+        Runnable indexJob = scheduled(exec, 1).get(0);
+
+        im.addUnindexQueueEntry("enc-race", Encounter.class, "encounter"); // the delete commits
+        assertEquals(List.of(), deletes, "not while the index job is outstanding");
+        indexJob.run();
+
+        IndexingManager.IndexingJob followUp =
+            (IndexingManager.IndexingJob)scheduled(exec, 2).get(1);
+        assertTrue(followUp.unindex);
+        assertEquals("encounter", followUp.indexName);
+        followUp.run();
+
+        assertEquals(List.of("open", "load", "index", "close"), work.events);
+        assertEquals(List.of("encounter/enc-race"), deletes);
+        assertFalse(im.getIndexingQueue().contains("enc-race"));
+    }
 }

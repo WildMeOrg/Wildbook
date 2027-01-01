@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React from "react";
 import Select from "react-select";
 import { observer } from "mobx-react-lite";
 
@@ -11,36 +11,20 @@ const filterOption = ({ label }, rawInput) => {
 
 const SelectCell = observer(
   ({ store, columnId, rowIndex, error, setColId, setColValue }) => {
-    const options = useMemo(() => {
-      return store.getOptionsForSelectCell(columnId);
-    }, [columnId, store]);
+    // read on every render, so a new list from site settings reaches a mounted editor
+    const options = store.getOptionsForSelectCell(columnId);
+    // the cell's text (a parsed 0 is a value); no selection when empty
+    const text = String(store.spreadsheetData?.[rowIndex]?.[columnId] ?? "");
 
     return (
       <Select
         options={options}
-        value={{
-          value: store.spreadsheetData?.[rowIndex]?.[columnId] || "",
-          label: store.spreadsheetData?.[rowIndex]?.[columnId] || "",
-        }}
+        value={text === "" ? null : { value: text, label: text }}
         onChange={(sel) => {
           const newValue = sel ? sel.value : "";
           store.updateCellValue(rowIndex, columnId, newValue);
-
-          if (columnId === "Encounter.genus") {
-            store.revalidate(); // the box class check depends on the species
-          } else {
-            const { errors, warnings } = store.validateRow(rowIndex);
-            store.mergeValidationError(
-              rowIndex,
-              columnId,
-              errors?.[columnId] || "",
-            );
-            store.mergeValidationWarning(
-              rowIndex,
-              columnId,
-              warnings?.[columnId] || "",
-            );
-          }
+          // the whole sheet: other rows' checks (groups, box classes) can depend on it
+          store.revalidate();
 
           if (columnId === "Encounter.locationID") {
             setColId(columnId);

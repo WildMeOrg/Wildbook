@@ -112,7 +112,8 @@ public class IndividualTest {
 
         testShepherd.throwAwayMarkedIndividual(markedIndividual);
         verify(mockPM, times(1)).deletePersistent(markedIndividual);
-        verify(markedIndividual, times(1)).opensearchUnindexQuiet();
+        // unindexed by WildbookLifecycleListener once the delete commits
+        verify(markedIndividual, never()).opensearchUnindexQuiet();
     }
 
     // utilities

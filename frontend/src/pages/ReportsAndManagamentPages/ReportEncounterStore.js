@@ -263,6 +263,21 @@ export class ReportEncounterStore {
     this._followUpSection.photographer.email = email;
   }
 
+  prefillFollowUpContacts(user) {
+    if (!user) return;
+
+    // A partially entered contact may belong to someone else.
+    const { submitter, photographer } = this._followUpSection;
+    if (!submitter.name && !submitter.email) {
+      if (user.displayName) this.setSubmitterName(user.displayName);
+      if (user.email) this.setSubmitterEmail(user.email);
+    }
+    if (!photographer.name && !photographer.email) {
+      if (user.displayName) this.setPhotographerName(user.displayName);
+      if (user.email) this.setPhotographerEmail(user.email);
+    }
+  }
+
   setAdditionalEmails(value) {
     this._followUpSection.additionalEmails = value;
   }

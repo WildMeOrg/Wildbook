@@ -51,10 +51,12 @@ public class IndexingManager {
     private static final class Requeued {
         final Class myClass;
         final boolean unindex;
+        final String indexName; // non-null only for a document delete (see addUnindexQueueEntry)
 
-        Requeued(Class myClass, boolean unindex) {
+        Requeued(Class myClass, boolean unindex, String indexName) {
             this.myClass = myClass;
             this.unindex = unindex;
+            this.indexName = indexName;
         }
     }
 
@@ -109,6 +111,28 @@ public class IndexingManager {
      * use this form: the persistent instance may belong to a PersistenceManager that is closed.
      */
     public void addIndexingQueueEntry(String objectID, Class myClass, boolean unindex) {
+        addQueueEntry(objectID, myClass, unindex, null);
+    }
+
+    /*
+     * Remove an object's document from the index, for an object whose row has been DELETED (the
+     * post-commit half of WildbookLifecycleListener's delete path). Unlike the unindex flavor of
+     * addIndexingQueueEntry(), the job never loads the object -- after the delete commits there is
+     * no row to load (that path's load gives up on JDOObjectNotFoundException and leaves the
+     * document behind). It deletes the document by (indexName, objectID), which the caller must
+     * have captured while the instance was still readable.
+     *
+     * Goes through the same queue as indexing on purpose: an index job for this id that is
+     * already in flight may have loaded the object before the delete committed, and must not be
+     * able to write its document back after this delete ran. Queued behind it (requeue), the
+     * delete runs last.
+     */
+    public void addUnindexQueueEntry(String objectID, Class myClass, String indexName) {
+        if (indexName == null) return;
+        addQueueEntry(objectID, myClass, true, indexName);
+    }
+
+    private void addQueueEntry(String objectID, Class myClass, boolean unindex, String indexName) {
         if ((objectID == null) || (myClass == null)) return;
         // Atomic check-then-act so two concurrent requests for the same object schedule only one job.
         synchronized (queueLock) {
@@ -117,14 +141,14 @@ public class IndexingManager {
                 // than dropping it: the in-flight job may have loaded the object before the change
                 // behind this call was committed. Newer requests overwrite older ones on purpose --
                 // the newest describes the object's final state. finishIndexingJob() runs it.
-                requeue.put(objectID, new Requeued(myClass, unindex));
+                requeue.put(objectID, new Requeued(myClass, unindex, indexName));
                 return;
             }
             indexingQueue.add(objectID);
         }
         // IMPORTANT - no persistent objects can be referenced inside the job; we carry only the
         // (id, class) and re-fetch by id on each attempt.
-        scheduleIndexingJob(objectID, myClass, unindex, 1, 0L);
+        scheduleIndexingJob(objectID, myClass, unindex, indexName, 1, 0L);
     }
 
     /*
@@ -146,7 +170,7 @@ public class IndexingManager {
                 return;
             }
         }
-        scheduleIndexingJob(objectID, again.myClass, again.unindex, 1, 0L);
+        scheduleIndexingJob(objectID, again.myClass, again.unindex, again.indexName, 1, 0L);
     }
 
     // GH-1514: queue deep reindex for each MarkedIndividual identified by id,
@@ -188,8 +212,8 @@ public class IndexingManager {
     // queue entry is either handed to a running/scheduled job or removed if scheduling is rejected
     // (e.g. executor shutdown), so an id can never be orphaned in the queue.
     private void scheduleIndexingJob(final String objectID, final Class myClass, final boolean unindex,
-        final int attempt, long delaySeconds) {
-        final Runnable rn = new IndexingJob(objectID, myClass, unindex, attempt);
+        final String indexName, final int attempt, long delaySeconds) {
+        final Runnable rn = new IndexingJob(objectID, myClass, unindex, indexName, attempt);
 
         try {
             executor.schedule(rn, delaySeconds, TimeUnit.SECONDS);
@@ -221,6 +245,13 @@ public class IndexingManager {
     // Overridable seam (package-private) -- see IndexingJobWiringTest.
     IndexingWork newIndexingWork(String objectID) {
         return new ShepherdIndexingWork(objectID);
+    }
+
+    // How a document delete (addUnindexQueueEntry) reaches the index. No Shepherd: there is
+    // nothing to load. Overridable seam (package-private) so tests never need OpenSearch.
+    void deleteDocument(String indexName, String objectID)
+    throws Exception {
+        new OpenSearch().delete(indexName, objectID);
     }
 
     /*
@@ -292,16 +323,25 @@ public class IndexingManager {
         final String objectID;
         final Class myClass;
         final boolean unindex;
+        // non-null only for a document delete (addUnindexQueueEntry): the object is gone, so the
+        // job deletes by (indexName, objectID) and never loads it
+        final String indexName;
         final int attempt;
 
-        IndexingJob(String objectID, Class myClass, boolean unindex, int attempt) {
+        IndexingJob(String objectID, Class myClass, boolean unindex, String indexName,
+            int attempt) {
             this.objectID = objectID;
             this.myClass = myClass;
             this.unindex = unindex;
+            this.indexName = indexName;
             this.attempt = attempt;
         }
 
         public void run() {
+            if (unindex && (indexName != null)) {
+                runDocumentDelete();
+                return;
+            }
             IndexingWork work = null;
             try {
                 work = newIndexingWork(objectID);
@@ -333,11 +373,35 @@ public class IndexingManager {
                 if (work != null) work.close();
             }
         }
+
+        /*
+         * Delete the document of an object whose row is gone. One attempt, no retry: a failure here
+         * leaves a document whose id has no row, and that is exactly what the background
+         * reconciler's needRemoval pass (Base.opensearchSyncIndex) deletes -- it removes every
+         * indexed id missing from the database, without the version condition that limits its
+         * recovery of stale documents. So unlike a failed index, a failed delete is always
+         * recovered on the next sweep; retrying here would only stretch an OpenSearch outage
+         * across more attempts.
+         */
+        private void runDocumentDelete() {
+            try {
+                deleteDocument(indexName, objectID);
+            } catch (Exception e) {
+                System.out.println("IndexingManager: WARNING - unindex failed for " + objectID +
+                    " in index " + indexName + "; dropping. Background reconciler removes " +
+                    "documents whose row is gone. " + e);
+                e.printStackTrace();
+            } finally {
+                finishIndexingJob(objectID);
+            }
+        }
     }
 
     // Handles the "row not visible" case. For the index path this is the commit-visibility race, so we
     // retry with backoff (leaving the id in the queue to dedup concurrent events). For the unindex path a
     // missing row means the object is already gone and there is nothing to deep-unindex, so we give up.
+    // (That load-first unindex cannot remove the document of a deleted row; deletes go through
+    // addUnindexQueueEntry, which never loads and so never gets here.)
     // Package-private so tests can drive the retry and give-up paths without a datastore.
     void handleObjectNotFound(final String objectID, final Class myClass, final boolean unindex,
         final int attempt) {
@@ -346,7 +410,7 @@ public class IndexingManager {
             System.out.println("IndexingManager: object " + objectID + " not yet visible (attempt " +
                 attempt + "/" + MAX_INDEXING_ATTEMPTS + "); likely an uncommitted transaction, retrying in " +
                 delay + "s");
-            scheduleIndexingJob(objectID, myClass, unindex, attempt + 1, delay);
+            scheduleIndexingJob(objectID, myClass, unindex, null, attempt + 1, delay);
             // NOTE: id intentionally stays in indexingQueue across retries.
         } else {
             System.out.println("IndexingManager: object " + objectID + " still not found after " + attempt +
@@ -399,6 +463,12 @@ public class IndexingManager {
     // (DataNucleus leaves the transaction ACTIVE after a NucleusUserException, and the park must
     // stay live with it), not close.
     //
+    // Deletes take the same route (addPendingUnindex). postDelete also fires on flush, so an
+    // immediate unindex would remove the document of a row that a later rollback keeps. The
+    // difference is what can be carried: a deleted instance cannot be read, so the request carries
+    // (id, class, index name) captured by the listener while the instance was still readable, and
+    // on commit it becomes a document delete that never loads the object (addUnindexQueueEntry).
+    //
     // Locking: bucket state is guarded by the bucket's own monitor and nothing else. We never hold
     // a lock of ours while calling into a PersistenceManager, and the PM's user-object map is a
     // plain HashMap -- concurrent use of one PM from two threads is unsupported here as everywhere.
@@ -443,16 +513,26 @@ public class IndexingManager {
         // the javax.jdo.identity.* object JDOHelper.getObjectId() returns -- evicting with the
         // latter silently misses. May be null (transient object, or capture failed).
         final Object dnObjectId;
+        // Set only on a delete's unindex request (addPendingUnindex): the index the document lives
+        // in, captured before the delete. Its drain becomes a document delete that never loads the
+        // object. Null for everything else.
+        final String indexName;
 
         PendingEntry(String objectID, Class myClass, boolean unindex, Object dnObjectId) {
+            this(objectID, myClass, unindex, dnObjectId, null);
+        }
+
+        PendingEntry(String objectID, Class myClass, boolean unindex, Object dnObjectId,
+            String indexName) {
             this.objectID = objectID;
             this.myClass = myClass;
             this.unindex = unindex;
             this.dnObjectId = dnObjectId;
+            this.indexName = indexName;
         }
 
-        // identity of the REQUEST, so repeated parks of the same request collapse. dnObjectId is
-        // derived from objectID and is deliberately excluded.
+        // identity of the REQUEST, so repeated parks of the same request collapse. dnObjectId and
+        // indexName are derived from objectID and myClass and are deliberately excluded.
         @Override public boolean equals(Object other) {
             if (this == other) return true;
             if (!(other instanceof PendingEntry)) return false;
@@ -487,6 +567,15 @@ public class IndexingManager {
 
         synchronized ParkResult park(PendingEntry pe) {
             if (outcome == null) {
+                if (pe.indexName != null) {
+                    // A delete supersedes whatever this transaction parked for the same object
+                    // before it (typically a postStore from an earlier flush). Once the delete
+                    // commits there is no row: an index request would only burn its not-found
+                    // retries, and the delete would wait in requeue behind them. Removing the
+                    // equal entry also lets the delete's index name replace a load-first unindex.
+                    entries.remove(new PendingEntry(pe.objectID, pe.myClass, false, null));
+                    entries.remove(pe);
+                }
                 entries.add(pe);
                 return ParkResult.PARKED;
             }
@@ -596,19 +685,48 @@ public class IndexingManager {
         String objectID = base.getId();
         if (objectID == null) return;
         Class myClass = base.getClass();
-        PendingBucket bucket = null;
-        try {
-            if ((pm != null) && !pm.isClosed() && pm.currentTransaction().isActive())
-                bucket = bucketOf(pm);
-        } catch (Exception ex) {
-            bucket = null;
-        }
+        PendingBucket bucket = activeBucketOf(pm);
         if (bucket == null) {
-            enqueueNow(objectID, myClass, unindex);
+            enqueueNow(objectID, myClass, unindex, null);
             return;
         }
         PendingEntry pe = new PendingEntry(objectID, myClass, unindex, dataNucleusIdentity(base));
-        if (bucket.park(pe) == ParkResult.ENQUEUE_NOW) enqueueNow(objectID, myClass, unindex);
+        if (bucket.park(pe) == ParkResult.ENQUEUE_NOW) enqueueNow(objectID, myClass, unindex, null);
+    }
+
+    /**
+     * Park the unindex of a DELETED object until the deleting transaction completes: on commit its
+     * document is deleted by (indexName, objectID) without loading the object; on rollback the
+     * request is dropped and the document stays, matching the row that stays.
+     *
+     * Takes no instance on purpose. By the time WildbookLifecycleListener.postDelete() runs, the
+     * instance is deleted and any field read throws (JDOUserException: Cannot read fields from a
+     * deleted object), so the caller passes what it captured in preDelete. No DataNucleus identity
+     * is captured either: the level-2 eviction at drain exists so an index job does not read a
+     * stale cached copy, and a document delete reads nothing.
+     *
+     * Falls back to an immediate enqueue exactly where addPendingEntry() does.
+     */
+    public static void addPendingUnindex(PersistenceManager pm, String objectID, Class myClass,
+        String indexName) {
+        if ((objectID == null) || (myClass == null) || (indexName == null)) return;
+        PendingBucket bucket = activeBucketOf(pm);
+        if (bucket == null) {
+            enqueueNow(objectID, myClass, true, indexName);
+            return;
+        }
+        PendingEntry pe = new PendingEntry(objectID, myClass, true, null, indexName);
+        if (bucket.park(pe) == ParkResult.ENQUEUE_NOW)
+            enqueueNow(objectID, myClass, true, indexName);
+    }
+
+    // The park of a PM whose transaction is active, or null when a request cannot be deferred.
+    private static PendingBucket activeBucketOf(PersistenceManager pm) {
+        try {
+            if ((pm != null) && !pm.isClosed() && pm.currentTransaction().isActive())
+                return bucketOf(pm);
+        } catch (Exception ex) {}
+        return null;
     }
 
     // The DataNucleus internal identity -- the key the level-2 cache actually uses.
@@ -668,7 +786,7 @@ public class IndexingManager {
                 }
             }
             try {
-                enqueueNow(pe.objectID, pe.myClass, pe.unindex);
+                enqueueNow(pe.objectID, pe.myClass, pe.unindex, pe.indexName);
             } catch (Exception ex) {
                 System.out.println("IndexingManager: post-commit enqueue failed for " + pe.objectID +
                     "; background reconciler is the backstop. " + ex);
@@ -683,7 +801,9 @@ public class IndexingManager {
         drainCaptured(capturePendingEntries(pm, how), pmf);
     }
 
-    private static void enqueueNow(String objectID, Class myClass, boolean unindex) {
+    // indexName is non-null only for a delete's unindex, which becomes a document delete
+    private static void enqueueNow(String objectID, Class myClass, boolean unindex,
+        String indexName) {
         IndexingManager im = IndexingManagerFactory.getIndexingManager();
 
         if (im == null) {
@@ -691,7 +811,11 @@ public class IndexingManager {
                 objectID + " (background reconciler is the backstop)");
             return;
         }
-        im.addIndexingQueueEntry(objectID, myClass, unindex);
+        if (unindex && (indexName != null)) {
+            im.addUnindexQueueEntry(objectID, myClass, indexName);
+        } else {
+            im.addIndexingQueueEntry(objectID, myClass, unindex);
+        }
     }
 
 }

@@ -89,6 +89,56 @@ describe("ReportEncounterStore", () => {
     );
   });
 
+  test.each([
+    ["2024-03", "2024-03"],
+    ["2024", "2024"],
+  ])(
+    "submits partial date %p at its own precision",
+    async (typed, expected) => {
+      axios.post.mockResolvedValue({ status: 200, data: {} });
+
+      store.setImageSectionFileNames("image1.jpg", "add");
+      store.setSpeciesSectionValue("Tiger");
+      store.setDateTimeSectionValue(typed);
+      store.setLocationId("123-location");
+
+      await store.submitReport();
+
+      expect(store.dateTimeSection.error).toBe(false);
+      expect(axios.post).toHaveBeenCalledWith(
+        "/api/v3/encounters",
+        expect.objectContaining({ dateTime: expected }),
+      );
+    },
+  );
+
+  describe("future check for partial dates", () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+      // 2026-11-15 12:00 in the browser's local zone
+      jest.setSystemTime(new Date(2026, 10, 15, 12, 0));
+      store.setImageRequired(false);
+      store.setLocationId("123-location");
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    test.each([
+      ["2026", true],
+      ["2026-11", true],
+      ["2026-10", true],
+      ["2026-12", false],
+      ["2027", false],
+      ["2027-01", false],
+    ])("%p valid=%p", (value, valid) => {
+      store.setDateTimeSectionValue(value);
+      expect(store.validateFields()).toBe(valid);
+      expect(store.dateTimeSection.error).toBe(!valid);
+    });
+  });
+
   test("should handle submission failure", async () => {
     axios.post.mockRejectedValue({
       response: { data: { errors: "Submission failed" } },
@@ -142,6 +192,85 @@ describe("ReportEncounterStore", () => {
     store.setSubmitterEmail("submitter@example.com");
     store.setPhotographerEmail("photographer@example.com");
     expect(store.validateEmails()).toBe(true);
+  });
+
+  describe("prefillFollowUpContacts", () => {
+    const user = {
+      displayName: "Alex Doe",
+      email: "alex@example.com",
+    };
+
+    test("populates all empty submitter and photographer fields", () => {
+      store.prefillFollowUpContacts(user);
+
+      expect(store.followUpSection.submitter).toEqual({
+        name: user.displayName,
+        email: user.email,
+        emailError: false,
+      });
+      expect(store.followUpSection.photographer).toEqual({
+        name: user.displayName,
+        email: user.email,
+        emailError: false,
+      });
+    });
+
+    test("preserves existing submitter values", () => {
+      store.setSubmitterName("Saved Submitter");
+      store.setSubmitterEmail("saved-submitter@example.com");
+
+      store.prefillFollowUpContacts(user);
+
+      expect(store.followUpSection.submitter.name).toBe("Saved Submitter");
+      expect(store.followUpSection.submitter.email).toBe(
+        "saved-submitter@example.com",
+      );
+      expect(store.followUpSection.photographer.name).toBe(user.displayName);
+      expect(store.followUpSection.photographer.email).toBe(user.email);
+    });
+
+    test("preserves existing photographer values", () => {
+      store.setPhotographerName("Saved Photographer");
+      store.setPhotographerEmail("saved-photographer@example.com");
+
+      store.prefillFollowUpContacts(user);
+
+      expect(store.followUpSection.photographer.name).toBe(
+        "Saved Photographer",
+      );
+      expect(store.followUpSection.photographer.email).toBe(
+        "saved-photographer@example.com",
+      );
+      expect(store.followUpSection.submitter.name).toBe(user.displayName);
+      expect(store.followUpSection.submitter.email).toBe(user.email);
+    });
+
+    test.each([
+      ["display name", { displayName: user.displayName }, user.displayName, ""],
+      ["email", { email: user.email }, "", user.email],
+    ])("only fills the available %s", (_, availableUser, name, email) => {
+      store.prefillFollowUpContacts(availableUser);
+
+      expect(store.followUpSection.submitter.name).toBe(name);
+      expect(store.followUpSection.submitter.email).toBe(email);
+      expect(store.followUpSection.photographer.name).toBe(name);
+      expect(store.followUpSection.photographer.email).toBe(email);
+    });
+
+    test("does nothing when the user is missing", () => {
+      store.prefillFollowUpContacts();
+
+      expect(store.followUpSection.submitter).toEqual({
+        name: "",
+        email: "",
+        emailError: false,
+      });
+      expect(store.followUpSection.photographer).toEqual({
+        name: "",
+        email: "",
+        emailError: false,
+      });
+    });
   });
 
   test("should correctly update and remove additional emails", () => {

@@ -1,9 +1,10 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import { BrowserRouter } from "react-router-dom";
+import LocaleContext from "../../IntlProvider";
 import UnAuthenticatedSwitch from "../../UnAuthenticatedSwitch";
 
-jest.mock("../../components/UnAuthenticatedAppHeader", () => () => {
+jest.mock("../../components/UnAuthenticatedAppHeader", () => {
   const mockComponent = () => (
     <div data-testid="unauth-header">UnAuthenticatedAppHeader</div>
   );
@@ -51,26 +52,36 @@ jest.mock("../../pages/ReportsAndManagamentPages/ReportConfirm", () => {
 });
 
 describe("UnAuthenticatedSwitch", () => {
+  beforeEach(() => window.history.replaceState({}, "", "/"));
+
   const renderComponent = (props) => {
     return render(
       <BrowserRouter>
-        <UnAuthenticatedSwitch {...props} />
+        <LocaleContext.Provider value={{ locale: "en" }}>
+          <UnAuthenticatedSwitch {...props} />
+        </LocaleContext.Provider>
       </BrowserRouter>,
     );
   };
 
   test("renders header, main content, and footer", async () => {
     renderComponent({ showAlert: false, setShowAlert: jest.fn() });
-    expect(await screen.getByTestId("footer")).toBeInTheDocument();
+    expect(await screen.findByText("Login Page")).toBeInTheDocument();
+    expect(screen.getByTestId("unauth-header")).toBeInTheDocument();
+    expect(screen.getByTestId("footer")).toBeInTheDocument();
   });
 
   test("renders the login page by default", async () => {
     renderComponent({ showAlert: false, setShowAlert: jest.fn() });
-    expect(await screen.getByText("Login Page")).toBeInTheDocument();
+    expect(await screen.findByText("Login Page")).toBeInTheDocument();
   });
 
-  test("renders the citation page when navigating to /citation", async () => {
-    window.history.pushState({}, "", "/citation");
+  test("opens Citing Wildbook from the public Policies and Data link", async () => {
+    window.history.pushState(
+      {},
+      "",
+      "/policies-and-data?section=citing_wildbook",
+    );
     renderComponent({ showAlert: false, setShowAlert: jest.fn() });
     expect(await screen.findByText("Citation Page")).toBeInTheDocument();
   });

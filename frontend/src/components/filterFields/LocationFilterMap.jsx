@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import Map from "../Map";
-import { FormGroup, FormLabel, FormControl } from "react-bootstrap";
+import { Form, FormGroup, FormLabel, FormControl } from "react-bootstrap";
 import Description from "../Form/Description";
 import FormGroupMultiSelect from "../Form/FormGroupMultiSelect";
 import _ from "lodash-es";
 import { observer } from "mobx-react-lite";
 import ContainerWithSpinner from "../ContainerWithSpinner";
+import {
+  NO_LOCATION_ID_QUERY,
+  isNoLocationIdFilter,
+} from "./noLocationIdFilter";
 
 const LocationFilterMap = observer(({ data, store }) => {
   const [bounds, setBounds] = useState(null);
@@ -163,6 +167,26 @@ const LocationFilterMap = observer(({ data, store }) => {
           loading={store.siteSettingsLoading}
         />
       </ContainerWithSpinner>
+      <Form.Check
+        className="mt-2"
+        type="checkbox"
+        id="no-location-id-checkbox"
+        label={<FormattedMessage id="FILTER_NO_LOCATION_ID" />}
+        checked={store.formFilters.some(isNoLocationIdFilter)}
+        onChange={(e) => {
+          // Shares its filter ID with the select above, so each replaces the other.
+          if (e.target.checked) {
+            store.addFilter(
+              "locationId",
+              "filter",
+              NO_LOCATION_ID_QUERY,
+              "No Location ID",
+            );
+          } else {
+            store.removeFilter("locationId");
+          }
+        }}
+      />
     </div>
   );
 });

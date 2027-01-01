@@ -108,13 +108,15 @@
 				# ===== REST =====
 				/rest/** = authcBasicWildbook,roles[researcher]
 				#/xxxapi/** = authcBasicWildbook,roles[rest-readonly]
-				/LightRest/** = authcBasicWildbook,roles[researcher]
+				/LightRest/** = authc, roles[admin]
 
 				# ===== v3 API Security =====
 				/api/v3/auth/token = anon
 				# service key management: the servlet checks a fresh Basic credential itself
 				/api/v3/organizations/*/service-keys = anon
 				/api/v3/organizations/*/service-keys/* = anon
+				/api/v3/organizations = authc
+				/api/v3/organizations/*/** = authc
 				/api/v3/service-keys/** = anon
 				/api/v3/submissions = submissionAuth
 				/api/v3/submissions/** = submissionAuth
@@ -122,6 +124,7 @@
 				/api/v3/bulk-import = authc
 				/api/v3/bulk-import/** = authc
 
+				/api/v3/mobile-packs = authc, roles[admin]
 				/api/v3/bulk-export = authc, roles[researcher]
 				/api/v3/bulk-export/** = authc, roles[researcher]
 				/api/v3/match-inspection/** = authc
@@ -131,6 +134,11 @@
 				/api/v3/media/resolve = tokenAuthSearch
 				/api/v3/agent-skill = anon
 				/api/v3/agent-skill/** = anon
+				# every other v3 endpoint does its own checks; this must stay above the /api/** rule
+				/api/v3/** = anon
+
+				# ===== Legacy REST API =====
+				/api/** = authcBasicWildbook, roles[researcher]
 
 
 				# ===== Appadmin =====
@@ -236,7 +244,6 @@
 				/EncounterSetCountry = authc, roles[researcher]
 				/EncounterSetTissueSample = authc, roles[researcher]
 				/EncounterSetSubmitterID = authc, roles[researcher]
-				/EncounterSetTapirLinkExposure = authc, roles[researcher]
 				/EncounterRemoveTissueSample = authc, roles[researcher]
 				/EncounterRemoveImage = authc, roles[researcher]
 				/EncounterSetGenusSpecies = authc, roles[researcher]
@@ -284,6 +291,17 @@
 				/EncounterAddSpotFile = authc, roles[identifier]
 				/EncounterRemoveSpots = authc, roles[researcher]
 				/GrothMatch = authc, roles[researcher]
+				/encounters/scanEndApplet.jsp = authc, roles[researcher]
+				/encounters/i3sScanEndApplet.jsp = authc, roles[researcher]
+				# legacy grid scan endpoints (every mapped alias): scans now run in-server via GrothMatch
+				/ScanWorkItemResultsHandler2 = authc, roles[admin]
+				/scanWorkItemResultsHandler2 = authc, roles[admin]
+				/ScanResultsServlet = authc, roles[admin]
+				/WriteOutScanTask = authc, roles[admin]
+				/GridHeartbeatReceiver = authc, roles[admin]
+				/gridHeartbeatReceiver = authc, roles[admin]
+				/ScanAppletSupport = authc, roles[admin]
+				/scanAppletSupport = authc, roles[admin]
 
 				# ===== Occurrence Management =====
 				/OccurrenceCreate = authc, roles[researcher]
@@ -392,7 +410,6 @@
 
 				# ===== Mass Operations =====
 				#/MassSetInformOthers = authc, roles[admin]
-				/MassExposeGBIF = authc, roles[admin]
 				/MassSetLocationCodeFromLocationString = authc, roles[admin]
 				/MassSwapLocationCode = authc, roles[admin]
 
@@ -616,6 +633,15 @@
 	</servlet-mapping>
 
 	<servlet>
+		<servlet-name>MobilePackExport</servlet-name>
+		<servlet-class>org.ecocean.api.MobilePackExport</servlet-class>
+	</servlet>
+	<servlet-mapping>
+		<servlet-name>MobilePackExport</servlet-name>
+		<url-pattern>/api/v3/mobile-packs</url-pattern>
+	</servlet-mapping>
+
+	<servlet>
 		<servlet-name>BulkExport</servlet-name>
 		<servlet-class>org.ecocean.api.EncounterExport</servlet-class>
 	</servlet>
@@ -680,15 +706,6 @@
 	<servlet-mapping>
 		<servlet-name>ProjectIA</servlet-name>
 		<url-pattern>/ProjectIA</url-pattern>
-	</servlet-mapping>
-
-	<servlet>
-		<servlet-name>TranslationsGet</servlet-name>
-		<servlet-class>org.ecocean.servlet.TranslationsGet</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>TranslationsGet</servlet-name>
-		<url-pattern>/TranslationsGet</url-pattern>
 	</servlet-mapping>
 
 	<servlet>
@@ -1131,14 +1148,6 @@
 	<servlet-mapping>
 		<servlet-name>EncounterRemoveTissueSample</servlet-name>
 		<url-pattern>/EncounterRemoveTissueSample</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetTapirLinkExposure</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetTapirLinkExposure</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetTapirLinkExposure</servlet-name>
-		<url-pattern>/EncounterSetTapirLinkExposure</url-pattern>
 	</servlet-mapping>
 	<servlet>
 		<servlet-name>EncounterSetLocation</servlet-name>
@@ -1866,14 +1875,6 @@
 	<servlet-mapping>
 		<servlet-name>MassSwapLocationCode</servlet-name>
 		<url-pattern>/MassSwapLocationCode</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>MassExposeGBIF</servlet-name>
-		<servlet-class>org.ecocean.servlet.MassExposeGBIF</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>MassExposeGBIF</servlet-name>
-		<url-pattern>/MassExposeGBIF</url-pattern>
 	</servlet-mapping>
 
 	<servlet>

@@ -59,4 +59,11 @@ describe("BulkImportInstructionsModal (without changing the component)", () => {
       screen.getByText("BULK_IMPORT_INSTRUCTIONS_BOXES"),
     ).toBeInTheDocument();
   });
+
+  it("explains grouping photo rows with a group key", () => {
+    render(<BulkImportInstructionsModal store={store} />);
+    expect(
+      screen.getByText("BULK_IMPORT_INSTRUCTIONS_GROUPKEY"),
+    ).toBeInTheDocument();
+  });
 });

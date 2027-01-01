@@ -947,9 +947,9 @@ public class IBEISIA {
             // below turns into success=false. The identify request is built from the pruned
             // target list this returns. qanns is passed unfiltered on purpose.
             JSONObject registration = new JSONObject();
+            results.put("sendAnnotationsAsNeeded", registration);
             boolean hadTargets = (tanns != null) && !tanns.isEmpty();
             tanns = sendAnnotationsAsNeeded(qanns, tanns, myShepherd, registration);
-            results.put("sendAnnotationsAsNeeded", registration);
             if (hadTargets && tanns.isEmpty()) {
                 // Use the common failure/logging path so this attempt remains observable.
                 throw new IllegalStateException(
@@ -3785,8 +3785,10 @@ public class IBEISIA {
      * runs for the rest, so WBIA can never mint a new uuid for them. A pending QUERY that
      * cannot be registered fails the job (IOException -> beginIdentifyAnnotations returns
      * success=false -> SEND_FAILED + bounded requeue); a pending TARGET that cannot be
-     * registered is dropped from the returned target list. Returns the pruned targets (null
-     * stays null). {@code report} (nullable) receives forcedRegistered / droppedTargets / legacy.
+     * registered is dropped from the returned target list. Legacy annotations that still cannot
+     * be sent after the image send (issue #1713) are treated the same way: a query fails the job,
+     * a target is dropped. Returns the pruned targets (null stays null). {@code report}
+     * (nullable) receives forcedRegistered / droppedTargets / legacy.
      */
     public static ArrayList<Annotation> sendAnnotationsAsNeeded(ArrayList<Annotation> qanns,
         ArrayList<Annotation> tanns, Shepherd myShepherd, JSONObject report)
@@ -3853,7 +3855,34 @@ public class IBEISIA {
         }
         report.put("forcedRegistered", forced);
         report.put("droppedTargets", dropped);
-        report.put("legacy", sendAnnotationsAsNeeded(legacy, myShepherd));   // today's flow, unchanged
+        Set<Annotation> unsendable = new HashSet<Annotation>();
+        JSONObject legacyRtn = sendLegacyAnnotationsAsNeeded(legacy, myShepherd, unsendable);
+        report.put("legacy", legacyRtn);
+        if ((legacyRtn != null) && !legacyRtn.isNull("sendAnnotMAException")) {
+            throw new IOException("legacy WBIA registration failed: " +
+                legacyRtn.optString("sendAnnotMAException"));
+        }
+        if (unsendable.isEmpty()) return keptTargets;
+        if (qanns != null) {
+            for (Annotation q : qanns) {
+                if (unsendable.contains(q))
+                    throw new IOException("query annotation " + q.getId() +
+                            " could not be registered with WBIA: " + unsendableReason(q));
+            }
+        }
+        if (keptTargets != null) {
+            ArrayList<Annotation> sendableTargets = new ArrayList<Annotation>();
+            for (Annotation t : keptTargets) {
+                if (!unsendable.contains(t)) {
+                    sendableTargets.add(t);
+                    continue;
+                }
+                System.out.println("WARNING: IBEISIA.sendAnnotationsAsNeeded() dropping target " +
+                    t.getId() + " from this job: " + unsendableReason(t));
+                dropped.put(t.getId());
+            }
+            keptTargets = sendableTargets;
+        }
         return keptTargets;
     }
 
@@ -3888,8 +3917,25 @@ public class IBEISIA {
         return null;
     }
 
+    static String unsendableReason(Annotation ann) {
+        MediaAsset ma = ann.getMediaAsset();
+
+        if (ma == null) return "missing media asset";
+        return "media asset " + ma.getId() + " has no acmId after the image send";
+    }
+
     public static JSONObject sendAnnotationsAsNeeded(ArrayList<Annotation> anns,
         Shepherd myShepherd) {
+        return sendLegacyAnnotationsAsNeeded(anns, myShepherd, new HashSet<Annotation>());
+    }
+
+    /**
+     * The non-forced send. Annotations WBIA does not have, and which cannot be sent because they
+     * have no media asset or its acmId is still missing after the image send, are added to
+     * {@code unsendable} (issue #1713).
+     */
+    static JSONObject sendLegacyAnnotationsAsNeeded(ArrayList<Annotation> anns,
+        Shepherd myShepherd, Set<Annotation> unsendable) {
         long tt = System.currentTimeMillis();
 
         Util.mark("sendAnnotationsAsNeeded -in- ", tt);
@@ -3910,7 +3956,10 @@ public class IBEISIA {
         for (Annotation ann : anns) {
             if (iaAnnotIds.contains(ann.getAcmId())) continue;
             MediaAsset ma = ann.getMediaAsset();
-            if (ma == null) continue; // snh #bad
+            if (ma == null) { // snh #bad
+                unsendable.add(ann);
+                continue;
+            }
             annsToSend.add(ann);
             // get iaImageIds only if we need it
             if (iaImageIds == null) iaImageIds = new HashSet(plugin.iaImageIds());
@@ -3926,6 +3975,11 @@ public class IBEISIA {
             if (!Util.collectionIsEmptyOrNull(masToSend))
                 rtn.put("sendMediaAssets", plugin.sendMediaAssets(masToSend, false));
             Util.mark("sendAnnotationsAsNeeded 4 ", tt);
+            // only now: the image send is what assigns a missing acmId
+            for (Annotation ann : annsToSend) {
+                if (!Util.stringExists(ann.getMediaAsset().getAcmId())) unsendable.add(ann);
+            }
+            annsToSend.removeAll(unsendable);
             if (!Util.collectionIsEmptyOrNull(annsToSend))
                 rtn.put("sendAnnotations", plugin.sendAnnotations(annsToSend, false, myShepherd));
         } catch (Exception ex) {

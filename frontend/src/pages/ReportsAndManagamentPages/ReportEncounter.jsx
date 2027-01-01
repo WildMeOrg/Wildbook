@@ -16,17 +16,18 @@ import { useNavigate } from "react-router-dom";
 import { useSiteSettings } from "../../SiteSettingsContext";
 import {
   formatReportDateTime,
-  parseReportDateTime,
+  toReportDateTimeValue,
 } from "./reportDateTime";
 import "./recaptcha.css";
 
-const ReportEncounter = observer(() => {
+const ReportEncounter = observer(({ currentUser }) => {
   const themeColor = useContext(ThemeColorContext);
   const { isLoggedIn } = useContext(AuthContext);
   const Navigate = useNavigate();
   const { data } = useSiteSettings();
   const procaptchaSiteKey = data?.procaptchaSiteKey;
   const store = useLocalObservable(() => new ReportEncounterStore());
+  const contactsPrefilled = useRef(false);
   const [missingField, setMissingField] = useState(false);
   const [loading, setLoading] = useState(false);
   const isHuman = data?.isHuman;
@@ -76,7 +77,7 @@ const ReportEncounter = observer(() => {
       });
     localStorage.getItem("datetime") &&
       store.setDateTimeSectionValue(
-        parseReportDateTime(localStorage.getItem("datetime")),
+        toReportDateTimeValue(localStorage.getItem("datetime")),
       );
     localStorage.getItem("exifDateTime") &&
       store.setExifDateTime(localStorage.getItem("exifDateTime"));
@@ -102,6 +103,14 @@ const ReportEncounter = observer(() => {
     localStorage.removeItem("lon");
     localStorage.removeItem("submissionId");
   }, []);
+
+  // Apply defaults after restoring the draft and only once per report.
+  useEffect(() => {
+    if (!isLoggedIn || contactsPrefilled.current) return;
+    if (!currentUser?.displayName && !currentUser?.email) return;
+    store.prefillFollowUpContacts(currentUser);
+    contactsPrefilled.current = true;
+  }, [currentUser, isLoggedIn, store]);
 
   const handleSubmit = async () => {
     if (loading) return;
