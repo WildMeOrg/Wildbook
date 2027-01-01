@@ -75,6 +75,60 @@ class SearchApiChildIndexTest {
     private static final JSONObject EMPTY_HITS =
         new JSONObject("{\"hits\":{\"total\":{\"value\":0},\"hits\":[]}}");
 
+    @Test void busyVectorSearchNeverReadsSettingsOrStoresQuery() throws Exception {
+        when(request.getMethod()).thenReturn("POST");
+        when(request.getPathInfo()).thenReturn("/annotation");
+        su.when(() -> ServletUtilities.jsonFromHttpServletRequest(any()))
+            .thenReturn(new JSONObject("{query:{bool:{must:[{nested:{query:{knn:{}}}}]}}}"));
+        User user = mockUser("u1", false);
+        int held = 0;
+        try (MockedConstruction<Shepherd> sh = shepherdReturning(user, false);
+            MockedConstruction<OpenSearch> os = mockConstruction(OpenSearch.class)) {
+            while (TokenVectorLimit.acquire()) held++;
+            new SearchApi().doPost(request, response);
+            verify(response).setStatus(429);
+            verify(response).setHeader("Retry-After", "2");
+            assertTrue(os.constructed().isEmpty());
+            verify(sh.constructed().get(0), never()).commitDBTransactionWithStatus();
+            verify(sh.constructed().get(0)).rollbackAndClose();
+        } finally {
+            while (held-- > 0) TokenVectorLimit.release();
+        }
+    }
+
+    @Test void releasesVectorSlotBeforeWritingToAClient() throws Exception {
+        when(request.getMethod()).thenReturn("POST");
+        when(request.getPathInfo()).thenReturn("/annotation");
+        su.when(() -> ServletUtilities.jsonFromHttpServletRequest(any()))
+            .thenReturn(new JSONObject("{query:{knn:{}}}"));
+        int held = 0;
+        User user = mockUser("u1", false);
+        try (MockedConstruction<Shepherd> sh = shepherdReturning(user, false);
+            MockedConstruction<OpenSearch> os = mockConstruction(OpenSearch.class, (m, c) ->
+                when(m.querySearch(anyString(), any(), anyInt(), anyInt())).thenReturn(EMPTY_HITS))) {
+            while (TokenVectorLimit.acquire()) held++;
+            assertTrue(held > 0);
+            TokenVectorLimit.release();
+            held--;
+            when(response.getWriter()).thenAnswer(inv -> {
+                assertTrue(TokenVectorLimit.acquire(), "search slot retained by the response writer");
+                TokenVectorLimit.release();
+                return new PrintWriter(out);
+            });
+            new SearchApi().doPost(request, response);
+            verify(response).setStatus(200);
+            verify(os.constructed().get(0)).querySearch(anyString(), any(), anyInt(), anyInt());
+        } finally {
+            while (held-- > 0) TokenVectorLimit.release();
+        }
+    }
+
+    @Test void opaqueAndScriptedScoresAlsoUseTheVectorLimit() {
+        assertTrue(TokenVectorLimit.requiresPermit(new JSONObject("{query:{wrapper:{}}}")));
+        assertTrue(TokenVectorLimit.requiresPermit(new JSONObject("{query:{script_score:{}}}")));
+        assertFalse(TokenVectorLimit.requiresPermit(new JSONObject("{query:{term:{id:'knn'}}}")));
+    }
+
     /** True if the query has a bool.filter whose acl should-clause carries a term on the given field. */
     private static boolean filterShouldHasTerm(JSONObject q, String field) {
         JSONArray filter = q.getJSONObject("query").getJSONObject("bool").getJSONArray("filter");

@@ -71,4 +71,34 @@ class AnnotationDateIndexTest {
         assertFalse(out.has("encounterDateMillis"), "no encounter date -> field omitted");
         assertEquals("enc-2", out.getString("encounterId"));
     }
+
+    @Test void serializer_includes_exact_match_fields_for_scoped_similarity() throws Exception {
+        Shepherd sh = mock(Shepherd.class);
+        Encounter enc = mock(Encounter.class);
+        when(enc.getId()).thenReturn("enc");
+        when(enc.getTaxonomyString()).thenReturn("Fish");
+        when(enc.getLocationID()).thenReturn("reef");
+        Project project = mock(Project.class);
+        when(project.getId()).thenReturn("project");
+        when(enc.getProjects(sh)).thenReturn(Collections.singletonList(project));
+        Annotation ann = annotationWithEncounter(sh, enc);
+        ann.setViewpoint("left");
+        ann.setMatchAgainst(true);
+        float[] v = new float[1536];
+        v[0] = 1;
+        Embedding embedding = new Embedding(ann, "miewid", "v1", new org.json.JSONArray(v));
+        JSONObject out = serialize(ann, sh);
+        assertEquals("enc", out.getString("encounterId"));
+        assertEquals("Fish", out.getString("encounterTaxonomy"));
+        assertEquals("reef", out.getString("encounterLocationId"));
+        assertEquals("project", out.getJSONArray("encounterProjectIds").getString(0));
+        assertEquals("left", out.getString("viewpoint"));
+        assertTrue(out.getBoolean("matchAgainst"));
+        JSONObject indexed = out.getJSONArray("embeddings").getJSONObject(0);
+        assertEquals(embedding.getId(), indexed.getString("id"));
+        assertEquals(embedding.getCreated(), indexed.getLong("created"));
+        assertEquals("miewid", indexed.getString("method"));
+        assertEquals("v1", indexed.getString("methodVersion"));
+        assertEquals(1536, indexed.getJSONArray("vector_1536").length());
+    }
 }

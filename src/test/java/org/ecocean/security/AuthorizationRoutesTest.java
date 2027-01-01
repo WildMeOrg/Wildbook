@@ -71,6 +71,7 @@ class AuthorizationRoutesTest {
         assertEquals("submissionAuth", firstRule(routes, "/api/v3/submissions/1"));
         assertEquals("tokenAuthSearch", firstRule(routes, "/api/v3/search/encounter"));
         assertEquals("tokenAuthSearch", firstRule(routes, "/api/v3/media/resolve"));
+        assertEquals("tokenAuthSearch", firstRule(routes, "/api/v3/similarity"));
         assertEquals("authc, roles[researcher]", firstRule(routes, "/api/v3/bulk-export/1"));
         assertEquals("authc", firstRule(routes, "/api/v3/match-inspection/1"));
         assertEquals("authc", firstRule(routes, "/api/v3/organizations"));

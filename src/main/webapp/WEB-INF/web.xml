@@ -132,6 +132,7 @@
 				# No Bearer => falls through to SearchApi (which self-401s if no session). Filter handles auth.
 				/api/v3/search/** = tokenAuthSearch
 				/api/v3/media/resolve = tokenAuthSearch
+				/api/v3/similarity = tokenAuthSearch
 				/api/v3/agent-skill = anon
 				/api/v3/agent-skill/** = anon
 				# every other v3 endpoint does its own checks; this must stay above the /api/** rule
@@ -620,6 +621,15 @@
 	<servlet-mapping>
 		<servlet-name>MediaResolveApi</servlet-name>
 		<url-pattern>/api/v3/media/resolve</url-pattern>
+	</servlet-mapping>
+
+	<servlet>
+		<servlet-name>SimilarityApi</servlet-name>
+		<servlet-class>org.ecocean.api.SimilarityApi</servlet-class>
+	</servlet>
+	<servlet-mapping>
+		<servlet-name>SimilarityApi</servlet-name>
+		<url-pattern>/api/v3/similarity</url-pattern>
 	</servlet-mapping>
 
 	<servlet>

@@ -52,6 +52,11 @@ tags:
 
 components:
   securitySchemes:
+    dataReadBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Wildbook data:read token.
     submissionBearer:
       type: http
       scheme: bearer
@@ -68,6 +73,12 @@ components:
       description: Session cookie obtained via login endpoint
 
   responses:
+    TokenVectorSearchBusy:
+      description: Concurrent token vector search limit reached
+      headers:
+        Retry-After:
+          schema: {type: integer}
+          description: Seconds to wait before retrying
     Unauthorized:
       description: Authentication required or invalid session
       content:
@@ -1803,6 +1814,77 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /api/v3/similarity:
+    post:
+      tags: [Search]
+      summary: Find scored matches for a visible annotation
+      operationId: annotationSimilarity
+      security:
+        - dataReadBearer: []
+      description: |
+        Exact search of up to 2,000 visible matching candidates in the annotation index.
+        Candidates must have matchAgainst enabled, belong to a different encounter and
+        match the seed's taxonomy, viewpoint, method, version and vector length.
+        Optional location, project and ID filters narrow the candidates together.
+        Location IDs match exactly, excluding descendants. For repeated extractions of
+        the selected model, the newest seed and best score per candidate are used.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [annotationId]
+              properties:
+                annotationId: {type: string, minLength: 1, maxLength: 256}
+                method: {type: string, minLength: 1, maxLength: 256}
+                methodVersion: {type: string, minLength: 1, maxLength: 256}
+                locationId: {type: string, minLength: 1, maxLength: 256}
+                projectId: {type: string, minLength: 1, maxLength: 256}
+                candidateIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 2000
+                  items: {type: string, minLength: 1, maxLength: 256}
+                k: {type: integer, minimum: 1, maximum: 100, default: 20}
+      responses:
+        '200':
+          description: Closest eligible matches by descending cosine similarity, then ID
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [annotationId, method, methodVersion, candidateCount, neighbors]
+                properties:
+                  annotationId: {type: string}
+                  method: {type: string}
+                  methodVersion: {type: string}
+                  candidateCount: {type: integer, minimum: 0, maximum: 2000}
+                  neighbors:
+                    type: array
+                    maxItems: 100
+                    items:
+                      type: object
+                      required: [id, cosineSimilarity]
+                      properties:
+                        id: {type: string}
+                        cosineSimilarity: {type: number, minimum: -1, maximum: 1}
+        '400':
+          description: Invalid JSON or options
+        '401':
+          description: A valid data read token is required
+        '404':
+          description: The annotation is unavailable to this caller
+        '413':
+          description: The body exceeds 128 KiB
+        '422':
+          description: Narrow the candidate scope or select one usable versioned seed embedding with known encounter, taxonomy and viewpoint
+        '429':
+          $ref: '#/components/responses/TokenVectorSearchBusy'
+        '503':
+          description: The lookup could not complete
+
   /api/v3/search/{indexName}:
     post:
       tags:
@@ -1810,10 +1892,12 @@ paths:
       summary: Search index
       description: |
         Execute a search query against the specified index.
-        Note: annotation index requires admin privileges.
+        Browser sessions need admin privileges for annotation search. Data read tokens
+        can search encounter, annotation and individual within the account's permissions.
       operationId: searchIndex
       security:
         - cookieAuth: []
+        - dataReadBearer: []
       parameters:
         - name: indexName
           in: path
@@ -1871,7 +1955,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Forbidden (admin required for annotation index)
+          description: Index unavailable to this token or session
           content:
             application/json:
               schema:
@@ -1891,6 +1975,8 @@ paths:
                     type: string
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
+        '429':
+          $ref: '#/components/responses/TokenVectorSearchBusy'
         '500':
           description: Query execution failed
           content:
@@ -1914,6 +2000,7 @@ paths:
       operationId: executeStoredSearch
       security:
         - cookieAuth: []
+        - dataReadBearer: []
       parameters:
         - name: searchQueryId
           in: path
@@ -1958,6 +2045,8 @@ paths:
                 $ref: '#/components/schemas/SearchResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TokenVectorSearchBusy'
         '404':
           description: Invalid searchQueryId
           content:
