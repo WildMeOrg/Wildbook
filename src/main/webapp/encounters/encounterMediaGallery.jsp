@@ -39,6 +39,10 @@ java.util.*" %>
   %>
 
 <%
+// set by the page that includes this one
+String queryString=(String)request.getAttribute("queryString");
+if(queryString==null) return;
+
 String context="context0";
 context=ServletUtilities.getContext(request);
 Shepherd imageShepherd = new Shepherd(context);
@@ -65,7 +69,6 @@ if(request.getParameter("encounterNumber")!=null){
 }
 
 //String encNum = request.getParameter("encounterNumber");
-String queryString=request.getParameter("queryString");
 Query query=imageShepherd.getPM().newQuery(queryString);
 
 //set ordering
