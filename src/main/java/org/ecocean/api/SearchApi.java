@@ -39,9 +39,10 @@ public class SearchApi extends ApiBase {
         myShepherd.setAction("api.SearchApi.POST");
         myShepherd.beginDBTransaction();
 
+        JSONObject res = new JSONObject();
+        boolean vectorPermit = false;
         try {
         User currentUser = myShepherd.getUser(request);
-        JSONObject res = new JSONObject();
         String authzHeader = request.getHeader("Authorization");
         // case-insensitive scheme match (matches the filter); avoids fall-through on "bearer ..."
         boolean bearerPresent = (authzHeader != null)
@@ -142,6 +143,15 @@ public class SearchApi extends ApiBase {
                         response.setStatus(400);
                         res.put("error", aggError);
                     } else {
+                    // Direct and replayed kNN share the similarity budget. Reject before
+                    // OpenSearch settings reads and, especially, the durable queryStore write.
+                    if (tokenAuth && "annotation".equals(indexName) && TokenVectorLimit.requiresPermit(query)) {
+                        vectorPermit = TokenVectorLimit.acquire();
+                        if (!vectorPermit) {
+                            TokenVectorLimit.busy(response);
+                            return;
+                        }
+                    }
                     query = OpenSearch.querySanitize(query, currentUser, myShepherd);
                     // Non-admin token individual search may only QUERY/SORT identity fields.
                     // Fail-closed: if we cannot prove the query touches only allowlisted fields,
@@ -212,9 +222,16 @@ public class SearchApi extends ApiBase {
                         + " tokenAuth=" + tokenAuth);
 
                     try {
-                        if (deletePit) os.deletePit(indexName);
-                        JSONObject queryRes = os.queryPit(indexName, query, numFrom, pageSize, sort,
-                            sortOrder);
+                        JSONObject queryRes;
+                        if (vectorPermit) {
+                            // One fresh page, without closing a UI search's shared snapshot.
+                            if (sort != null) query.put("sort", new JSONArray().put(new JSONObject()
+                                .put(sort, "desc".equals(sortOrder) ? "desc" : "asc")));
+                            queryRes = os.querySearch(indexName, query, numFrom, pageSize);
+                        } else {
+                            if (deletePit) os.deletePit(indexName);
+                            queryRes = os.queryPit(indexName, query, numFrom, pageSize, sort, sortOrder);
+                        }
                         JSONObject outerHits = queryRes.optJSONObject("hits");
                         if (outerHits == null) throw new IOException("could not find (outer) hits");
                         JSONArray hits = outerHits.optJSONArray("hits");
@@ -262,12 +279,14 @@ public class SearchApi extends ApiBase {
                 }
             }
         }
+        } finally {
+            if (vectorPermit) TokenVectorLimit.release();
+            myShepherd.rollbackAndClose();
+        }
+        // A slow reader must not retain a search slot or a database transaction.
         response.setHeader("Content-Type", "application/json");
         response.setCharacterEncoding("UTF-8");
         response.getWriter().write(res.toString());
         response.getWriter().close();
-        } finally {
-            myShepherd.rollbackAndClose();
-        }
     }
 }
