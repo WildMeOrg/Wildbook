@@ -213,7 +213,6 @@
 				/IndividualSetNickName = authc, roles[researcher]
 				/IndividualSetName = authc, roles[researcher]
 				/IndividualSetAlternateID = authc, roles[researcher]
-				/IndividualRemoveEncounter = authc, roles[researcher]
 				/IndividualAddEncounter = authc, roles[researcher]
 				/IndividualAddFile = authc, roles[researcher]
 				/IndividualRemoveDataFile = authc, roles[researcher]
@@ -235,7 +234,6 @@
 
 				# ===== Encounter Management =====
 				/EncounterSetAlternateID = authc, roles[researcher]
-				/EncounterSetState = authc, roles[researcher]
 				/EncounterSetScarring = authc, roles[researcher]
 				/EncounterSetGPS = authc, roles[researcher]
 				/EncounterSetVerbatimEventDate = authc, roles[researcher]
@@ -245,7 +243,6 @@
 				/EncounterSetSubmitterID = authc, roles[researcher]
 				/EncounterSetTapirLinkExposure = authc, roles[researcher]
 				/EncounterRemoveTissueSample = authc, roles[researcher]
-				/EncounterRemoveImage = authc, roles[researcher]
 				/EncounterSetGenusSpecies = authc, roles[researcher]
 				#/EncounterSetInformOthers = authc, roles[researcher]
 				/EncounterResetDate = authc, roles[researcher]
@@ -981,14 +978,6 @@
 		<url-pattern>/IndividualAddComment</url-pattern>
 	</servlet-mapping>
 	<servlet>
-		<servlet-name>IndividualRemoveEncounter</servlet-name>
-		<servlet-class>org.ecocean.servlet.IndividualRemoveEncounter</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>IndividualRemoveEncounter</servlet-name>
-		<url-pattern>/IndividualRemoveEncounter</url-pattern>
-	</servlet-mapping>
-	<servlet>
 		<servlet-name>IndividualAddEncounter</servlet-name>
 		<servlet-class>org.ecocean.servlet.IndividualAddEncounter</servlet-class>
 	</servlet>
@@ -1166,14 +1155,6 @@
 		<url-pattern>/EncounterSetLocationID</url-pattern>
 	</servlet-mapping>
 	<servlet>
-		<servlet-name>EncounterRemoveImage</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterRemoveImage</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterRemoveImage</servlet-name>
-		<url-pattern>/EncounterRemoveImage</url-pattern>
-	</servlet-mapping>
-	<servlet>
 		<servlet-name>EncounterSetSex</servlet-name>
 		<servlet-class>org.ecocean.servlet.EncounterSetSex</servlet-class>
 	</servlet>
@@ -1220,14 +1201,6 @@
 	<servlet-mapping>
 		<servlet-name>EncounterSetScarring</servlet-name>
 		<url-pattern>/EncounterSetScarring</url-pattern>
-	</servlet-mapping>
-	<servlet>
-		<servlet-name>EncounterSetState</servlet-name>
-		<servlet-class>org.ecocean.servlet.EncounterSetState</servlet-class>
-	</servlet>
-	<servlet-mapping>
-		<servlet-name>EncounterSetState</servlet-name>
-		<url-pattern>/EncounterSetState</url-pattern>
 	</servlet-mapping>
 	<servlet>
 		<servlet-name>EncounterRemoveSpots</servlet-name>
