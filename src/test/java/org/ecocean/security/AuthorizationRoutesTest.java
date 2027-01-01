@@ -43,4 +43,48 @@ class AuthorizationRoutesTest {
         assertEquals("authc", firstRule(routes, "/ProjectDelete"));
         assertEquals("authc, roles[admin]", firstRule(routes, "/UserDelete"));
     }
+
+    @Test void legacyGridScanRoutesAreAdminOnly() throws Exception {
+        Ini.Section routes = routes();
+        for (String path : new String[] {"/ScanWorkItemResultsHandler2", "/scanWorkItemResultsHandler2",
+                "/ScanResultsServlet", "/WriteOutScanTask", "/GridHeartbeatReceiver",
+                "/gridHeartbeatReceiver", "/ScanAppletSupport", "/scanAppletSupport"}) {
+            assertEquals("authc, roles[admin]", firstRule(routes, path), path);
+        }
+    }
+
+    @Test void legacyRestRoutesRequireARole() throws Exception {
+        Ini.Section routes = routes();
+        for (String path : new String[] {"/api", "/api/jdoql", "/api/org.ecocean.Encounter/1"}) {
+            assertEquals("authcBasicWildbook, roles[researcher]", firstRule(routes, path), path);
+        }
+        assertEquals("authc, roles[admin]", firstRule(routes, "/LightRest/jdoql"));
+    }
+
+    @Test void v3RoutesAreNotCaughtByTheLegacyApiRule() throws Exception {
+        Ini.Section routes = routes();
+        for (String path : new String[] {"/api/v3/login", "/api/v3/site-settings",
+                "/api/v3/encounters/1", "/api/v3/user/1"}) {
+            assertEquals("anon", firstRule(routes, path), path);
+        }
+        assertEquals("authc", firstRule(routes, "/api/v3/bulk-import/1"));
+        assertEquals("submissionAuth", firstRule(routes, "/api/v3/submissions/1"));
+        assertEquals("tokenAuthSearch", firstRule(routes, "/api/v3/search/encounter"));
+        assertEquals("tokenAuthSearch", firstRule(routes, "/api/v3/media/resolve"));
+        assertEquals("authc, roles[researcher]", firstRule(routes, "/api/v3/bulk-export/1"));
+        assertEquals("authc", firstRule(routes, "/api/v3/match-inspection/1"));
+        assertEquals("authc", firstRule(routes, "/api/v3/organizations"));
+        assertEquals("authc", firstRule(routes, "/api/v3/organizations/1"));
+        assertEquals("anon", firstRule(routes, "/api/v3/organizations/1/service-keys/2"));
+        assertEquals("authcBasicWildbook, roles[admin]",
+            firstRule(routes, "/api/v3/can-user-access"));
+    }
+
+    @Test void scanResultPagesRequireResearcher() throws Exception {
+        Ini.Section routes = routes();
+        for (String path : new String[] {"/encounters/scanEndApplet.jsp",
+                "/encounters/i3sScanEndApplet.jsp"}) {
+            assertEquals("authc, roles[researcher]", firstRule(routes, path), path);
+        }
+    }
 }

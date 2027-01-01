@@ -132,6 +132,7 @@ class BulkImporterBoxedRowsTest {
             ft.when(() -> FeatureType.load(eq("org.ecocean.boundingBox"), any(Shepherd.class))).thenReturn(new FeatureType("org.ecocean.boundingBox"));
             media.when(() -> MediaAsset.updateStandardChildrenBackground(anyString(), any(List.class), any(Runnable.class)))
                 .thenAnswer(inv -> { ((Runnable)inv.getArgument(2)).run(); return null; });
+            util.when(() -> org.ecocean.api.bulk.BulkImportUtil.encounterIdsInUse(org.mockito.ArgumentMatchers.anyCollection(), org.mockito.ArgumentMatchers.any())).thenReturn(new java.util.HashSet<String>()); // the encounter IDs are new
             util.when(() -> BulkImportUtil.bulkOpensearchIndex(any(List.class)))
                 .thenAnswer(inv -> { indexed.add(new ArrayList<Base>(inv.getArgument(0))); return null; });
             Shepherd sh = new Shepherd("context0");

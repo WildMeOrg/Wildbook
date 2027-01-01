@@ -105,6 +105,7 @@ describe("CollaborationMessages Component", () => {
     await waitFor(() => {
       expect(global.fetch).toHaveBeenCalledWith(
         "/Collaborate?json=1&username=john_doe&approve=approve&actionForExisting=approve&collabId=123 :",
+        { method: "POST" },
       );
       expect(mockGetAllNotifications).toHaveBeenCalled();
       expect(mockSetModalOpen).toHaveBeenCalledWith(false);
@@ -144,6 +145,7 @@ describe("CollaborationMessages Component", () => {
     await waitFor(() => {
       expect(global.fetch).toHaveBeenCalledWith(
         "/Collaborate?json=1&username=john_doe&approve=approve&actionForExisting=approve&collabId=123 :",
+        { method: "POST" },
       );
     });
   });
