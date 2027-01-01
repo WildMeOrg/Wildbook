@@ -13,6 +13,7 @@ import javax.servlet.ServletException;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.util.List;
 
 // handles operations to sharks. possible operations include, create new, add encounter, remove encounter from
 public class IndividualSetName extends HttpServlet {
@@ -132,6 +133,12 @@ public class IndividualSetName extends HttpServlet {
                     return;
                 } else if (changeValueOnly) {
                     mark.getNames().removeValuesByKey(newKey, oldValue);
+                    // label changed as well: do not leave the old name behind
+                    List<String> oldValues = mark.getNames().getValuesByKey(oldKey);
+                    if (!MultiValue.isDefault(oldKey) && (oldValues != null) &&
+                        oldValues.contains(oldValue)) {
+                        removeOldName(mark.getNames(), oldKey, oldValue);
+                    }
                     mark.addName(newKey, newValue);
                     mark.refreshNamesCache();
                     myShepherd.updateDBTransaction();
@@ -141,7 +148,11 @@ public class IndividualSetName extends HttpServlet {
                         "\" on Marked Individual " + indID + ".</p>");
                     return;
                 } else if (changeKeyOnly) {
-                    mark.getNames().removeKey(oldKey);
+                    if (MultiValue.isDefault(oldKey)) {
+                        mark.getNames().removeKey(oldKey);
+                    } else {
+                        removeOldName(mark.getNames(), oldKey, oldValue);
+                    }
                     mark.addName(newKey, newValue);
                     mark.refreshNamesCache();
                     myShepherd.updateDBTransaction();
@@ -185,5 +196,16 @@ public class IndividualSetName extends HttpServlet {
         }
         out.close();
         myShepherd.closeDBTransaction();
+    }
+
+    // the page only shows one value per label, so keep any others
+    private static void removeOldName(MultiValue names, String key, String value) {
+        List<String> values = names.getValuesByKey(key);
+
+        if ((values != null) && (values.size() > 1)) {
+            names.removeValuesByKey(key, value);
+        } else {
+            names.removeKey(key);
+        }
     }
 }
