@@ -58,9 +58,11 @@ String cacheName="relationshipJson";
 //inject individualID stuff here as all this stuff is SLOW
 String individualIDClauseRel="";
 String individualIDClauseSocUnit="";
+Map<String,Object> queryParams=new HashMap<String,Object>();
 if(request.getParameter("individualID")!=null){
-	individualIDClauseRel=" && (markedIndividualName1 =='"+request.getParameter("individualID")+"' || markedIndividualName2 =='"+request.getParameter("individualID")+"' )";
-	individualIDClauseSocUnit=" WHERE members.contains(member) && member.mi.individualID=='"+request.getParameter("individualID")+"' VARIABLES org.ecocean.social.Membership member";
+	individualIDClauseRel=" && (markedIndividualName1 == :individualID || markedIndividualName2 == :individualID )";
+	individualIDClauseSocUnit=" WHERE members.contains(member) && member.mi.individualID == :individualID VARIABLES org.ecocean.social.Membership member";
+	queryParams.put("individualID", request.getParameter("individualID"));
 	cacheName = cacheName+"_"+request.getParameter("individualID");
 }
 
@@ -103,7 +105,7 @@ try {
 		
 		myShepherd.beginDBTransaction();
 	
-		Collection result = (Collection)query.execute();
+		Collection result = (Collection)query.executeWithMap(queryParams);
 		ArrayList<Relationship> rels=new ArrayList<Relationship>(result);
 		System.out.println("relationshipJSON.jsp query 1 complete");
 		
@@ -117,7 +119,7 @@ try {
 		query2=myShepherd.getPM().newQuery(filter2);
 	
 	
-		Collection result2 = (Collection)query2.execute();
+		Collection result2 = (Collection)query2.executeWithMap(queryParams);
 		ArrayList<SocialUnit> rels2=new ArrayList<SocialUnit>(result2);
 		//System.out.println("relationshipJSON.jsp query 2 complete");
 	        
