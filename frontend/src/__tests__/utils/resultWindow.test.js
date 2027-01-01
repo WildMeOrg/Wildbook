@@ -16,10 +16,8 @@ describe("pageCount", () => {
     expect(pageCount(147080, 10000, 30)).toBe(333);
   });
 
-  it("keeps the partial last page for result sets inside the window", () => {
+  it("keeps a partial last page when the full request fits", () => {
     expect(pageCount(45, 10000, 20)).toBe(3);
-    // exactly at the window: ceil is safe because from+size never exceeds it
-    expect(pageCount(10000, 10000, 30)).toBe(334);
   });
 
   it("respects a per-index window larger than the default", () => {
@@ -37,6 +35,37 @@ describe("pageCount", () => {
     expect(pageCount(100, 10000, 0)).toBe(0);
     expect(pageCount(100, 10000, undefined)).toBe(0);
   });
+});
+
+describe("pagination at the result window boundary", () => {
+  it.each([
+    // total, window, page size, reachable pages, reachable items
+    [9989, 10000, 30, 333, 9989],
+    [9990, 10000, 30, 333, 9990],
+    [9991, 10000, 30, 333, 9990],
+    [10000, 10000, 30, 333, 9990],
+    [10000, 10000, 20, 500, 10000],
+    [19, 19, 20, 0, 0],
+  ])(
+    "for %i hits with window %i and page size %i, offers %i pages and %i items",
+    (total, limit, size, pages, items) => {
+      expect(pageCount(total, limit, size)).toBe(pages);
+      expect(browsableItemCount(total, limit, size)).toBe(items);
+    },
+  );
+
+  it.each([10, 20, 30, 40, 50])(
+    "keeps the last request within a custom window at %i per page",
+    (size) => {
+      const limit = 12004;
+      for (const total of [limit - 1, limit, limit + 1]) {
+        const pages = pageCount(total, limit, size);
+        expect(pages * size).toBeLessThanOrEqual(limit);
+        expect((pages + 1) * size).toBeGreaterThan(limit);
+        expect(browsableItemCount(total, limit, size)).toBe(12000);
+      }
+    },
+  );
 });
 
 describe("browsableItemCount", () => {

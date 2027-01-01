@@ -53,10 +53,15 @@ const MyDataTable = observer(
     const [data, setData] = useState([]);
     // OpenSearch cannot serve hits past index.max_result_window - offer only pages
     // that are actually fetchable, even when the total hit count is larger
-    const browsableItems = browsableItemCount(totalItems, maxResultWindow, perPage);
+    const browsableItems = browsableItemCount(
+      totalItems,
+      maxResultWindow,
+      perPage,
+    );
     const browsablePageCount = pageCount(totalItems, maxResultWindow, perPage);
     const [filterText, setFilterText] = useState("");
     const [goToPage, setGoToPage] = useState("");
+    const goToPageId = React.useId();
     const perPageOptions = [10, 20, 30, 40, 50];
     const intl = useIntl();
 
@@ -260,7 +265,7 @@ const MyDataTable = observer(
     const handleGoToPageSubmit = () => {
       const pageNumber = Number(goToPage) - 1;
       if (
-        !isNaN(pageNumber) &&
+        Number.isInteger(pageNumber) &&
         pageNumber >= 0 &&
         pageNumber < browsablePageCount
       ) {
@@ -685,35 +690,36 @@ const MyDataTable = observer(
                   </Form.Control>
                 </InputGroup>
                 {browsablePageCount > 0 && (
-                <ReactPaginate
-                  previousLabel={"<"}
-                  nextLabel={">"}
-                  breakLabel={"..."}
-                  breakClassName={"page-item"}
-                  breakLinkClassName={"page-link"}
-                  pageCount={browsablePageCount}
-                  marginPagesDisplayed={2}
-                  pageRangeDisplayed={2}
-                  onPageChange={handlePageChange}
-                  containerClassName={"pagination"}
-                  pageClassName={"page-item"}
-                  pageLinkClassName={"page-link"}
-                  previousClassName={"page-item"}
-                  previousLinkClassName={"page-link"}
-                  nextClassName={"page-item"}
-                  nextLinkClassName={"page-link"}
-                  activeClassName={"active-page"}
-                  forcePage={Math.min(page, browsablePageCount - 1)}
-                />
+                  <ReactPaginate
+                    previousLabel={"<"}
+                    nextLabel={">"}
+                    breakLabel={"..."}
+                    breakClassName={"page-item"}
+                    breakLinkClassName={"page-link"}
+                    pageCount={browsablePageCount}
+                    marginPagesDisplayed={2}
+                    pageRangeDisplayed={2}
+                    onPageChange={handlePageChange}
+                    containerClassName={"pagination"}
+                    pageClassName={"page-item"}
+                    pageLinkClassName={"page-link"}
+                    previousClassName={"page-item"}
+                    previousLinkClassName={"page-link"}
+                    nextClassName={"page-item"}
+                    nextLinkClassName={"page-link"}
+                    activeClassName={"active-page"}
+                    forcePage={Math.min(page, browsablePageCount - 1)}
+                  />
                 )}
                 <InputGroup
                   className="ms-3"
                   style={{ width: "180px", whiteSpace: "nowrap" }}
                 >
-                  <InputGroup.Text>
+                  <InputGroup.Text as="label" htmlFor={goToPageId}>
                     <FormattedMessage id="GO_TO" defaultMessage={"Go to"} />
                   </InputGroup.Text>
                   <Form.Control
+                    id={goToPageId}
                     type="text"
                     value={goToPage}
                     onChange={handleGoToPageChange}

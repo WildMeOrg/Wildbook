@@ -14,19 +14,19 @@ export function pageCount(totalItems, maxResultWindow, perPage) {
   const total = totalItems || 0;
   const windowLimit = effectiveWindow(maxResultWindow);
 
-  // inside the window a partial last page is fine (from + size stays <= window)
-  if (total <= windowLimit) return Math.ceil(total / perPage);
-  // capped: only FULL pages fit - a ceil'd last page would straddle the window
-  // (e.g. window 10000 at 30/page: from=9990&size=30 = 10020 is refused)
-  return Math.floor(windowLimit / perPage);
+  // Even a partial last page requests perPage hits. Its full from + size
+  // must fit in the window, regardless of how many hits exist.
+  return Math.min(
+    Math.ceil(total / perPage),
+    Math.floor(windowLimit / perPage),
+  );
 }
 
 export function browsableItemCount(totalItems, maxResultWindow, perPage) {
   const total = totalItems || 0;
-  const windowLimit = effectiveWindow(maxResultWindow);
-
-  if (total <= windowLimit) return total;
+  if (!perPage || perPage < 1) {
+    return Math.min(total, effectiveWindow(maxResultWindow));
+  }
   const pages = pageCount(total, maxResultWindow, perPage);
-
-  return pages > 0 ? pages * perPage : Math.min(total, windowLimit);
+  return Math.min(total, pages * perPage);
 }
