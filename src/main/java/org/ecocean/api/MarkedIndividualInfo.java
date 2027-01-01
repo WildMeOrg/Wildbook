@@ -266,8 +266,15 @@ public class MarkedIndividualInfo extends ApiBase {
         r.put("markedIndividualName2", rel.getMarkedIndividualName2());
         r.put("markedIndividualRole1", rel.getMarkedIndividualRole1());
         r.put("markedIndividualRole2", rel.getMarkedIndividualRole2());
+        r.put("markedIndividual1DirectionalDescriptor",
+            rel.getMarkedIndividual1DirectionalDescriptor());
+        r.put("markedIndividual2DirectionalDescriptor",
+            rel.getMarkedIndividual2DirectionalDescriptor());
+        r.put("bidirectional", rel.getBidirectional());
         r.put("startTime", rel.getStartTime());
         r.put("endTime", rel.getEndTime());
+        r.put("startDate", relationshipDate(rel.getStartTime()));
+        r.put("endDate", relationshipDate(rel.getEndTime()));
 
         JSONObject p = new JSONObject();
         p.put("individualID", partner.getIndividualID());
@@ -278,6 +285,12 @@ public class MarkedIndividualInfo extends ApiBase {
         p.put("localHaplotypeReflection", partner.getHaplotype());
         r.put("partner", p);
         return r;
+    }
+
+    // yyyy-MM-dd in the server's time zone, which is how RelationshipCreate reads it back;
+    // null (left out of the row) when not set
+    private static String relationshipDate(long millis) {
+        return (millis == -1) ? null : new org.joda.time.LocalDate(millis).toString();
     }
 
     private boolean partnerCanView(MarkedIndividual partner, User user, Shepherd myShepherd,

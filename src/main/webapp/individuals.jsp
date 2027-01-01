@@ -1914,6 +1914,7 @@ if (sharky.getNames() != null) {
           });
 
           $("#closeRelationshipForm").click(function() {
+              relationshipFormUse++;
               $("#addRelationshipForm").hide();
           });
 
@@ -2285,8 +2286,6 @@ if (sharky.getNames() != null) {
                 var persistenceID = relationshipID + "[OID]org.ecocean.social.Relationship";
 
                 getRelationshipData(relationshipID);
-		$("#inputPersistenceID").val(relationshipID);
-		$("#individual1").val("<%=individualID%>");
               });
 
               $(document).on('click', '.deleteRelationshipBtn', function () {

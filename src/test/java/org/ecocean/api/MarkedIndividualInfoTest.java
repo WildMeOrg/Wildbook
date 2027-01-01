@@ -240,6 +240,12 @@ class MarkedIndividualInfoTest {
 
             org.ecocean.social.Relationship viewableRel = new org.ecocean.social.Relationship(
                 "mother-calf", relFocal, viewablePartner, "mother", "calf");
+            viewableRel.setMarkedIndividual1DirectionalDescriptor("mother of");
+            viewableRel.setMarkedIndividual2DirectionalDescriptor("calf of");
+            viewableRel.setBidirectional(false);
+            viewableRel.setRelatedSocialUnitName("unit-1");
+            // stored the way RelationshipCreate stores the form's date
+            viewableRel.setStartTime(new org.joda.time.DateTime("2020-02-03").getMillis());
             sh.getPM().makePersistent(viewableRel);
 
             // --- relationship test: hidden partner (owned by stranger, not viewable by focalOwner) ---
@@ -558,6 +564,18 @@ class MarkedIndividualInfoTest {
             assertNotNull(rel, "emitted _id must resolve the same Relationship the legacy "
                 + "edit/remove path resolves");
         } finally { s.rollbackAndClose(); }
+    }
+
+    @Test void relationshipRowHasTheEditFormFields() throws Exception {
+        JSONObject row = invoke(focalOwner, focalIndivWithViewableRel)
+            .getJSONArray("relationships").getJSONObject(0);
+        assertEquals("mother of", row.getString("markedIndividual1DirectionalDescriptor"));
+        assertEquals("calf of", row.getString("markedIndividual2DirectionalDescriptor"));
+        assertFalse(row.getBoolean("bidirectional"));
+        assertEquals("mother-calf", row.getString("type"));
+        assertEquals("unit-1", row.getString("relatedSocialUnitName"));
+        assertEquals("2020-02-03", row.getString("startDate"));
+        assertFalse(row.has("endDate"));
     }
 
     @Test void relationshipToNonViewablePartnerOmitted() throws Exception {

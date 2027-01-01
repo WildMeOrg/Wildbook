@@ -15,8 +15,6 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.List;
 
-import org.datanucleus.api.jdo.JDOPersistenceManager;
-import org.datanucleus.api.rest.RESTUtils;
 
 public class EncounterAddUser extends HttpServlet {
     public void init(ServletConfig config)
@@ -76,8 +74,7 @@ public class EncounterAddUser extends HttpServlet {
                         (new java.util.Date()).toString() + "</em><br>Added user " +
                         user.getUUID() + " of type " + type + ".</p>");
                     // return the User object added
-                    String responseJSON = RESTUtils.getJSONObjectFromPOJO(user,
-                        ((JDOPersistenceManager)myShepherd.getPM()).getExecutionContext()).toString();
+                    String responseJSON = user.infoJSONObject(myShepherd).toString();
                     myShepherd.commitDBTransaction();
                     response.setStatus(HttpServletResponse.SC_OK);
                     out.println(responseJSON);
@@ -88,8 +85,7 @@ public class EncounterAddUser extends HttpServlet {
                     changeMe.addComments("<p><em>" + request.getRemoteUser() + " on " +
                         (new java.util.Date()).toString() + "</em><br>Added user " +
                         user.getUUID() + " of type " + type + ".</p>");
-                    String responseJSON = RESTUtils.getJSONObjectFromPOJO(user,
-                        ((JDOPersistenceManager)myShepherd.getPM()).getExecutionContext()).toString();
+                    String responseJSON = user.infoJSONObject(myShepherd).toString();
 
                     myShepherd.commitDBTransaction();
                     response.setStatus(HttpServletResponse.SC_OK);
@@ -101,8 +97,7 @@ public class EncounterAddUser extends HttpServlet {
                     changeMe.addComments("<p><em>" + request.getRemoteUser() + " on " +
                         (new java.util.Date()).toString() + "</em><br>Added user " +
                         user.getUUID() + " of type " + type + ".</p>");
-                    String responseJSON = RESTUtils.getJSONObjectFromPOJO(user,
-                        ((JDOPersistenceManager)myShepherd.getPM()).getExecutionContext()).toString();
+                    String responseJSON = user.infoJSONObject(myShepherd).toString();
 
                     myShepherd.commitDBTransaction();
                     response.setStatus(HttpServletResponse.SC_OK);

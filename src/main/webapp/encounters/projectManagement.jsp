@@ -80,34 +80,6 @@ if(request.getQueryString()!=null){queryString=request.getQueryString();}
    </a></li>
 </ul>
 
-<script type="text/javascript">
-	var needIAStatus = false;
-<%
-	String encsJson = "false";
-  StringBuffer prettyPrint=new StringBuffer("");
-  Map<String,Object> paramMap = new HashMap<String, Object>();
-  String filter=EncounterQueryProcessor.queryStringBuilder(request, prettyPrint, paramMap);
-%>
-var searchResults = <%=encsJson%>;
-var jdoql = '<%= URLEncoder.encode(filter,StandardCharsets.UTF_8.toString()) %>';
-var howMany = 10;
-var start = 0;
-var results = [];
-var encs;
-$(document).ready( function() {
-	wildbook.init(function() {
-		encs = new wildbook.Collection.Encounters();
-		encs.fetch({
-			fetch: "searchResults",
-			noDecorate: true,
-			jdoql: jdoql,
-			success: function() {
-        searchResults = encs.models;
-      },
-		});
-	});
-});
-</script>
 <%
 try{
   String order ="catalogNumber ASC NULLS LAST";

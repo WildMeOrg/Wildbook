@@ -552,61 +552,60 @@ var goToWhaleURL = function(selectedWhale) {
     window.open(wildbookGlobals.baseUrl + "/individuals.jsp?number=" + selectedWhale, target);
 }
 
+// the individual whose relationships the page lists, set by getRelationshipTableData
+var relationshipsOf = null;
+
+// raised by Edit, Add and Close, so that an answer still on its way does not fill the form
+var relationshipFormUse = 0;
+
+// set a select, adding the stored value when it is not one of the configured choices
+var setSelectValue = function(selector, value) {
+    var $select = $(selector);
+    $select.val(value);
+    if (value && $select.val() !== value) {
+	$select.append($("<option>").text(value).val(value)).val(value);
+    }
+}
+
+// fill the edit form from the current data, so that saving does not bring back older values
 var getRelationshipData = function(relationshipID) {
-    d3.json(wildbookGlobals.baseUrl + "/api/org.ecocean.social.Relationship/" + relationshipID, function(error, json) {
-	if(error) {
-            console.log("error")
-	}
-	jsonData = json;
-	console.log("Relationship ID in getRelationshipData: " + relationshipID);
-	var type = jsonData.type;
-	var individual1 = jsonData.markedIndividualName1;
-	var individual2 = jsonData.markedIndividualName2;
-	var role1 = jsonData.markedIndividualRole1;
-	var role2 = jsonData.markedIndividualRole2;
-	var descriptor1 = jsonData.markedIndividual1DirectionalDescriptor;
-	var descriptor2 = jsonData.markedIndividual2DirectionalDescriptor
-	var socialUnit = jsonData.relatedSocialUnitName;
+    $("#addRelationshipForm").hide();
+    var use = ++relationshipFormUse;
+    d3.json(wildbookGlobals.baseUrl + "/api/v3/individuals/info/social-data?id=" + encodeURIComponent(relationshipsOf), function(error, json) {
+        if (use !== relationshipFormUse) return;
+        var rel = ((json && json.relationships) || []).filter(function(r) { return r._id == relationshipID; })[0];
+        if (error || !rel) {
+            console.log("could not load relationship " + relationshipID);
+            return;
+        }
 
-	var startTime;
-	var endTime;
-	
-	if (jsonData.startTime == "-1") {
-    	    startTime = null;;
-	} else {
-    	    startTime = new Date(jsonData.startTime);
-	}
-	if (jsonData.endTime == "-1") {
-    	    endTime = null;
-	} else {
-    	    endTime = new Date(jsonData.endTime);
-	}
+        $("#addRelationshipForm").show();
+        $("#setRelationship").show();
 
-	var bidirectional = jsonData.bidirectional;
-
-	$("#addRelationshipForm").show();
-	$("#setRelationship").show();
-
-	$("#individual1set").hide();
-	$("#individual1").show();
-	$("#individual1").val(individual1);
-	$('#role1').val(role1);
-	$("#descriptor1").val(descriptor1);
-	$("#individual2").val(individual2);
-	$("#role2").val(role2);
-	$("#descriptor2").val(descriptor2);
-	$("#socialUnit").val(socialUnit);
-	$("#startTime").val(startTime.toISOString().substr(0,10));
-	$("#endTime").val(endTime.toISOString().substr(0,10));
-	$("#bidirectional").val(bidirectional);
+        $("#inputPersistenceID").val(relationshipID);
+        setSelectValue("#type", rel.type);
+        $("#individual1set").hide();
+        $("#individual1").show();
+        $("#individual1").val(rel.markedIndividualName1);
+        setSelectValue("#role1", rel.markedIndividualRole1);
+        $("#descriptor1").val(rel.markedIndividual1DirectionalDescriptor);
+        $("#individual2").val(rel.markedIndividualName2);
+        setSelectValue("#role2", rel.markedIndividualRole2);
+        $("#descriptor2").val(rel.markedIndividual2DirectionalDescriptor);
+        $("#relatedCommunityName").val(rel.relatedSocialUnitName);
+        $("#startTime").val(rel.startDate || "");
+        $("#endTime").val(rel.endDate || "");
+        $("#bidirectional").val(rel.bidirectional == null ? "" : String(rel.bidirectional));
     });
 }
 
 var resetForm = function($form, markedIndividual) {
+    relationshipFormUse++;
     $("#addRelationshipForm").show();
 
     $form.show();
     $form.find('input:text, select').val('');
+    $("#inputPersistenceID").val(''); // a new relationship, not the one edited last
 
     $("#type option:selected").prop("selected", false);
     $("#type option:first").prop("selected", "selected");
@@ -622,6 +621,7 @@ var resetForm = function($form, markedIndividual) {
 }
 
 var getRelationshipTableData = function(individualID) {
+    relationshipsOf = individualID;
     d3.json(wildbookGlobals.baseUrl + "/api/v3/individuals/info/social-data?id=" + encodeURIComponent(individualID), function(error, json) {
         if (error) { console.log("error"); return; }
         var relationshipTableData = [];
