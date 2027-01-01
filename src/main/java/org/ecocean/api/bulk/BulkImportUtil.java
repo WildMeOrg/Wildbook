@@ -3,6 +3,7 @@ package org.ecocean.api.bulk;
 
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 import java.util.HashMap;
@@ -14,9 +15,11 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.Set;
+import javax.jdo.Query;
 import org.ecocean.api.ApiException;
 import org.ecocean.Base;
 import org.ecocean.CommonConfiguration;
+import org.ecocean.Encounter;
 import org.ecocean.IAJsonProperties;
 import org.ecocean.Taxonomy;
 import org.ecocean.OpenSearch;
@@ -422,6 +425,102 @@ public class BulkImportUtil {
             rtn.set(index, fn);
         }
         return rtn;
+    }
+
+    // the row fields that hold an encounter's ID
+    static final String[] ENCOUNTER_ID_FIELDS = { "Encounter.id", "Encounter.catalogNumber" };
+
+    /**
+     * Rejects, on its own cell, every supplied encounter ID that is already in the database, or
+     * that could not be looked up. Returns true when any was rejected.
+     */
+    public static boolean rejectEncounterIdsInUse(List<Map<String, Object> > validatedRows,
+        Shepherd myShepherd) {
+        Set<String> supplied = suppliedEncounterIds(validatedRows);
+        if (supplied.isEmpty()) return false;
+        Set<String> rejected = null;
+        String message = "Encounter ID unavailable";
+        try {
+            rejected = encounterIdsInUse(supplied, myShepherd);
+        } catch (Exception ex) {
+            System.out.println("[ERROR] rejectEncounterIdsInUse() lookup failed: " + ex);
+            rejected = supplied;
+            message = "Could not check whether this Encounter ID is available";
+        }
+        for (Map<String, Object> row : validatedRows) {
+            for (String field : ENCOUNTER_ID_FIELDS) {
+                String id = encounterIdIn(row, field);
+                if ((id != null) && rejected.contains(id))
+                    row.put(field, new BulkValidatorException(message,
+                        ApiException.ERROR_RETURN_CODE_INVALID,
+                        BulkValidatorException.TYPE_INVALID_VALUE, field));
+            }
+        }
+        return !rejected.isEmpty();
+    }
+
+    // the valid encounter IDs in the rows, lowercase
+    static Set<String> suppliedEncounterIds(List<Map<String, Object> > validatedRows) {
+        Set<String> supplied = new LinkedHashSet<String>();
+        for (Map<String, Object> row : validatedRows) {
+            for (String field : ENCOUNTER_ID_FIELDS) {
+                String id = encounterIdIn(row, field);
+                if (id != null) supplied.add(id);
+            }
+        }
+        return supplied;
+    }
+
+    private static String encounterIdIn(Map<String, Object> row, String field) {
+        Object cell = row.get(field);
+        if (!(cell instanceof BulkValidator)) return null;
+        String id = ((BulkValidator)cell).getValueString();
+        return (id == null) ? null : id.toLowerCase();
+    }
+
+    static final int ID_LOOKUP_CHUNK = 1000;
+
+    /**
+     * The given lowercase encounter IDs that already exist in the database, compared
+     * case-insensitively against the stored catalogNumber and returned lowercase. Queried in
+     * chunks of 1000. Throws when the database cannot be read (the caller reports it).
+     * The lookup runs in its own short-lived Shepherd and transaction for requestShepherd's
+     * context, so a failed query (on Postgres, one that aborts its transaction) cannot leave the
+     * request's transaction unusable; requestShepherd itself is never queried.
+     */
+    public static Set<String> encounterIdsInUse(Collection<String> lowercaseIds,
+        Shepherd requestShepherd)
+    throws Exception {
+        Shepherd idShepherd = new Shepherd(requestShepherd.getContext());
+        idShepherd.setAction("BulkImportUtil.encounterIdsInUse");
+        try {
+            idShepherd.beginDBTransaction();
+            return queryEncounterIdsInUse(lowercaseIds, idShepherd);
+        } finally {
+            idShepherd.rollbackAndClose();
+        }
+    }
+
+    // encounterIdsInUse's query, on the given Shepherd's open transaction
+    static Set<String> queryEncounterIdsInUse(Collection<String> lowercaseIds, Shepherd sh)
+    throws Exception {
+        Set<String> found = new HashSet<String>();
+        List<String> all = new ArrayList<String>(new LinkedHashSet<String>(lowercaseIds));
+        for (int i = 0; i < all.size(); i += ID_LOOKUP_CHUNK) {
+            List<String> chunk = new ArrayList<String>(all.subList(i,
+                Math.min(all.size(), i + ID_LOOKUP_CHUNK)));
+            Query query = sh.getPM().newQuery(Encounter.class);
+            try {
+                query.setFilter(":ids.contains(this.catalogNumber.toLowerCase())");
+                query.setResult("catalogNumber");
+                for (Object o : (Collection)query.execute(chunk)) {
+                    if (o != null) found.add(o.toString().toLowerCase());
+                }
+            } finally {
+                query.closeAll();
+            }
+        }
+        return found;
     }
 
     // possibly could be moved to OpenSearch or something, but lets test in bulk context first

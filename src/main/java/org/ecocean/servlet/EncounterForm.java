@@ -27,14 +27,12 @@ import org.apache.commons.fileupload.FileItem;
 import org.apache.commons.fileupload.servlet.ServletFileUpload;
 import org.ecocean.CommonConfiguration;
 import org.ecocean.Encounter;
-import org.ecocean.IndexingManager;
 import org.ecocean.ia.Task;
 import org.ecocean.identity.IBEISIA;
 import org.ecocean.IAJsonProperties;
 import org.ecocean.Keyword;
 import org.ecocean.media.*;
 import org.ecocean.MailThreadExecutorService;
-import org.ecocean.MarkedIndividual;
 import org.ecocean.Measurement;
 import org.ecocean.NotificationMailer;
 import org.ecocean.Occurrence;
@@ -55,7 +53,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import org.ecocean.Annotation;
-import org.ecocean.mmutil.FileUtilities;
 import org.ecocean.User;
 
 /**
@@ -82,6 +79,19 @@ public class EncounterForm extends HttpServlet {
             return "";
         }
         return formValues.get(key).toString();
+    }
+
+    // Accept mixed case from the form, but store the spelling used by v3 PATCH validation.
+    static String[] resolveTaxonomy(String submitted, Shepherd myShepherd) {
+        String[] gs = Util.parseGenusSpecies(submitted);
+
+        if (gs == null) return null;
+        for (String name : myShepherd.getAllTaxonomyNames()) {
+            String[] allowed = Util.parseGenusSpecies(name);
+            if (allowed != null && allowed[0].equalsIgnoreCase(gs[0]) &&
+                allowed[1].equalsIgnoreCase(gs[1])) return allowed;
+        }
+        return null;
     }
 
     private SatelliteTag getSatelliteTag(Map formValues) {
@@ -174,7 +184,6 @@ public class EncounterForm extends HttpServlet {
         List<String> filesOK = new ArrayList<String>();
         HashMap<String, String> filesBad = new HashMap<String, String>();
         List<FileItem> formFiles = new ArrayList<FileItem>();
-        List<File> socialFiles = new ArrayList<File>();
 
         // Calendar date = Calendar.getInstance();
         long maxSizeMB = CommonConfiguration.getMaxMediaSizeInMegabytes(context);
@@ -240,20 +249,6 @@ public class EncounterForm extends HttpServlet {
         } else {
             doneMessage = "Sorry this Servlet only handles file upload request";
             System.out.println("Not a multi-part form submission!");
-        }
-        if (formValues.get("social_files_id") != null) {
-            System.out.println("BBB: Social_files_id: " + formValues.get("social_files_id"));
-
-            File socDir = new File(ServletUtilities.dataDir(context,
-                rootDir) + "/social_files/" + formValues.get("social_files_id"));
-            for (File sf : socDir.listFiles()) {
-                socialFiles.add(sf);
-                System.out.println("BBB: Adding social file : " + sf.getName());
-
-                filesOK.add(sf.getName());
-            }
-            filesBad = new HashMap<String, String>();
-            fileSuccess = true;
         }
         session.setAttribute("filesOKMessage",
             (filesOK.isEmpty() ? "none" : Arrays.toString(filesOK.toArray())));
@@ -391,34 +386,20 @@ public class EncounterForm extends HttpServlet {
                 !formValues.get("guess").toString().equals("")) {
                 guess = formValues.get("guess").toString();
             }
-            // let's handle genus and species for taxonomy
-            String genus = null;
-            String specificEpithet = null;
-
-            try {
-                // now we have to break apart genus species
-                if (formValues.get("genusSpecies") != null) {
-                    // everything after the genus stays in the specific epithet, so a
-                    // trinomial keeps its subspecies (e.g. "Delphinus capensis tropicalis")
-                    String[] gs = Util.parseGenusSpecies(formValues.get(
-                        "genusSpecies").toString());
-                    if (gs != null) {
-                        genus = gs[0];
-                        specificEpithet = gs[1];
-                    }
-                    // handle malformed Genus Species formats
-                    else {
-                        throw new Exception(
-                                  "The format of the submitted genusSpecies parameter did not have two tokens delimited by a space (e.g., \"Rhincodon typus\"). The submitted value was: "
-                                  + formValues.get("genusSpecies"));
-                    }
+            String submittedTaxonomy = getVal(formValues, "genusSpecies");
+            String[] taxonomy = null;
+            if (!submittedTaxonomy.isEmpty()) {
+                try {
+                    taxonomy = resolveTaxonomy(submittedTaxonomy, myShepherd);
+                } catch (RuntimeException e) {
+                    LogManager.getLogger(EncounterForm.class).warn("Taxonomy lookup failed", e);
                 }
-            } catch (Exception le) {
-                le.printStackTrace();
+                // Keep the submission and warn on this request's confirmation page only.
+                if (taxonomy == null) request.setAttribute("taxonomyNotSaved", Boolean.TRUE);
             }
+            String genus = taxonomy == null ? null : taxonomy[0];
+            String specificEpithet = taxonomy == null ? null : taxonomy[1];
 
-            // i truly do not understand the point of the thrown exceptions above, as they are just caught and the encounter is allowed to be created!
-            // seems very wrong to me. so i am NOT going to do that for this check and let it crash the ui unceremoniously.
             if (Util.dateIsInFuture(year, month, day)) throw new IOException("date given is in the future");
 
             System.out.println("about to do enc()");
@@ -428,12 +409,6 @@ public class EncounterForm extends HttpServlet {
             boolean llSet = false;
             // System.out.println("Submission detected date: "+enc.getDate());
             String encID = enc.generateEncounterNumber();
-            if ((formValues.get("catalogNumber") != null) &&
-                (!formValues.get("catalogNumber").toString().trim().equals(""))) {
-                if ((!myShepherd.isEncounter(formValues.get("catalogNumber").toString()))) {
-                    encID = formValues.get("catalogNumber").toString().trim();
-                }
-            }
             enc.setEncounterNumber(encID);
 
             // Adding to a project should not generate an error that blocks data capture
@@ -459,18 +434,6 @@ public class EncounterForm extends HttpServlet {
                 // convert each FileItem into a MediaAsset
                 makeMediaAssetsFromJavaFileItemObject(item, encID, astore, enc, newAnnotations,
                     genus, specificEpithet);
-            }
-            System.out.println("BBB: Checking if we have social files...");
-            if (socialFiles.size() > 0) {
-                int numSocialFiles = socialFiles.size();
-                System.out.println("BBB: Trying to persist social files: " + numSocialFiles);
-
-                DiskFileItemFactory factory = new DiskFileItemFactory();
-                for (int q = 0; q < numSocialFiles; q++) {
-                    File item = socialFiles.get(q);
-                    makeMediaAssetsFromJavaFileObject(item, encID, astore, enc, newAnnotations,
-                        genus, specificEpithet);
-                }
             }
             if (formValues.get("mediaAssetSetId") != null) {
                 MediaAssetSet maSet = ((MediaAssetSet)(myShepherd.getPM().getObjectById(
@@ -621,29 +584,6 @@ public class EncounterForm extends HttpServlet {
                 }
                 System.out.println("        ENCOUNTERFORM:");
                 System.out.println("        ENCOUNTERFORM:");
-            }
-            // GH-1514: track individual id so we can queue a post-commit deep
-            // reindex; new encounter on existing individual changes sibling
-            // individualNumberEncounters.
-            String manualIndID = null;
-            if (formValues.get("manualID") != null &&
-                formValues.get("manualID").toString().length() > 0) {
-                String indID = formValues.get("manualID").toString();
-                MarkedIndividual ind = myShepherd.getMarkedIndividualQuiet(indID);
-                if (ind == null) {
-                    ind = new MarkedIndividual(enc);
-                    ind.addName(request, indID); // we don't just create the individual using the encounter+indID bc this request might key the name off of the logged-in user
-                    myShepherd.storeNewMarkedIndividual(ind);
-                    ind.refreshNamesCache();
-                    System.out.println("        ENCOUNTERFORM: created new individual " + indID);
-                } else {
-                    ind.addEncounter(enc);
-                    ind.addName(request, indID); // adds the just-entered name to the individual
-                    System.out.println("        ENCOUNTERFORM: added enc to individual " + indID);
-                }
-                if (ind != null) enc.setIndividual(ind);
-                enc.setFieldID(indID);
-                manualIndID = ind != null ? ind.getIndividualID() : indID;
             }
             if (formValues.get("occurrenceID") != null &&
                 formValues.get("occurrenceID").toString().length() > 0) {
@@ -884,13 +824,6 @@ public class EncounterForm extends HttpServlet {
             if (!spamBot) {
                 newnum = myShepherd.storeNewEncounter(enc, encID);
                 enc.refreshAssetFormats(myShepherd);
-                // GH-1514: post-commit deep reindex so individualNumberEncounters
-                // updates on sibling encounters of the manually-assigned individual.
-                if (!"fail".equals(newnum) && manualIndID != null) {
-                    IndexingManager.queueIndividualsByIdForDeepReindex(myShepherd,
-                        java.util.Collections.singleton(manualIndID));
-                }
-
                 // *after* persisting this madness, then lets kick MediaAssets to IA for whatever fate awaits them
                 // note: we dont send Annotations here, as they are always(forever?) trivial annotations, so pretty disposable
 
@@ -1100,42 +1033,6 @@ public class EncounterForm extends HttpServlet {
         } else {
             occ.addEncounter(enc);
             System.out.println("        ENCOUNTERFORM: added enc to Occurrence " + occID);
-        }
-    }
-
-    private void makeMediaAssetsFromJavaFileObject(File item, String encID, AssetStore astore,
-        Encounter enc, ArrayList<Annotation> newAnnotations, String genus, String specificEpithet) {
-        System.out.println("Entering makeMediaAssetsFromJavaFileObject");
-
-        JSONObject sp = astore.createParameters(new File(enc.subdir() + File.separator +
-            item.getName()));
-        sp.put("userFilename", item.getName());
-        sp.put("key", Util.hashDirectories(encID) + "/" + item.getName());
-        MediaAsset ma = new MediaAsset(astore, sp);
-        File tmpFile = ma.localPath().toFile(); // conveniently(?) our local version to save ma.cacheLocal() from having to do anything?
-        File tmpDir = tmpFile.getParentFile();
-        if (!tmpDir.exists()) tmpDir.mkdirs();
-// System.out.println("attempting to write uploaded file to " + tmpFile);
-        try {
-            FileUtilities.copyFile(item, tmpFile);
-        } catch (Exception ex) {
-            System.out.println("Could not write " + tmpFile + ": " + ex.toString());
-        }
-        if (tmpFile.exists()) {
-            try {
-                ma.addLabel("_original");
-                ma.copyIn(tmpFile);
-                ma.validateSourceImage();
-                ma.updateMetadata();
-                newAnnotations.add(new Annotation(Util.taxonomyString(genus, specificEpithet), ma));
-                System.out.println("Added new annotation for: " + item.getName());
-            } catch (IOException ioe) {
-                System.out.println("Hit an IOException trying to transform file " + item.getName() +
-                    " into a MediaAsset in EncounterFom.class.");
-                ioe.printStackTrace();
-            }
-        } else {
-            System.out.println("failed to write file " + tmpFile);
         }
     }
 }

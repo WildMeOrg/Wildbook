@@ -11,7 +11,6 @@ import javax.servlet.ServletException;
 import java.util.concurrent.ThreadPoolExecutor;
 
 import org.ecocean.shepherd.core.Shepherd;
-import org.joda.time.LocalDateTime;
 
 import java.io.File;
 import java.io.IOException;
@@ -20,6 +19,15 @@ import java.util.HashMap;
 import java.util.Map;
 
 public class UserResetPasswordSendEmail extends HttpServlet {
+    // address of this site for links in email: SERVER_URL, else the address stored at setup, else
+    // the request's
+    static String siteURL(String serverUrl, String stored, HttpServletRequest request) {
+        String configured = Util.stringExists(serverUrl) ? serverUrl.trim() : stored;
+
+        if (configured != null) return configured.replaceAll("/+$", "");
+        return request.getScheme() + "://" + CommonConfiguration.getURLLocation(request);
+    }
+
     public void init(ServletConfig config)
     throws ServletException {
         super.init(config);
@@ -77,45 +85,39 @@ public class UserResetPasswordSendEmail extends HttpServlet {
                 }
                 if ((myUser != null) && (myUser.getEmailAddress() != null)) {
                     // time
-                    LocalDateTime dt = new LocalDateTime();
-                    long time = dt.toDateTime().getMillis();
+                    long time = System.currentTimeMillis();
 
                     // OTP string
-                    String otpString = myUser.getPassword() + time + myUser.getSalt();
-                    otpString = ServletUtilities.hashAndSaltPassword(otpString, myUser.getSalt());
+                    String otpString = UserResetPassword.resetCode(myUser, String.valueOf(time));
 
                     // Build the link and send email.
-                    final String npLink = String.format(request.getScheme() +
-                        "://%s/setNewPassword.jsp?username=%s&time=%s&OTP=%s",
-                        CommonConfiguration.getURLLocation(request), myUser.getUsername(), time,
-                        otpString);
+                    final String base = siteURL(System.getenv("SERVER_URL"),
+                        CommonConfiguration.getServerURL(myShepherd), request);
+                    final String npLink = String.format(
+                        "%s/setNewPassword.jsp?username=%s&time=%s&OTP=%s", base,
+                        myUser.getUsername(), time, otpString);
                     ThreadPoolExecutor es = MailThreadExecutorService.getExecutorService();
                     Map<String, String> tagMap = new HashMap<String, String>() {{
                         put("@RESET_LINK@", npLink);
                     }};
-                    tagMap.put("@URL_LOCATION@",String.format("https://%s", CommonConfiguration.getURLLocation(request)));
+                    tagMap.put("@URL_LOCATION@", base);
 
                     String mailTo = myUser.getEmailAddress();
                     NotificationMailer mailer = new NotificationMailer(context, null, mailTo,
                         "passwordReset", tagMap, true);                                                                // override user.receiveEmails
                     es.execute(mailer);
                     es.shutdown();
-
-                    out.println(
-                        "If a user with that username or email address was found, we just sent them an email. Please check your Inbox and follow the link in the email to reset your password. If you don't see an email, don't forget to check your spam folder. Thank you!");
-                } else {
-                    out.println(
-                        "No email address was registered with that username. Please contact a system administrator to reset your password.");
                 }
             } catch (Exception e) {
                 e.printStackTrace();
-                out.println(
-                    "An unknown error occurred. Please contact your Wildbook administrator.");
             } finally {
                 myShepherd.rollbackDBTransaction();
                 myShepherd.closeDBTransaction();
                 myShepherd = null;
             }
+            // the same reply in every case
+            out.println(
+                "If a user with that username or email address was found, we just sent them an email. Please check your Inbox and follow the link in the email to reset your password. If you don't see an email, don't forget to check your spam folder. Thank you!");
             out.println("<p><a href=\"" + request.getScheme() + "://" +
                 CommonConfiguration.getURLLocation(request) + "\">Return to homepage" +
                 "</a></p>\n");
