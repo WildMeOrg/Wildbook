@@ -156,9 +156,8 @@ td.tdw:hover div {
     //System.out.println("jdoQLstring is: "+jdoqlString);
   %>
 
-    <jsp:include page="encounterSearchResultsAnalysisEmbed.jsp" flush="true">
-    	<jsp:param name="jdoqlString" value="<%=jdoqlString%>" />
-    </jsp:include>
+    <% request.setAttribute("jdoqlString", jdoqlString); %>
+    <jsp:include page="encounterSearchResultsAnalysisEmbed.jsp" flush="true" />
 
 </div>
 

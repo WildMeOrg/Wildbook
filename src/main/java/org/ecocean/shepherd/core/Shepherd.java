@@ -1343,9 +1343,8 @@ public class Shepherd {
 
     public Project getProjectByUuid(String id) {
         Project project = null;
-        String filter = "SELECT FROM org.ecocean.Project WHERE id == \"" + id.trim() + "\"";
-        Query query = getPM().newQuery(filter);
-        Collection c = (Collection)(query.execute());
+        Query query = getPM().newQuery("SELECT FROM org.ecocean.Project WHERE id == :id");
+        Collection c = (Collection)(query.execute(id.trim()));
         Iterator it = c.iterator();
 
         if (it.hasNext()) {
