@@ -3,7 +3,10 @@ import React, { useState } from "react";
 import { Button, Modal, Form, Alert } from "react-bootstrap";
 import useGetMe from "../../models/auth/users/useGetMe";
 import useMintToken from "../../models/auth/useMintToken";
-import ServiceKeysPanel, { canManageServiceKeys } from "./ServiceKeysPanel";
+import ServiceKeysPanel, {
+  canManageServiceKeys,
+  readAsCreatorByDefault,
+} from "./ServiceKeysPanel";
 import MyReadAsKeysPanel from "./MyReadAsKeysPanel";
 
 const SKILL_URL = "/api/v3/agent-skill";
@@ -115,7 +118,14 @@ export default function ApiAccessPage() {
         </div>
       )}
 
-      {canManageServiceKeys(me) && <ServiceKeysPanel username={username} />}
+      {canManageServiceKeys(me) && (
+        <ServiceKeysPanel
+          // a change of user or role starts the form again with the right default
+          key={`${username}:${readAsCreatorByDefault(me)}`}
+          username={username}
+          readAsDefault={readAsCreatorByDefault(me)}
+        />
+      )}
       {username && <MyReadAsKeysPanel username={username} />}
 
       <Modal show={showModal} onHide={() => setShowModal(false)}>
