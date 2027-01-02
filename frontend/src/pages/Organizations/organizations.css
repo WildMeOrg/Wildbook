@@ -1,0 +1,76 @@
+.org-selector {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  background: var(--roster-wash);
+  color: var(--roster-ink);
+  padding: 1.25rem;
+  border-radius: 10px;
+}
+.org-choice {
+  flex: 1 1 20rem;
+  min-width: 0;
+  max-width: 38rem;
+}
+.org-selector .org-select__control {
+  min-height: 2.75rem;
+}
+.org-selector .org-select__option--is-selected {
+  background: var(--roster-link);
+}
+.org-choice small {
+  display: block;
+  margin-top: 0.35rem;
+}
+.org-actions {
+  text-align: right;
+}
+.org-actions .org-remove {
+  --bs-btn-color: var(--roster-muted);
+  --bs-btn-border-color: transparent;
+  --bs-btn-hover-color: var(--bs-danger-text-emphasis);
+  --bs-btn-hover-bg: var(--bs-danger-bg-subtle);
+  --bs-btn-hover-border-color: var(--bs-danger-border-subtle);
+}
+.org-dialog {
+  overflow-wrap: anywhere;
+}
+.org-dialog .roster-filter {
+  max-width: none;
+}
+.org-options {
+  margin-top: 0.6rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 6px;
+  overflow: auto;
+  max-height: 15rem;
+}
+.org-option {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  padding: 0.65rem 0.8rem;
+  cursor: pointer;
+}
+.org-option:has(:checked),
+.org-option:hover {
+  background-color: var(--bs-info-bg-subtle);
+}
+.org-option:has(:disabled) {
+  color: var(--bs-secondary-color);
+  cursor: default;
+}
+.org-option + .org-option {
+  border-top: 1px solid var(--bs-border-color);
+}
+.org-selector .btn {
+  --bs-btn-bg: #fff;
+}
+@media (max-width: 575.98px) {
+  .org-choice,
+  .org-selector .btn {
+    width: 100%;
+  }
+}

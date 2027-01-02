@@ -90,6 +90,13 @@ public class ServiceKeys extends ApiBase {
     private void handle(String method, HttpServletRequest request, HttpServletResponse response)
         throws IOException {
         response.setHeader("Cache-Control", "no-store");
+        // The installed wildcard mapping covers organization membership as well.
+        // Keep this session-only endpoint separate from all Basic-auth key routes.
+        if ("/api/v3/organizations".equals(request.getServletPath()) &&
+            "/memberships".equals(request.getPathInfo())) {
+            OrganizationMemberships.serve(method, request, response);
+            return;
+        }
         Route route = route(request.getServletPath(), request.getPathInfo());
         if (route == null) {
             writeError(response, 404, "not found");

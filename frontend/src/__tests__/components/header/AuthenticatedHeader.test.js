@@ -1,5 +1,5 @@
 import React from "react";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { renderWithProviders } from "../../../utils/utils";
 import AuthenticatedAppHeader from "../../../components/AuthenticatedAppHeader";
 import AuthContext from "../../../AuthProvider";
@@ -13,7 +13,11 @@ jest.mock("../../../components/svg/Logo", () => {
   return mockLogo;
 });
 
-const renderComponent = (footerVisible = true, authContextValue = {}) => {
+const renderComponent = (
+  footerVisible = true,
+  authContextValue = {},
+  canManageOrganizations = false,
+) => {
   const mockOnLocaleChange = jest.fn();
   return renderWithProviders(
     <FooterVisibilityContext.Provider value={{ visible: footerVisible }}>
@@ -30,6 +34,7 @@ const renderComponent = (footerVisible = true, authContextValue = {}) => {
         <LocaleContext.Provider value={{ onLocaleChange: mockOnLocaleChange }}>
           <AuthenticatedAppHeader
             username="testuser"
+            canManageOrganizations={canManageOrganizations}
             avatar="test-avatar-url"
             showclassicsubmit={true}
             showClassicEncounterSearch={false}
@@ -41,6 +46,20 @@ const renderComponent = (footerVisible = true, authContextValue = {}) => {
 };
 
 describe("AuthenticatedAppHeader Component", () => {
+  test.each([true, false])(
+    "organization editor appears for site admins only",
+    (allowed) => {
+      const { container } = renderComponent(true, {}, allowed);
+      const admin = screen.getByText(/administer/i).closest(".header-dropdown");
+      fireEvent.mouseEnter(admin);
+      const link = container.querySelector(
+        'a[href="/react/admin/organizations"]',
+      );
+      if (allowed) expect(link).toBeInTheDocument();
+      else expect(link).toBeNull();
+    },
+  );
+
   test("renders logo", () => {
     renderComponent(true);
     expect(screen.getByTestId("logo")).toBeInTheDocument();

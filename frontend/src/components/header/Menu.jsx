@@ -8,6 +8,7 @@ import HeaderDropdownItems from "./HeaderDropdownItems";
 
 export default function Menu({
   username,
+  canManageOrganizations = false,
   showclassicsubmit,
   showClassicEncounterSearch,
   showHowToPhotograph,
@@ -30,6 +31,7 @@ export default function Menu({
         showclassicsubmit,
         showClassicEncounterSearch,
         showHowToPhotograph,
+        canManageOrganizations,
       ).map((item, idx) => (
         <Nav className="me-auto nav" key={idx}>
           <NavDropdown

@@ -23,6 +23,8 @@ const ReportConfirm = lazy(
   () => import("./pages/ReportsAndManagamentPages/ReportConfirm"),
 );
 const ProjectList = lazy(() => import("./pages/ProjectList"));
+const Organizations = lazy(() => import("./pages/Organizations/Organizations"));
+const Forbidden = lazy(() => import("./pages/errorPages/Forbidden"));
 const ManualAnnotation = lazy(() => import("./pages/ManualAnnotation"));
 const EditAnnotation = lazy(() => import("./pages/EditAnnotation"));
 
@@ -45,7 +47,18 @@ export default function AuthenticatedSwitch({
   showHowToPhotograph,
   siteSettingsLoading,
 }) {
-  const { data } = useGetMe();
+  const { data, isLoading, isError, isRefetchError, errorStatusCode } =
+    useGetMe();
+  const siteAdmin = !!data?.id && data?.canManageOrganizations === true;
+  const canManageOrganizations = siteAdmin && !isLoading && !isError;
+  // A network outage during a write must not erase its confirmation or warning.
+  // Keep only this admin's editor state, and pause edits until access is verified.
+  const paused =
+    siteAdmin &&
+    isRefetchError &&
+    (!errorStatusCode ||
+      [408, 429].includes(errorStatusCode) ||
+      errorStatusCode >= 500);
   const username = data?.username;
   const avatar =
     data?.imageURL || `${process.env.PUBLIC_URL}/images/Avatar.png`;
@@ -65,6 +78,7 @@ export default function AuthenticatedSwitch({
       >
         <AuthenticatedAppHeader
           username={username}
+          canManageOrganizations={canManageOrganizations}
           avatar={avatar}
           showclassicsubmit={showclassicsubmit}
           showClassicEncounterSearch={showClassicEncounterSearch}
@@ -115,6 +129,23 @@ export default function AuthenticatedSwitch({
             <Route path="/manual-annotation" element={<ManualAnnotation />} />
             <Route path="/edit-annotation" element={<EditAnnotation />} />
             <Route path="/bulk-import" element={<BulkImport />} />
+            <Route
+              path="/admin/organizations"
+              caseSensitive
+              element={
+                isLoading ? (
+                  <LoadingScreen />
+                ) : canManageOrganizations || paused ? (
+                  <Organizations
+                    key={data.id}
+                    actorId={data.id}
+                    paused={paused}
+                  />
+                ) : (
+                  <Forbidden />
+                )
+              }
+            />
             <Route path="/bulk-import-task" element={<BulkImportTask />} />
             <Route path="/api-access" element={<ApiAccessPage />} />
             <Route path="/login" element={<Login />} />
