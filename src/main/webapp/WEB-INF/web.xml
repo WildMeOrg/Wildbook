@@ -10,6 +10,9 @@
 
 	<session-config>
 		<session-timeout>30</session-timeout>
+		<!-- Cookies only. Otherwise Tomcat adds ;jsessionid to the first redirect to login,
+		     and Shiro refuses that address with a 400. -->
+		<tracking-mode>COOKIE</tracking-mode>
 	</session-config>
 
 	<listener>
@@ -94,6 +97,7 @@
 				[main]
 				realmA = org.ecocean.security.ShepherdRealm
 				roles.unauthorizedUrl = /accessDenied.jsp
+				roles.loginUrl = /react/login
 				authcBasicWildbook = org.ecocean.security.WildbookBasicHttpAuthenticationFilter
 				tokenAuthSearch = org.ecocean.security.WildbookTokenAuthenticationFilter
 				submissionAuth = org.ecocean.security.SubmissionAuthenticationFilter
