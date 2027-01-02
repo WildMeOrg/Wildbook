@@ -70,6 +70,8 @@ public class InterconnectSubmitSpots extends HttpServlet {
             boolean haveData = false;
             boolean ok2add = false;
             Encounter enc = myShepherd.getEncounter(num);
+            if (ServletUtilities.denyUnlessEditable(enc, request, response, myShepherd))
+                return;
             try {
                 if (enc.getIndividualID() == null) {
                     ok2add = true;

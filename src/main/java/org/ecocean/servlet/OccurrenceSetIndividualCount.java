@@ -47,6 +47,8 @@ public class OccurrenceSetIndividualCount extends HttpServlet {
         if (request.getParameter("number") != null) {
             myShepherd.beginDBTransaction();
             Occurrence changeMe = myShepherd.getOccurrence(request.getParameter("number"));
+            if (ServletUtilities.denyUnlessEditable(changeMe, request, response, myShepherd))
+                return;
             setDateLastModified(changeMe);
             String oldIndieCount = "null";
 

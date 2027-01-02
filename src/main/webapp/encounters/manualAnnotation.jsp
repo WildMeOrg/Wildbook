@@ -225,6 +225,12 @@ try{
 	    }
 	}
 
+	if ((enc != null) && !org.ecocean.servlet.ServletUtilities.isUserAuthorizedForEncounter(enc, request, myShepherd)) {
+	    out.println("<p class=\"error\">You are not authorized to edit this encounter</p>");
+	    myShepherd.rollbackAndClose();
+	    return;
+	}
+
 	clist = "<p>2. Select annotation iaClass: <select name=\"iaClass\" class=\"notranslate\" onChange=\"return pulldownUpdate(this);\"><option value=\"\">CHOOSE</option>";
 	//Query q2 = myShepherd.getPM().newQuery("javax.jdo.query.SQL", "select distinct(\"IACLASS\") as v from \"ANNOTATION\" order by v");
 	//results = (List)q2.execute();
@@ -280,6 +286,11 @@ try{
 	    out.println("<p class=\"error\">Invalid <b>assetId=" + assetId + "</b></p>");
 	    myShepherd.rollbackDBTransaction();
 	    myShepherd.closeDBTransaction();
+	    return;
+	}
+	if (!org.ecocean.servlet.ServletUtilities.isUserAuthorizedForMediaAsset(ma, request, myShepherd)) {
+	    out.println("<p class=\"error\">You are not authorized to edit this image</p>");
+	    myShepherd.rollbackAndClose();
 	    return;
 	}
 
@@ -491,10 +502,7 @@ try{
 
 	    if (removeTrivial) {
 	        //note this will only remove (at most) ONE
-	        Annotation foundTrivial = null;
-	        for (Annotation a : ma.getAnnotations()) {
-	            if (a.isTrivial()) foundTrivial = a;
-	        }
+	        Annotation foundTrivial = Annotation.findTrivialPlaceholder(enc, ma);
 	        if (foundTrivial == null) {
 	            System.out.println("manualAnnotation: removeTrivial=true, but no trivial annot on " + ma);
 	        } else {

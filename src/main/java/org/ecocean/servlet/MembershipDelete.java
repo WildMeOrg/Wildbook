@@ -56,6 +56,7 @@ public class MembershipDelete extends HttpServlet {
             res.put("miId", individualId);
             try {
                 MarkedIndividual mi = myShepherd.getMarkedIndividual(individualId);
+                if (ServletUtilities.denyUnlessEditable(mi, request, response, myShepherd)) return;
                 if (mi != null) {
                     SocialUnit su = myShepherd.getSocialUnit(groupName);
 

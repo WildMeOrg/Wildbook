@@ -46,6 +46,8 @@ public class OccurrenceSetGroupBehavior extends HttpServlet {
         if ((request.getParameter("behaviorComment") != null)) {
             myShepherd.beginDBTransaction();
             Occurrence changeMe = myShepherd.getOccurrence(request.getParameter("number"));
+            if (ServletUtilities.denyUnlessEditable(changeMe, request, response, myShepherd))
+                return;
             setDateLastModified(changeMe);
             String comment = request.getParameter("behaviorComment");
             String oldComment = "None";

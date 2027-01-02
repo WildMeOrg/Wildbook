@@ -198,7 +198,12 @@ table.compareZone tr th {
         timeout: 300000,
         success: function(data) {
             let projectByIndividArr = data.projectByIndividArr;
-            if(!projectByIndividArr || projectByIndividArr.length==0 || !projectNamesAndPrefixesMatch(projectByIndividArr)){
+            if(data.hiddenProjectConflict){
+              $('#everything-else').hide();
+              $('#progress-div').hide();
+              $('#not-permitted-hidden').show();
+            }
+            else if(!projectByIndividArr || projectByIndividArr.length==0 || !projectNamesAndPrefixesMatch(projectByIndividArr)){
               //an empty list means neither individual was found (individuals without projects return empty lists)
               showLoadError();
             }
@@ -376,6 +381,9 @@ table.compareZone tr th {
   <div id="not-permitted" style="display: none;">
     <h4 style="margin-top: 0px; margin-bottom: 0px;"><%= props.getProperty("NotPermitted")%></h4>
     <div id="proj-contact-list"></div>
+  </div>
+  <div id="not-permitted-hidden" style="display: none;">
+    <h4 style="margin-top: 0px; margin-bottom: 0px;"><%= props.getProperty("NotPermittedHidden")%></h4>
   </div>
   <div id="everything-else" style="display: none;">
     <%
@@ -604,7 +612,7 @@ table.compareZone tr th {
     				window.location = confirmUrl;
           })
           .fail(function(response) {
-          	alert(response.status === 409 ? response.responseText : "FAILURE!!");
+          	alert((response.status === 409 || response.status === 403) ? response.responseText : "FAILURE!!");
           });
         	
     	  });
@@ -612,10 +620,17 @@ table.compareZone tr th {
     	</script>
     	<%
 
+        // check them all before assigning any
+        java.util.List<Encounter> encs = new java.util.ArrayList<Encounter>();
         for (String encId : encIds) {
-            System.out.println("attempting to assign Enc " + encId + " to " + markA);
             Encounter enc = myShepherd.getEncounter(encId);
             if (enc == null) throw new RuntimeException("Bad Encounter id=" + encId);
+            if (!ServletUtilities.isUserAuthorizedForEncounter(enc, request, myShepherd) || !markA.canUserView(currentUser, myShepherd))
+                throw new RuntimeException("not authorized to assign Encounter id=" + encId);
+            encs.add(enc);
+        }
+        for (Encounter enc : encs) {
+            System.out.println("attempting to assign Enc " + enc.getCatalogNumber() + " to " + markA);
             // GH-1514: the encounter's previous individual loses a sibling here
             if (enc.getIndividualID() != null) mergeTouchedIndividualIds.add(enc.getIndividualID());
             enc.setIndividual(markA);

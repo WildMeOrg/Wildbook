@@ -44,6 +44,8 @@ public class IndividualRemoveDataFile extends HttpServlet {
             (request.getParameter("filename") != null) &&
             (myShepherd.isMarkedIndividual(individualName))) {
             MarkedIndividual sharky = myShepherd.getMarkedIndividual(individualName);
+            if (ServletUtilities.denyUnlessEditable(sharky, request, response, myShepherd))
+                return;
             int positionInList = 0;
             try {
                 sharky.removeDataFile(fileName);

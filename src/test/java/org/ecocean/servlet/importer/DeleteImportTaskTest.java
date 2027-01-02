@@ -38,6 +38,7 @@ class DeleteImportTaskTest {
         StringWriter page = new StringWriter();
         when(response.getWriter()).thenReturn(new PrintWriter(page));
         when(task.getEncounters()).thenReturn(new ArrayList<Encounter>());
+        when(task.canUserDelete(any(), any())).thenReturn(true);
         try (MockedConstruction<Shepherd> shepherds = mockConstruction(Shepherd.class, (mock, ctx) -> {
                  when(mock.getImportTask(any())).thenReturn(task);
                  when(mock.getPM()).thenReturn(pm);

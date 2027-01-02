@@ -40,6 +40,8 @@ public class IndividualSetSex extends HttpServlet {
             myShepherd.beginDBTransaction();
             MarkedIndividual changeMe = myShepherd.getMarkedIndividual(request.getParameter(
                 "individual"));
+            if (ServletUtilities.denyUnlessEditable(changeMe, request, response, myShepherd))
+                return;
             String oldSex = "null";
             String newSex = "null";
             try {

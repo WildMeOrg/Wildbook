@@ -48,6 +48,8 @@ public class OccurrenceSetMetadataField extends HttpServlet {
             // add as many other basic setter/gettter fields as you want to this simple servlet.
 
             Occurrence occ = myShepherd.getOccurrence(occId);
+            if (ServletUtilities.denyUnlessEditable(occ, request, response, myShepherd))
+                return;
             if (j.has("visibilityIndex")) {
                 String val = j.getString("visibilityIndex");
                 System.out.println("got " + val +

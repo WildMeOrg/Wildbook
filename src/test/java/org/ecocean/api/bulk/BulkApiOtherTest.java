@@ -280,6 +280,7 @@ class BulkApiOtherTest {
         when(user.isAdmin(any(Shepherd.class))).thenReturn(true);
         ImportTask fakeTask = mock(ImportTask.class);
         when(fakeTask.getEncounters()).thenReturn(testEncounters);
+        when(fakeTask.canUserDelete(any(User.class), any(Shepherd.class))).thenCallRealMethod();
 
         setUp(); // reset
         when(mockRequest.getRequestURI()).thenReturn(
@@ -312,6 +313,7 @@ class BulkApiOtherTest {
         when(user.isAdmin(any(Shepherd.class))).thenReturn(true);
         ImportTask fakeTask = mock(ImportTask.class);
         when(fakeTask.getEncounters()).thenReturn(new ArrayList<Encounter>());
+        when(fakeTask.canUserDelete(any(User.class), any(Shepherd.class))).thenCallRealMethod();
         when(mockRequest.getRequestURI()).thenReturn("/api/v3/bulk-import/" + id);
 
         RunningImports.Mark mark = RunningImports.start("context0", id);
@@ -380,6 +382,7 @@ class BulkApiOtherTest {
         when(user.isAdmin(any(Shepherd.class))).thenReturn(false);
         ImportTask fakeTask = mock(ImportTask.class);
         when(fakeTask.getEncounters()).thenReturn(testEncounters);
+        when(fakeTask.canUserDelete(any(User.class), any(Shepherd.class))).thenCallRealMethod();
 
         setUp(); // reset
         when(mockRequest.getRequestURI()).thenReturn(

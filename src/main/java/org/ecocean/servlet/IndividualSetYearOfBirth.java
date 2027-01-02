@@ -50,6 +50,8 @@ public class IndividualSetYearOfBirth extends HttpServlet {
         myShepherd.beginDBTransaction();
         if (myShepherd.isMarkedIndividual(sharky)) {
             MarkedIndividual myShark = myShepherd.getMarkedIndividual(sharky);
+            if (ServletUtilities.denyUnlessEditable(myShark, request, response, myShepherd))
+                return;
 
             try {
                 // Long myTime=new Long(longTime);

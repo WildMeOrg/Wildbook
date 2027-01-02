@@ -787,6 +787,7 @@ class ApiPatchTest {
         MarkedIndividual indiv = mock(MarkedIndividual.class);
 
         when(owner.getUsername()).thenReturn("ownerUser");
+        when(indiv.canUserView(any(User.class), any(Shepherd.class))).thenReturn(true);
         Encounter enc = new Encounter();
         enc.setSubmitterID("ownerUser");
         String payload = patchPayload("add", "individualId", indivId).toString();

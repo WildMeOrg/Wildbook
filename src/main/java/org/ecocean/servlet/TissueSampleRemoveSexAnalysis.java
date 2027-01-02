@@ -47,6 +47,8 @@ public class TissueSampleRemoveSexAnalysis extends HttpServlet {
             (myShepherd.isEncounter(request.getParameter("encounter")))) {
             try {
                 Encounter enc = myShepherd.getEncounter(request.getParameter("encounter"));
+                if (ServletUtilities.denyUnlessEditable(enc, request, response, myShepherd))
+                    return;
                 TissueSample genSample = myShepherd.getTissueSample(request.getParameter(
                     "sampleID"), request.getParameter("encounter"));
                 SexAnalysis mtDNA = myShepherd.getSexAnalysis(request.getParameter("sampleID"),

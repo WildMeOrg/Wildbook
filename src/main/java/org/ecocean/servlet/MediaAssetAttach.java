@@ -91,6 +91,7 @@ public class MediaAssetAttach extends HttpServlet {
             Encounter enc = myShepherd.getEncounter(encID);
             if (enc == null)
                 throw new ServletException("No Encounter with id " + encID + " found in database.");
+            if (ServletUtilities.denyUnlessEditable(enc, request, response, myShepherd)) return;
             List<MediaAsset> mas = new ArrayList<MediaAsset>();
             for (String maId : maIds) {
                 MediaAsset ma = myShepherd.getMediaAsset(maId);
@@ -101,6 +102,9 @@ public class MediaAssetAttach extends HttpServlet {
                     alreadyAttachedIds.put(ma.getIdInt());
                     alreadyAttached.add(ma);
                 } else {
+                    if (ServletUtilities.denyUnless(ServletUtilities.isUserAuthorizedForMediaAsset(
+                        ma, request, myShepherd), response, myShepherd))
+                        return;
                     mas.add(ma);
                 }
             }

@@ -171,6 +171,25 @@ if ((request.getParameter("taskId") != null) && (request.getParameter("number") 
 
 	// once you assign an id to one, it will still ask for input on another.
 
+	// an existing individual must be one the user can see, and a project one they take part in
+	User user = myShepherd.getUser(request);
+	boolean allowed = true;
+	for (String existingId : new String[] { request.getParameter("individualID"), request.getParameter("newIndividualUUID") }) {
+		MarkedIndividual existing = Util.stringExists(existingId) ? myShepherd.getMarkedIndividualQuiet(existingId.trim()) : null;
+		if ((existing != null) && !existing.canUserView(user, myShepherd)) allowed = false;
+	}
+	if (projectId != null) {
+		Project project = myShepherd.getProjectByProjectIdPrefix(projectId);
+		if ((project != null) && !ProjectGet.canUserViewProject(project, user, request.isUserInRole("admin"))) allowed = false;
+	}
+	if (!allowed) {
+		response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+		res.put("error", "User unauthorized for the individual or project");
+		out.println(res.toString());
+		myShepherd.rollbackAndClose();
+		return;
+	}
+
 	String indyUUID = null;
 	MarkedIndividual indiv = null;
 	//MarkedIndividual indiv2 = null;

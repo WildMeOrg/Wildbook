@@ -36,6 +36,8 @@ public class OccurrenceSetLatitudeLongitude extends OccurrenceSetGroupBehavior {
         myShepherd.beginDBTransaction();
 
         final Occurrence occ = myShepherd.getOccurrence(request.getParameter("number"));
+        if (ServletUtilities.denyUnlessEditable(occ, request, response, myShepherd))
+            return;
         setDateLastModified(occ);
 
         final String latLongStringNew = latitude + ", " + longitude;

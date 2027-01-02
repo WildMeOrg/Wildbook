@@ -72,6 +72,14 @@ public class IndividualCreateForProject extends HttpServlet {
                         project = myShepherd.getProjectByProjectIdPrefix(projectId);
                     }
                     if (project != null) {
+                        User user = myShepherd.getUser(request);
+                        if (!ServletUtilities.isUserAuthorizedForEncounter(enc, request,
+                            myShepherd) || !ProjectGet.canUserViewProject(project, user,
+                            request.isUserInRole("admin"))) {
+                            addErrorMessage(res, "not authorized");
+                            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                            return;
+                        }
                         MarkedIndividual individual = new MarkedIndividual(
                             project.getNextIncrementalIndividualId(), enc);
                         myShepherd.storeNewMarkedIndividual(individual);

@@ -59,6 +59,12 @@ public class RestKeyword extends HttpServlet {
                         MediaAsset ma = MediaAssetFactory.load(aids.optInt(i, -99), myShepherd);
                         if (ma != null) mas.add(ma);
                     }
+                    for (MediaAsset ma : mas) {
+                        if (ServletUtilities.denyUnless(
+                            ServletUtilities.isUserAuthorizedForMediaAsset(ma, request,
+                            myShepherd), response, myShepherd))
+                            return;
+                    }
                     if (mas.size() < 1) {
                         jout.put("error", "no MediaAssets to act upon");
                     } else {

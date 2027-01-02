@@ -77,7 +77,9 @@ public class ProjectCreate extends HttpServlet {
                         if (encsJSON.optString(i) != null && !"".equals(encsJSON.optString(i,
                             null))) {
                             Encounter enc = myShepherd.getEncounter(encsJSON.optString(i));
-                            if (enc != null) {
+                            // as in ProjectUpdate, encounters the user may not edit are left out
+                            if ((enc != null) && ServletUtilities.isUserAuthorizedForEncounter(enc,
+                                request, myShepherd)) {
                                 encs.add(enc);
                             }
                         }

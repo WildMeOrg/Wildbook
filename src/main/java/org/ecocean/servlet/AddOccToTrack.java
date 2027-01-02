@@ -71,6 +71,8 @@ public class AddOccToTrack extends HttpServlet {
             try {
                 myShepherd.beginDBTransaction();
                 occ = myShepherd.getOccurrence(occID);
+                if (ServletUtilities.denyUnlessEditable(occ, request, response, myShepherd))
+                    return;
                 if (!st.hasOccurrence(occ)) {
                     occ.setCorrespondingSurveyTrackID(st.getID());
                     occ.setCorrespondingSurveyID(surveyID);

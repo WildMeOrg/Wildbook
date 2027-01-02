@@ -1,5 +1,6 @@
 package org.ecocean.servlet;
 
+import org.ecocean.api.RelationshipPermissions;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.social.*;
 
@@ -40,12 +41,16 @@ public class RelationshipDelete extends HttpServlet {
                 Relationship rel = myShepherd.getRelationship(
                     request.getParameter("persistenceID"));
                 if (rel != null) {
+                    if (!RelationshipPermissions.canDelete(request, myShepherd, rel)) {
+                        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                        out.println("<strong>Failure:</strong> Both individuals must exist. " +
+                            "Deleting requires edit permission on each and access to any relationship notes.");
+                        return;
+                    }
                     myShepherd.getPM().deletePersistent(rel);
-                    myShepherd.updateDBTransaction();
-                    out.println("<strong>Success:</strong> The relationship of type " +
-                        request.getParameter("type") + " between " +
-                        request.getParameter("markedIndividualName1") + " and " +
-                        request.getParameter("markedIndividualName2") + " was deleted.");
+                    if (!myShepherd.commitDBTransactionWithStatus())
+                        throw new IllegalStateException("Relationship deletion did not commit");
+                    out.println("<strong>Success:</strong> The relationship was deleted.");
                 } else if (Shepherd.parseRelationshipKey(request.getParameter("persistenceID")) ==
                     null) {
                     response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
@@ -56,6 +61,9 @@ public class RelationshipDelete extends HttpServlet {
                     out.println(
                         "<strong>Failure:</strong> The relationship to delete was not found. It may have already been deleted.");
                 }
+            } catch (javax.jdo.JDOObjectNotFoundException missing) {
+                response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+                out.println("<strong>Failure:</strong> The relationship or an individual no longer exists.");
             } catch (Exception e) {
                 response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
                 out.println(

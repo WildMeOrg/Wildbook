@@ -288,21 +288,24 @@ import org.json.JSONObject;
     // if desired
     public JSONObject jsonForApiGet(Shepherd myShepherd, User user)
     throws IOException {
-        JSONObject rtn = new JSONObject();
-
-        // default/base behavior uses canUserView(), which can disallow user=null etc
-        // override jsonForApiGet() if this is undesirable behavior (e.g. Encounter)
-        if (!canUserView(user, myShepherd)) {
+        JSONObject rtn = canUserView(user, myShepherd) ? documentForApiGet(myShepherd, user) : null;
+        if (rtn == null) {
+            rtn = new JSONObject();
             rtn.put("success", false);
             rtn.put("statusCode", 401);
             rtn.put("error", "access denied");
             return rtn;
         }
-        rtn = opensearchDocumentAsJSONObject(myShepherd);
         rtn.remove("viewUsers"); // index-internal ACL: never part of an API document
         rtn.put("success", true);
         rtn.put("statusCode", 200);
         return rtn;
+    }
+
+    // Called after the view check. Return null if the viewer no longer has access.
+    protected JSONObject documentForApiGet(Shepherd myShepherd, User user)
+    throws IOException {
+        return opensearchDocumentAsJSONObject(myShepherd);
     }
 
     public JSONObject opensearchDocumentAsJSONObject(Shepherd myShepherd)

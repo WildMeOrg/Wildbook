@@ -78,6 +78,12 @@
 
              <field name="individual1" persistence-modifier="persistent" element-type="org.ecocean.MarkedIndividual" />
 			 <field name="individual2" persistence-modifier="persistent" element-type="org.ecocean.MarkedIndividual" />
+
+			<fetch-group name="relationshipWrite">
+				<field name="individual1" />
+				<field name="individual2" />
+				<field name="relatedComments" />
+			</fetch-group>
 				
 				<fetch-group name="count" />
 		</class>

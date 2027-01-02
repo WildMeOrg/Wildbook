@@ -69,6 +69,8 @@ public class OccurrenceSetSurveyAndTrack extends HttpServlet {
             ((surveyID != null && myShepherd.isSurvey(surveyID)) || surveyTrackID != null &&
             myShepherd.isSurveyTrack(surveyTrackID))) {
             Occurrence thisOcc = myShepherd.getOccurrence(occID);
+            if (ServletUtilities.denyUnlessEditable(thisOcc, request, response, myShepherd))
+                return;
             Survey sv = null;
             if (surveyID != null && myShepherd.isSurvey(surveyID)) {
                 sv = myShepherd.getSurvey(surveyID);
@@ -98,6 +100,8 @@ public class OccurrenceSetSurveyAndTrack extends HttpServlet {
                     if (thisOcc.getEncounters() != null) {
                         ArrayList<Encounter> encs = thisOcc.getEncounters();
                         for (Encounter enc : encs) {
+                            if (!ServletUtilities.isUserAuthorizedForEncounter(enc, request,
+                                myShepherd)) continue;
                             if (enc.getMedia() != null) {
                                 ArrayList<MediaAsset> assets = enc.getMedia();
                                 for (MediaAsset asset : assets) {

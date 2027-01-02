@@ -49,10 +49,7 @@ public class ScheduledIndividualMergeUpdate extends HttpServlet {
             JSONObject j = ServletUtilities.jsonFromHttpServletRequest(request);
             String mergeId = j.optString("mergeId", null);
             String action = j.optString("action", null);
-            String username = j.optString("username", null);
-            if (username == null || myShepherd.getUser(username) == null) {
-                username = request.getUserPrincipal().getName();
-            }
+            String username = request.getUserPrincipal().getName();
             if (username != null && !"".equals(username) && action != null && !"".equals(action) &&
                 mergeId != null && !"".equals(mergeId)) {
                 ScheduledIndividualMerge merge =

@@ -32,7 +32,7 @@ public class IndividualSetName extends HttpServlet {
         String context = "context0";
         context = ServletUtilities.getContext(request);
         Shepherd myShepherd = new Shepherd(context);
-        myShepherd.setAction("IndividualSetNickname.class");
+        myShepherd.setAction("IndividualSetName.class");
         // set up for response
         response.setContentType("text/html");
         PrintWriter out = response.getWriter();
@@ -75,6 +75,8 @@ public class IndividualSetName extends HttpServlet {
             try {
                 System.out.println("about to get mark");
                 mark = myShepherd.getMarkedIndividual(indID);
+                if (ServletUtilities.denyUnlessEditable(mark, request, response, myShepherd))
+                    return;
                 System.out.println("we have mark " + mark);
             } catch (Exception e) {
                 System.out.println("Exception getting mark");

@@ -74,6 +74,9 @@ public class AddLabeledKeyword extends HttpServlet {
                 " specified as 'mid' in AddLabeledKeyword", response, myShepherd);
             return;
         }
+        if (ServletUtilities.denyUnless(ServletUtilities.isUserAuthorizedForMediaAsset(ma, request,
+            myShepherd), response, myShepherd))
+            return;
         LabeledKeyword lkw = myShepherd.getOrCreateLabeledKeyword(label, value, true); // true: commit lkw to database
 
         // if the method above succeeded, then it ended on a commit in a store method, so now need to beginDBTRansaction again

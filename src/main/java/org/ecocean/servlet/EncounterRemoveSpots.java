@@ -89,6 +89,8 @@ public class EncounterRemoveSpots extends HttpServlet {
 
             try {
                 Encounter despotMe = myShepherd.getEncounter(request.getParameter("number"));
+                if (ServletUtilities.denyUnlessEditable(despotMe, request, response, myShepherd))
+                    return;
                 if (despotMe.getIndividualID() == null) {
                     if ((request.getParameter("rightSide") != null) &&
                         (request.getParameter("rightSide").equals("true"))) {
