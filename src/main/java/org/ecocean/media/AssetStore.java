@@ -225,9 +225,13 @@ public abstract class AssetStore implements java.io.Serializable {
         if ((parent == null) || (parent.getIdInt() < 1)) return null;
         ArrayList<MediaAsset> all = new ArrayList<MediaAsset>();
         Extent mac = myShepherd.getPM().getExtent(MediaAsset.class, true);
-        Query matches = myShepherd.getPM().newQuery(mac, "parentId == " + parent.getId());
+        Query matches = myShepherd.getPM().newQuery(mac, "parentId == :pid");
+        // DataNucleus builds the SQL that loads the children's keywords when a compiled query first runs,
+        // without a lock. If two requests share the cached compilation at that moment, they can corrupt it
+        // until it is evicted, so this query is compiled for each call.
+        matches.addExtension("datanucleus.query.compilation.cached", "false");
         try {
-            Collection c = (Collection)(matches.execute());
+            Collection c = (Collection)(matches.execute(parent.getIdInt()));
             all = new ArrayList<MediaAsset>(c);
         } catch (javax.jdo.JDOException ex) {
             System.out.println(this.toString() + " .findAllChildren(" + parent.toString() +

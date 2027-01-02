@@ -34,8 +34,10 @@ public class MediaAssetFactory {
 
         if (!Util.isUUID(uuid)) return null;
         Query query = myShepherd.getPM().newQuery(MediaAsset.class);
-        query.setFilter("uuid=='" + uuid + "'");
-        List results = (List)query.execute();
+        query.setFilter("uuid == :uuid");
+        // not cached: see AssetStore.findAllChildren
+        query.addExtension("datanucleus.query.compilation.cached", "false");
+        List results = (List)query.execute(uuid);
         // uuid column is constrained unique, so should always get 0 or 1
         if (results.size() < 1) {
             query.closeAll();
