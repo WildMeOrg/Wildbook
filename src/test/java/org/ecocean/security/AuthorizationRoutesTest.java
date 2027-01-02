@@ -80,6 +80,15 @@ class AuthorizationRoutesTest {
             firstRule(routes, "/api/v3/can-user-access"));
     }
 
+    @Test void socialUnitPagesRequireSignIn() throws Exception {
+        Ini.Section routes = routes();
+        for (String path : new String[] {"/react/social-unit", "/react/social-unit/", "/socialUnit.jsp"}) {
+            assertEquals("authc", firstRule(routes, path), path);
+        }
+        // Both roster and photo requests use the session check in SocialUnitRoster.
+        assertEquals("anon", firstRule(routes, "/api/v3/individuals/info/social-unit"));
+    }
+
     @Test void scanResultPagesRequireResearcher() throws Exception {
         Ini.Section routes = routes();
         for (String path : new String[] {"/encounters/scanEndApplet.jsp",

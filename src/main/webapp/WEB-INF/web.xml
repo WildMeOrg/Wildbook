@@ -230,6 +230,8 @@
 				/GetIndividualSearchGoogleMapsPoints = authc, roles[researcher]
 				/merge.jsp = authc, roles[researcher]
 				/mergeComplete.jsp = authc, roles[researcher]
+				/react/social-unit/** = authc
+				/socialUnit.jsp = authc
 
 				/gallery.jsp = authc
 				/pictureBook.jsp = authc, roles[researcher]

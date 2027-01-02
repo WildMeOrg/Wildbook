@@ -69,6 +69,16 @@ public class MarkedIndividualInfo extends ApiBase {
         }
     }
 
+    // The roster and its photo pages share the same session and visibility checks.
+    @Override protected void service(HttpServletRequest request, HttpServletResponse response)
+        throws ServletException, IOException {
+        if ("/social-unit".equals(request.getPathInfo())) {
+            SocialUnitRoster.serve(request, response);
+            return;
+        }
+        super.service(request, response);
+    }
+
     private JSONObject getSocialData(Shepherd myShepherd, HttpServletRequest request, User user) {
         JSONObject rtn = new JSONObject();
         rtn.put("success", false);

@@ -1,0 +1,190 @@
+.roster-page {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.roster-page h1,
+.roster-page h2 {
+  color: var(--roster-ink);
+}
+.roster-page a:not(.btn) {
+  color: var(--roster-link);
+  text-decoration: none;
+}
+.roster-page a:hover:not(.btn) {
+  text-decoration: underline;
+}
+.roster-pill {
+  display: inline-block;
+  padding: 0.2rem 0.8rem;
+  border-radius: 20px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--roster-ink);
+  background: var(--roster-wash);
+}
+.roster-card {
+  border-radius: 10px;
+  padding: 1.25rem;
+  background: #fff;
+  box-shadow: 0 1px 10px rgba(0, 0, 0, 0.13);
+  min-width: 0;
+}
+.roster-muted {
+  color: var(--roster-muted);
+}
+.roster-page .btn-primary {
+  --bs-btn-bg: var(--roster-link);
+  --bs-btn-border-color: var(--roster-link);
+  --bs-btn-hover-bg: var(--roster-ink);
+  --bs-btn-hover-border-color: var(--roster-ink);
+}
+.roster-page .btn-outline-primary {
+  --bs-btn-color: var(--roster-link);
+  --bs-btn-border-color: var(--roster-link);
+  --bs-btn-hover-color: var(--roster-ink);
+  --bs-btn-hover-bg: var(--roster-wash);
+  --bs-btn-hover-border-color: var(--roster-ink);
+  --bs-btn-active-bg: var(--roster-ink);
+  --bs-btn-active-border-color: var(--roster-ink);
+}
+.roster-page .form-control,
+.roster-page .form-select {
+  min-height: 2.5rem;
+}
+.roster-filter {
+  position: relative;
+  max-width: 23rem;
+  flex: 1 1 12rem;
+}
+.roster-filter .form-control {
+  padding-inline: 2.4rem;
+}
+.roster-filter > .bi,
+.roster-filter button {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--roster-muted);
+}
+.roster-filter > .bi {
+  left: 0.85rem;
+  pointer-events: none;
+}
+.roster-filter button {
+  right: 0.15rem;
+  font-size: 0.8rem;
+}
+.roster-mobile-sort,
+.roster-mobile-label {
+  display: none;
+}
+.roster-table {
+  scroll-margin-top: 4rem;
+  font-size: 0.94rem;
+  font-variant-numeric: tabular-nums;
+}
+.roster-table > :not(caption) > * > * {
+  padding: 0.75rem 0.5rem;
+  border-color: var(--roster-line);
+}
+.roster-table thead th {
+  overflow-wrap: normal;
+  background-color: var(--roster-wash);
+  vertical-align: middle;
+}
+.roster-table th button {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-align: start;
+  font-weight: 600;
+  color: var(--roster-ink);
+}
+.roster-table .roster-groups th {
+  font-size: 0.82rem;
+  font-weight: 500;
+  padding-block: 0.45rem;
+  color: var(--roster-ink);
+}
+.roster-table .roster-groups th + th {
+  border-left: 1px solid var(--roster-line);
+}
+.roster-table th .bi {
+  font-size: 0.75em;
+}
+.roster-table tbody th {
+  font-weight: 500;
+}
+.roster-table tbody + tbody {
+  border-top: 1px solid var(--roster-line);
+}
+.roster-table td {
+  max-width: 14rem;
+}
+
+@media (max-width: 991.98px) {
+  .roster-card {
+    padding: 1rem;
+  }
+  .roster-filter {
+    max-width: none;
+  }
+  .roster-mobile-sort,
+  .roster-mobile-sort label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+  .roster-mobile-sort {
+    margin-bottom: 1rem;
+  }
+  .roster-mobile-sort label {
+    flex: 1;
+  }
+  .roster-mobile-sort select {
+    min-width: 0;
+    width: auto;
+    flex: 1;
+  }
+  .roster-table,
+  .roster-table tbody {
+    display: block;
+  }
+  .roster-table thead {
+    position: absolute;
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .roster-table thead button {
+    display: none;
+  }
+  .roster-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-block: 0.5rem;
+    border-top: 1px solid var(--roster-line);
+  }
+  .roster-table tbody th,
+  .roster-wide {
+    grid-column: 1 / -1;
+  }
+  .roster-table tbody th,
+  .roster-table tbody td {
+    padding: 0.3rem;
+    max-width: none;
+    border: none;
+  }
+  .roster-mobile-label {
+    display: block;
+    font-size: 0.84rem;
+    color: var(--roster-muted);
+  }
+}

@@ -8,6 +8,7 @@ import LoadingScreen from "./components/LoadingScreen";
 import useGetMe from "./models/auth/users/useGetMe";
 const HowToPhotograph = lazy(() => import("./pages/HowToPhotograph"));
 const AboutUs = lazy(() => import("./pages/AboutUs"));
+const SocialUnit = lazy(() => import("./pages/SocialUnit/SocialUnit"));
 
 // Lazy load pages
 const Login = lazy(() => import("./pages/Login"));
@@ -86,6 +87,11 @@ export default function AuthenticatedSwitch({
           <Routes>
             <Route path="/match-results" element={<MatchResults />} />
             <Route path="/citation" element={<Citation />} />
+            <Route
+              path="/social-unit"
+              caseSensitive
+              element={<SocialUnit />}
+            />
             <Route path="/policies-and-data" element={<PoliciesAndData />} />
             <Route
               path="/how-to-photograph"
