@@ -117,6 +117,9 @@ class MobilePackPhotoTest {
             MobilePackArchive.Individual result = gallery.withReferences("test", work, job).get(0);
             assertTrue(db.constructed().isEmpty(), "No fallback fetch when a retained view is usable");
             assertEquals(6, result.embeddings.size());
+            gallery.recordMembers(job);
+            assertEquals(identity.getId(), job.getJSONObject("mobileMembers").getString(result.id));
+            assertEquals(result.name, job.getJSONObject("mobileNames").getString(result.id));
             assertEquals(2, result.photos.size());
             BufferedImage left = ImageIO.read(result.photos.get(0).toFile());
             BufferedImage right = ImageIO.read(result.photos.get(1).toFile());

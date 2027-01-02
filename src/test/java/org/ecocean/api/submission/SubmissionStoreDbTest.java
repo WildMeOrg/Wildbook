@@ -209,6 +209,7 @@ class SubmissionStoreDbTest {
             Callable<JSONObject> call = () -> enqueue(jobs, owner, ready, "same-commit-key");
             Future<JSONObject> a = pool.submit(call), b = pool.submit(call);
             JSONObject accepted = a.get(30, TimeUnit.SECONDS);
+            assertEquals(accepted.getString("importTaskId"), accepted.getString("operationId"));
             java.nio.file.Files.writeString(java.nio.file.Path.of("target/submissions-accepted.json"), accepted.toString());
             assertEquals(accepted.toString(), b.get(30, TimeUnit.SECONDS).toString());
             assertEquals(409, assertThrows(SubmissionException.class, () -> enqueue(jobs, owner, ready, "different-key")).status);

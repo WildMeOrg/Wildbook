@@ -3,6 +3,10 @@
 Submissions are disabled by default. Verification is recorded in README.md;
 verify the deployment checks below before enabling a new installation.
 
+For the opt-in Wildbook Mobile channel, see the [rollout and recovery
+guide](mobile.md). It uses the existing role, worker and database schema.
+Each new Encounter starts as `unapproved` and follows normal site rules.
+
 ## Installation controls
 
 In the installation's private `apiAccessKeys.properties` override (read fresh on each

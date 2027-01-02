@@ -43,11 +43,24 @@
 	</filter-mapping>
 
     <servlet>
+        <servlet-name>MobileAuthorization</servlet-name>
+        <servlet-class>org.ecocean.api.submission.MobileAuthorization</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>MobileAuthorization</servlet-name>
+        <url-pattern>/wildbook-mobile/authorize</url-pattern>
+        <url-pattern>/wildbook-mobile/return</url-pattern>
+        <url-pattern>/api/v3/mobile-auth</url-pattern>
+    </servlet-mapping>
+
+    <servlet>
         <servlet-name>Submissions</servlet-name>
         <servlet-class>org.ecocean.api.Submissions</servlet-class>
     </servlet>
     <servlet-mapping>
         <servlet-name>Submissions</servlet-name>
+        <url-pattern>/api/v3/mobile-submissions</url-pattern>
+        <url-pattern>/api/v3/mobile-submissions/*</url-pattern>
         <url-pattern>/api/v3/submissions</url-pattern>
         <url-pattern>/api/v3/submissions/*</url-pattern>
     </servlet-mapping>
@@ -112,12 +125,17 @@
 
 				# ===== v3 API Security =====
 				/api/v3/auth/token = anon
+				/wildbook-mobile/authorize = authc
+				/wildbook-mobile/return = anon
+				/api/v3/mobile-auth = anon
 				# service key management: the servlet checks a fresh Basic credential itself
 				/api/v3/organizations/*/service-keys = anon
 				/api/v3/organizations/*/service-keys/* = anon
 				/api/v3/organizations = authc
 				/api/v3/organizations/*/** = authc
 				/api/v3/service-keys/** = anon
+				/api/v3/mobile-submissions = submissionAuth
+				/api/v3/mobile-submissions/** = submissionAuth
 				/api/v3/submissions = submissionAuth
 				/api/v3/submissions/** = submissionAuth
 				/api/v3/can-user-access = authcBasicWildbook, roles[admin]

@@ -409,6 +409,11 @@ it("requires a fresh acknowledgement and removes a previous QR when the next att
   const result = screen.getByRole("alert");
   expect(result).toHaveTextContent(messages.MOBILE_PACK_ID);
   expect(result).toHaveTextContent("pk-one");
+  const setup = screen.getByText(messages.MOBILE_PACK_SERVER_DETAILS).closest("details");
+  expect(setup).not.toHaveAttribute("open");
+  expect(setup).toHaveTextContent(messages.MOBILE_PACK_UPLOAD_RELEASE);
+  expect(setup).toHaveTextContent(jobId);
+  expect(setup).not.toHaveTextContent("ABCD2345");
   expect(result).toHaveTextContent(messages.MOBILE_PACK_CODE);
   expect(result).toHaveTextContent("ABCD2345");
   expect(packSection()).toContainElement(result);

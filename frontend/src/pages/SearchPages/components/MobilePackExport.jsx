@@ -375,8 +375,13 @@ export default function MobilePackExport({ searchQueryId, configuration, setConf
           <img className="d-block img-fluid my-2" src={publication.qrUrl} width="180" height="180"
             alt={intl.formatMessage({ id: "MOBILE_PACK_QR" })} />
           <details className="mb-2">
-            <summary><FormattedMessage id="MOBILE_PACK_ID" /></summary>
-            <div className="font-monospace user-select-all">{job.packId}</div>
+            <summary><FormattedMessage id="MOBILE_PACK_SERVER_DETAILS" /></summary>
+            <dl className="mt-2 mb-0">
+              <dt><FormattedMessage id="MOBILE_PACK_ID" /></dt>
+              <dd className="font-monospace user-select-all">{job.packId}</dd>
+              <dt><FormattedMessage id="MOBILE_PACK_UPLOAD_RELEASE" /></dt>
+              <dd className="font-monospace user-select-all">{job.jobId}</dd>
+            </dl>
           </details>
           <FormattedMessage id="MOBILE_PACK_SKIPPED" values={{ count: job.skippedCount }} />
         </Alert>

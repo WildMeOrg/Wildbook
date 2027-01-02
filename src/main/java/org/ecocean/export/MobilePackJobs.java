@@ -283,6 +283,8 @@ public final class MobilePackJobs {
             .put("embeddingModel", profile.model());
         if (job.has("expectedCode") || job.has("expectedRevision"))
             descriptor.put("expectedCode", job.getString("expectedCode")).put("expectedRevision", job.getLong("expectedRevision"));
+        // Keep the source IDs and names from this exact archive in the private job only.
+        gallery.recordMembers(job);
         publishRelease(context, job, descriptor, archive, encounterIds, gallery.selectedAssets);
     }
 
@@ -328,6 +330,15 @@ public final class MobilePackJobs {
         private Set<Integer> selectedAssets = Collections.emptySet();
 
         Gallery(String instance) { this.instance = instance; }
+
+        void recordMembers(JSONObject job) {
+            JSONObject members = new JSONObject(), names = new JSONObject();
+            groups.forEach((source, animal) -> {
+                members.put(animal.id, source);
+                names.put(animal.id, animal.name);
+            });
+            job.put("mobileMembers", members).put("mobileNames", names);
+        }
 
         void add(MarkedIndividual identity, Annotation annotation, float[] vector) {
             MobilePackArchive.Individual individual = groupIndividual(groups, instance, identity);

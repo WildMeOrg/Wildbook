@@ -45,8 +45,12 @@ public class Submission {
     public boolean requestsIdentification() { return "detect-and-identify".equals(getProcessingMode()); }
     public boolean isBoxed() { return Boolean.TRUE.equals(boxed); }
     public void boxed(boolean value) { boxed = value; }
-    /** AI work is handed off when identification is requested or boxes were supplied (boxes are always extracted, decision 8). */
-    public boolean requestsAi() { return requestsIdentification() || isBoxed(); }
+    /** Ordinary submissions request AI for identification or extraction of supplied boxes. */
+    public boolean requestsAi() {
+        // Mobile import-only submissions keep the decisions made on the phone.
+        if (createJson == null) return isBoxed(); // no identification request without a mode
+        return (requestsIdentification() || isBoxed()) && !new JSONObject(createJson).has("mobile");
+    }
     public String getAiState() {
         if (!requestsAi()) return "skipped";
         if (aiState != null) return aiState;
@@ -98,6 +102,15 @@ public class Submission {
     public String getCommitKeyHash() { return commitKeyHash; }
     public String getCommitHash() { return commitHash; }
     public String getAcceptedJson() { return acceptedJson; }
+    /** Replay the same public operation UUID on commit, lookup and status. */
+    public JSONObject mobileAcceptance() {
+        JSONObject accepted = new JSONObject(acceptedJson);
+        accepted.remove("importTaskId");
+        // Earlier pilots used the internal task ID. Each draft accepts only one
+        // operation, so its public UUID is a stable alias for those older jobs.
+        if (jobId.equals(accepted.optString("operationId"))) accepted.put("operationId", id);
+        return accepted;
+    }
     public String getResultJson() { return resultJson; }
     public String getDerivatives() { return derivatives; }
     public void derivatives(String state) { derivatives = state; if ("running".equals(state)) derivativesStartedAt = System.currentTimeMillis(); }
@@ -105,6 +118,8 @@ public class Submission {
     public long getWorkStartedAt() { return workStartedAt; }
     public String getErrorCode() { return errorCode; }
     public String getErrorMessage() {
+        if ("failed".equals(state) && "MOBILE_LOCK_UNAVAILABLE".equals(errorCode))
+            return "Wildbook could not complete the access checks. Nothing was imported. Review the same observation in Uploads and try again later.";
         if ("VALIDATION_STALE".equals(errorCode))
             return "Approved rows were no longer valid at import, for example a sighting ID created in the meantime. Nothing was imported; validate the rows in a new submission.";
         return "Submission requires operator inspection";
@@ -134,13 +149,20 @@ public class Submission {
             .put("createdAt", Instant.ofEpochMilli(createdAt).toString())
             .put("expiresAt", Instant.ofEpochMilli(expiresAt).toString())
             .put("rowCount", originalCreate ? 0 : new JSONArray(rowsJson).length());
+        if (original.has("mobile"))
+            result.put("mobileDigest", createHash).put("attempt", original.getString("mobileAttempt"))
+                .put("draftOwnerId", ownerId).put("requestSha256", original.opt("requestSha256"));
+        if (original.optBoolean("withdrawn")) result.put("withdrawn", true);
         if (original.has("onBehalfOf")) result.put("onBehalfOf", original.getString("onBehalfOf"));
         if (!originalCreate && !"[]".equals(rowsJson)) result.put("rowsDigest", org.ecocean.api.submission.SubmissionJson.hash(rowsJson));
-        if (!originalCreate && jobId != null) result.put("operationId", jobId).put("importTaskId", jobId)
-            .put("indexing", new JSONObject().put("state", phase))
-            .put("derivatives", new JSONObject().put("state", derivatives))
-            .put("detection", detectionPhase())
-            .put("identification", identificationPhase());
+        if (!originalCreate && jobId != null) {
+            if (original.has("mobile")) result.put("operationId", mobileAcceptance().getString("operationId"));
+            else result.put("operationId", jobId).put("importTaskId", jobId);
+            result.put("indexing", new JSONObject().put("state", phase))
+                .put("derivatives", new JSONObject().put("state", derivatives))
+                .put("detection", detectionPhase())
+                .put("identification", identificationPhase());
+        }
         if (!originalCreate && errorCode != null) result.put("errors", new JSONArray().put(new JSONObject().put("code", errorCode).put("message", getErrorMessage())));
         return result;
     }
