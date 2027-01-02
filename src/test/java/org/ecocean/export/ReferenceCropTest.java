@@ -93,6 +93,17 @@ class ReferenceCropTest {
         assertEquals(40, ReferenceCrop.crop(raster(), null, new int[] {0, 0, 0, 5}, 0).getWidth());
     }
 
+    @Test void rotatedBoxLargerThanThePhotoReturnsTheWholeUprightImage() {
+        for (int[] box : new int[][] { {0, 0, 41, 20}, {0, 0, 60_000, 60_000} }) {
+            BufferedImage crop = ReferenceCrop.crop(raster(), "Rotate 90 CW", box, 0.3);
+            assertEquals(20, crop.getWidth());
+            assertEquals(40, crop.getHeight());
+        }
+        assertEquals(38, ReferenceCrop.crop(raster(), null, new int[] {1, 1, 38, 18}, 0.3).getWidth());
+        // Without a rotation the box is still clamped to the photo.
+        assertEquals(10, ReferenceCrop.crop(raster(), null, new int[] {30, 0, 60_000, 60_000}, 0).getWidth());
+    }
+
     private static BufferedImage packCrop(BufferedImage image, String orientation, double[] coords, double theta) {
         ReferenceCrop.PackBox box = ReferenceCrop.PackBox.from(coords, theta);
         return box == null ? null : box.crop(image, orientation);

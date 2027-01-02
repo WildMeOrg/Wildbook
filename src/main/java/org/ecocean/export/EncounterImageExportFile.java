@@ -68,7 +68,8 @@ public class EncounterImageExportFile {
                         displayName, e.getID(), annotatationIdx++));
                     outputStream.putNextEntry(croppedImageEntry);
                     BufferedImage originalImage = ImageIO.read(imageUrl.toURL());
-                    int[] bbox = a.getBbox();
+                    // A whole-photo box has the size of the file before rotation and would cut the upright photo.
+                    int[] bbox = a.getFeature() != null && a.getFeature().isUnity() ? null : a.getBbox();
                     // Boxes are upright-frame pixels on EXIF-rotated assets and may carry a theta.
                     BufferedImage croppedImage = ReferenceCrop.crop(originalImage,
                         ma.getRotationInfo(), bbox, a.getTheta());
