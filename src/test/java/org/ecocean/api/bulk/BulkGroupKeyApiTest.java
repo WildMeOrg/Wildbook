@@ -113,6 +113,7 @@ class BulkGroupKeyApiTest {
         responseOut = new StringWriter();
         when(mockResponse.getWriter()).thenReturn(new PrintWriter(responseOut));
         user = mock(User.class);
+        when(user.hasRoleByName(org.mockito.ArgumentMatchers.eq("researcher"), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(user.getId()).thenReturn("00000000-0000-4000-8000-0000000000aa");
         when(user.getUsername()).thenReturn("fake-username");
         occ = mock(Occurrence.class);

@@ -6,6 +6,7 @@ const authenticatedMenu = (
   showclassicsubmit,
   showClassicEncounterSearch,
   showHowToPhotograph,
+  canBulkImport = false,
 ) => [
   {
     Submit: [
@@ -31,15 +32,19 @@ const authenticatedMenu = (
             },
           ]
         : []),
-      {
-        name: (
-          <FormattedMessage
-            id="MENU_LEARN_BULKIMPORT"
-            defaultMessage="Bulk Import"
-          />
-        ),
-        href: `${process.env.PUBLIC_URL}/bulk-import`,
-      },
+      ...(canBulkImport
+        ? [
+            {
+              name: (
+                <FormattedMessage
+                  id="MENU_LEARN_BULKIMPORT"
+                  defaultMessage="Bulk Import"
+                />
+              ),
+              href: `${process.env.PUBLIC_URL}/bulk-import`,
+            },
+          ]
+        : []),
     ],
   },
   {

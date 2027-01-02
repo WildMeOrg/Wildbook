@@ -589,7 +589,9 @@ if(request.getUserPrincipal()!=null){
                               <li class="dropdown"><a href="<%=urlLoc %>/surveys/createSurvey.jsp"><%=props.getProperty("createSurvey")%></a></li>
                             -->
 
+<% if (request.isUserInRole("researcher") || request.isUserInRole("admin")) { // who may start a bulk import (api.BulkImport) %>
                             <li class="dropdown"><a href="<%=urlLoc %>/react/bulk-import"><%=props.getProperty("bulkImport")%></a></li>
+<% } %>
                         </ul>
                       </li>
                       <li class="dropdown">

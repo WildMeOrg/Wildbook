@@ -2,9 +2,12 @@ import React, { useContext } from "react";
 import BrutalismButton from "../BrutalismButton";
 import { FormattedMessage } from "react-intl";
 import ThemeColorContext from "../../ThemeColorProvider";
+import useGetMe from "../../models/auth/users/useGetMe";
+import { canStartBulkImport } from "../../utils/bulkImportAccess";
 
 export default function Report() {
   const theme = useContext(ThemeColorContext);
+  const { data: me } = useGetMe();
   return (
     <div
       id="report"
@@ -52,9 +55,11 @@ export default function Report() {
           <BrutalismButton link={"/submit.jsp"}>
             <FormattedMessage id="REPORT_AN_ENCOUNTER" />
           </BrutalismButton>
-          <BrutalismButton link={`${process.env.PUBLIC_URL}/bulk-import`}>
-            <FormattedMessage id="BULK_REPORT" />
-          </BrutalismButton>
+          {canStartBulkImport(me?.roles) && (
+            <BrutalismButton link={`${process.env.PUBLIC_URL}/bulk-import`}>
+              <FormattedMessage id="BULK_REPORT" />
+            </BrutalismButton>
+          )}
         </div>
       </div>
     </div>
