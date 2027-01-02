@@ -44,7 +44,8 @@ final class MobileLinks {
             JSONObject animal = animals.getJSONObject(i);
             if ("unknown".equals(animal.getString("decision"))) continue;
             String scoped = animal.getString("individual");
-            String id = members == null ? "" : members.optString(scoped);
+            if (members == null || !(members.opt(scoped) instanceof String)) throw unavailable();
+            String id = members.getString(scoped);
             if (id.isBlank() || !MobilePackJobs.scopedIdentity(job.getString("instanceUrl"), id).equals(scoped))
                 throw unavailable();
             selected.put(animal.getString("clientRowId"), id);
@@ -56,14 +57,11 @@ final class MobileLinks {
         User owner = MobileSite.human(sh, input.getString("ownerId"));
         if (!owner.getUsername().equals(input.getString("username"))) throw MobileDrafts.conflict();
         for (var entry : selected.entrySet()) {
-            MarkedIndividual target = FreshObjects.load(sh.getPM(), MarkedIndividual.class,
-                "individualID == :id", entry.getValue());
-            if (target == null) throw unavailable();
-            // Every qualifying edit grant also grants view. A separate canUserView
-            // opens another Shepherd and may see a stale collaboration.
-            if (!editable.contains(entry.getValue())) {
-                // Do not consult a protected profile's live name or taxonomy. The public release
-                // is authoritative only for the suggestion. Never change this individual.
+            // A verified release member can outlive the profile. Never follow a merge
+            // or consult the live name or taxonomy without a current edit grant.
+            MarkedIndividual target = editable.contains(entry.getValue()) ?
+                FreshObjects.load(sh.getPM(), MarkedIndividual.class, "individualID == :id", entry.getValue()) : null;
+            if (target == null) {
                 links.proposals.put(entry.getKey(), proposal(job, entry.getValue()));
                 continue;
             }
@@ -124,9 +122,8 @@ final class MobileLinks {
             boolean admin = exists(db, role, username, "admin", sh.getContext());
             boolean orgAdmin = !admin && exists(db, role, username, Organization.ROLE_MANAGER, sh.getContext());
             for (String id : ids) {
-                if (importing && !exists(db,
-                        "SELECT 1 FROM \"MARKEDINDIVIDUAL\" WHERE \"INDIVIDUALID\" = ? FOR UPDATE", id))
-                    throw unavailable();
+                if (!exists(db, "SELECT 1 FROM \"MARKEDINDIVIDUAL\" WHERE \"INDIVIDUALID\" = ?" +
+                        (importing ? " FOR UPDATE" : ""), id)) continue;
                 if (admin || canEditProfile(db, id, username, actor, orgAdmin, share)) editable.add(id);
             }
             return editable;

@@ -5,11 +5,16 @@ import java.nio.file.Path;
 import java.util.UUID;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.ecocean.CommonConfiguration;
 import org.ecocean.Encounter;
 import org.ecocean.IAJsonProperties;
 import org.ecocean.LocationID;
 import org.ecocean.MarkedIndividual;
+import org.ecocean.OpenSearch;
 import org.ecocean.export.MobilePackJobs;
 import org.json.JSONArray;
 import java.util.function.Supplier;
@@ -17,6 +22,7 @@ import org.ecocean.Organization;
 import org.ecocean.Role;
 import org.ecocean.security.Collaboration;
 import org.ecocean.User;
+import org.ecocean.servlet.importer.ImportTask;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.shepherd.core.TestPostgresContext;
 import org.json.JSONObject;
@@ -289,7 +295,15 @@ class MobileDraftDbTest {
                 () -> phone.enqueue("context0",owner,id,false,rev,commit,payload)).code);
             Files.writeString(file, job.toString());
             JSONObject accepted = phone.enqueue("context0",owner,id,false,rev,commit,payload);
-            assertEquals(accepted.getString("operationId"),phone.enqueue("context0",owner,id,false,rev,commit,payload).getString("operationId"));
+            String operation = accepted.getString("operationId");
+            String task = taskId(id);
+            assertEquals(operation, UUID.fromString(operation).toString());
+            assertNotEquals(id, operation);
+            assertNotEquals(task, operation);
+            assertFalse(accepted.toString().contains(task));
+            assertTrue(accepted.similar(phone.enqueue("context0",owner,id,false,rev,commit,payload)));
+            assertEquals(operation, phone.get("context0",owner,id,false,false).getString("operationId"));
+            assertEquals(operation, phone.create("context0",owner,attempt,in).getString("operationId"));
             assertEquals("queued",accepted.getString("state"));
             assertEquals(MobileSite.API+"/"+id,accepted.getString("statusUrl"));
             SubmissionJobs worker = new SubmissionJobs(factory);
@@ -316,8 +330,11 @@ class MobileDraftDbTest {
             clearSharedCache();
             JSONObject recovered = phone.lookup(owner,in.getString("observationId"),null,attempt);
             assertEquals("imported",recovered.getString("state"),recovered.toString());
+            assertEquals(operation, recovered.getString("operationId"));
+            assertFalse(recovered.toString().contains(task));
             JSONObject result = phone.results("context0",owner,id,false,0,100);
             assertFalse(result.toString().contains(target));
+            assertFalse(result.toString().contains(task));
             assertEquals(2,result.getJSONArray("rows").length(),result.toString());
             verifyEncounters(target, result);
             assertEquals(409, assertThrows(SubmissionException.class,
@@ -325,6 +342,9 @@ class MobileDraftDbTest {
             assertNull(worker.claimNext("context0"));
             knownRollbackThenNormalImport(in, storage, receive, worker);
             profilePermissionChanges(in, file, job, storage, receive, worker);
+            mergedMember(in, file, job, storage, receive, worker);
+            lockTimeout(in, target, storage, receive, worker, false);
+            lockTimeout(in, target, storage, receive, worker, true);
             revokedBeforeImport(in, storage, receive, worker);
         } finally {
             org.ecocean.TestIAJsonPropertiesUtil.override(null);
@@ -340,12 +360,109 @@ class MobileDraftDbTest {
     }
 
     private String queue(JSONObject input, SubmissionFiles storage, SubmissionStore.Receiver receiver) throws Exception {
-        JSONObject created = phone.create("context0",owner,next(),input);
+        return queueDraft(phone.create("context0",owner,next(),input), storage, receiver);
+    }
+
+    private String queueDraft(JSONObject created, SubmissionFiles storage, SubmissionStore.Receiver receiver) throws Exception {
         String id = created.getString("id");
         long rev = phone.upload("context0",owner,id,false,created.getLong("revision"),storage,receiver).getLong("revision");
         JSONObject report = phone.validate("context0",owner,id,false,rev,storage);
         phone.enqueue("context0",owner,id,false,rev,next(),new JSONObject().put("validationId",report.getString("id")));
         return id;
+    }
+
+    private String taskId(String id) {
+        Shepherd sh = phone.open();
+        try { return phone.find(sh, "id == :id", id).getJobId(); }
+        finally { sh.rollbackAndClose(); }
+    }
+
+    private void deleteTask(String id) throws Exception {
+        Shepherd sh = phone.open();
+        try {
+            String task = phone.find(sh, "id == :id", id).getJobId();
+            ImportTask.deleteWithRelated(task, sh.getUserByUUID(owner), sh);
+            assertTrue(sh.commitDBTransactionWithStatus());
+        } finally { sh.rollbackAndClose(); }
+    }
+
+    private void lockTimeout(JSONObject original, String target, SubmissionFiles storage,
+            SubmissionStore.Receiver receiver, SubmissionJobs worker, boolean persistent) throws Exception {
+        JSONObject in = new JSONObject(original.toString()).put("observationId", next());
+        String id = queue(in, storage, receiver);
+        String operation = phone.get("context0", owner, id, false, false).getString("operationId");
+        assertEquals(id, worker.claimNext("context0"));
+        AtomicInteger attempts = new AtomicInteger();
+        try (var blocker = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+             var lock = blocker.prepareStatement("SELECT 1 FROM \"MARKEDINDIVIDUAL\" WHERE \"INDIVIDUALID\" = ? FOR UPDATE")) {
+            blocker.setAutoCommit(false);
+            lock.setString(1, target);
+            try (var result = lock.executeQuery()) { assertTrue(result.next()); }
+            worker.execute("context0", id, (draft, sh) -> {
+                assertEquals("importing", draft.getState());
+                if (attempts.incrementAndGet() == 2 && !persistent) blocker.rollback();
+                // Abort the actual transaction on contention without waiting ten seconds per attempt.
+                var connection = sh.getPM().getDataStoreConnection();
+                try (var stmt = ((java.sql.Connection)connection.getNativeConnection()).createStatement()) {
+                    stmt.execute("SET LOCAL lock_timeout = '100ms'");
+                } finally { connection.close(); }
+                return new SubmissionImporter().execute(draft, draft.getJobId(), sh, storage);
+            });
+            blocker.rollback();
+        }
+        JSONObject result = phone.results("context0", owner, id, false, 0, 100);
+        assertEquals(operation, phone.get("context0", owner, id, false, false).getString("operationId"));
+        if (!persistent) {
+            assertEquals(2, attempts.get());
+            assertEquals("imported", result.getString("state"), result.toString());
+            assertEquals(2, result.getJSONArray("rows").length());
+            assertTrue(result.getJSONArray("rows").getJSONObject(0).getBoolean("linked"));
+            assertTrue(result.getJSONArray("errors").isEmpty());
+            return;
+        }
+        assertEquals(3, attempts.get());
+        assertEquals("failed", result.getString("state"));
+        assertEquals("MOBILE_LOCK_UNAVAILABLE", result.getJSONArray("errors").getJSONObject(0).getString("code"));
+        assertTrue(result.getJSONArray("errors").getJSONObject(0).getString("message").contains("same observation"));
+        assertTrue(result.getJSONArray("rows").isEmpty());
+        deleteTask(id);
+        String successor = queueDraft(oneSuccessor(in.put("previousId", id)), storage, receiver);
+        assertEquals(successor, worker.claimNext("context0"));
+        worker.execute("context0", successor, (draft, sh) -> new SubmissionImporter().execute(draft, draft.getJobId(), sh, storage));
+        JSONObject receipt = phone.results("context0", owner, successor, false, 0, 100);
+        assertEquals("imported", receipt.getString("state"), receipt.toString());
+        assertEquals(2, receipt.getJSONArray("rows").length());
+        assertNull(worker.claimNext("context0"));
+    }
+
+    // Competing attempts must still share a single reservation after the supporting task is removed.
+    private JSONObject oneSuccessor(JSONObject in) throws Exception {
+        JSONObject release = MobileObservation.release(site, in.getString("packId"), in.getString("packVersion"),
+            in.getString("artifactSha256"));
+        var ready = new CountDownLatch(2);
+        var pool = Executors.newFixedThreadPool(2);
+        java.util.concurrent.Callable<JSONObject> retry = () -> {
+            // Static test settings are thread-local. Share only the verified release.
+            try (var m = mockStatic(MobileObservation.class, CALLS_REAL_METHODS)) {
+                m.when(() -> MobileObservation.release(site, MobileObservationTest.PACK, MobileObservationTest.RELEASE,
+                    MobileObservationTest.SHA)).thenReturn(release);
+                ready.countDown();
+                assertTrue(ready.await(10, TimeUnit.SECONDS));
+                return phone.create("context0", owner, next(), in);
+            } catch (SubmissionException conflict) {
+                assertEquals("OBSERVATION_CONFLICT", conflict.code);
+                return null;
+            }
+        };
+        try {
+            var a = pool.submit(retry);
+            var b = pool.submit(retry);
+            JSONObject first = a.get(30, TimeUnit.SECONDS), second = b.get(30, TimeUnit.SECONDS);
+            assertNotEquals(first == null, second == null);
+            JSONObject winner = first == null ? second : first;
+            assertEquals(winner.getString("id"), phone.create("context0", owner, winner.getString("attempt"), in).getString("id"));
+            return winner;
+        } finally { pool.shutdownNow(); }
     }
 
     // Exercise the offline operator procedure only where we can independently prove
@@ -407,6 +524,70 @@ class MobileDraftDbTest {
         Shepherd clear = factory.get();
         try { clear.getPM().getPersistenceManagerFactory().getDataStoreCache().evictAll(); }
         finally { clear.rollbackAndClose(); }
+    }
+
+    private void mergedMember(JSONObject original, Path file, JSONObject published, SubmissionFiles storage,
+            SubmissionStore.Receiver receive, SubmissionJobs worker) throws Exception {
+        // One member is already gone at create. The editor's other member is
+        // still linkable at queue time, then merged away before execution.
+        JSONObject job = new JSONObject(published.toString());
+        String absent = next(), moving;
+        Shepherd sh = phone.open();
+        try {
+            moving = profile(sh, "field");
+            MarkedIndividual editorProfile = sh.getMarkedIndividual(moving);
+            editorProfile.addName("Current name");
+            editorProfile.setTaxonomyString(job.getString("taxonomy"));
+            assertTrue(sh.commitDBTransactionWithStatus());
+        } finally { sh.rollbackAndClose(); }
+        String kept = job.getJSONObject("mobileMembers")
+            .getString(original.getJSONArray("animals").getJSONObject(0).getString("individual"));
+        JSONObject in = new JSONObject(original.toString()).put("observationId", next());
+        String movingKey = MobilePackJobs.scopedIdentity(site.instance, moving);
+        String absentKey = MobilePackJobs.scopedIdentity(site.instance, absent);
+        job.getJSONObject("mobileMembers").put(movingKey, moving).put(absentKey, absent);
+        job.put("mobileNames", new JSONObject().put(movingKey, "Released name"));
+        Files.writeString(file, job.toString());
+        in.getJSONArray("animals").getJSONObject(0).put("individual", movingKey);
+        in.getJSONArray("animals").getJSONObject(1).put("decision", "manual").put("individual", absentKey);
+        String id = queue(in, storage, receive);
+        sh = phone.open();
+        try (var os = mockStatic(OpenSearch.class); var client = mockConstruction(OpenSearch.class)) {
+            MarkedIndividual primary = sh.getMarkedIndividual(kept), other = sh.getMarkedIndividual(moving);
+            // Initialize the fixture's foreign keys before updates lock the profile table.
+            sh.getAllRelationshipsReferencing(other);
+            sh.getAllIncompleteScheduledIndividualMerges();
+            for (MarkedIndividual profile : new MarkedIndividual[]{primary, other}) {
+                profile.setSkipAutoIndexing(true);
+                for (Encounter enc : profile.getEncounters()) enc.setSkipAutoIndexing(true);
+            }
+            primary.mergeAndThrowawayIndividual(other, "field", sh);
+            assertTrue(sh.commitDBTransactionWithStatus());
+        } finally { sh.rollbackAndClose(); }
+        assertEquals(id, worker.claimNext("context0"));
+        worker.execute("context0", id, (draft, tx) -> new SubmissionImporter().execute(draft, draft.getJobId(), tx, storage));
+        JSONObject result = phone.results("context0", owner, id, false, 0, 100);
+        assertEquals("imported", result.getString("state"), result.toString());
+        assertEquals(2, result.getJSONArray("rows").length());
+        sh = phone.open();
+        try {
+            for (int i = 0; i < 2; i++) {
+                JSONObject row = result.getJSONArray("rows").getJSONObject(i);
+                assertFalse(row.getBoolean("linked"));
+                assertTrue(row.getBoolean("proposed"));
+                Encounter enc = sh.getEncounter(row.getJSONArray("encounterIds").getString(0));
+                assertNull(enc.getIndividualID());
+                String comments = enc.getRComments();
+                assertTrue(comments.contains(i == 0 ? movingKey : absentKey));
+                assertEquals(i == 0, comments.contains("Released name"));
+                assertFalse(comments.contains("Current name"));
+                for (String key : new String[]{kept, moving, absent}) {
+                    assertFalse(comments.contains(key));
+                    assertFalse(result.toString().contains(key));
+                }
+            }
+        } finally { sh.rollbackAndClose(); }
+        Files.writeString(file, published.toString());
     }
 
     // Same photo, three independent outcomes. A change of edit access after queueing
@@ -553,11 +734,17 @@ class MobileDraftDbTest {
         assertEquals(id,worker.claimNext("context0"));
         Shepherd sh = factory.get();
         try {
-            sh.beginDBTransaction();
-            sh.getPM().deletePersistentAll(sh.getAllRolesForUserInContext("field","context0"));
-            assertTrue(sh.commitDBTransactionWithStatus());
-            worker.execute("context0",id,(draft,transaction) ->
-                new SubmissionImporter().execute(draft,draft.getJobId(),transaction,storage));
+            AtomicInteger attempts = new AtomicInteger();
+            worker.execute("context0",id,(draft,transaction) -> {
+                if (attempts.incrementAndGet() == 1) {
+                    sh.beginDBTransaction();
+                    sh.getPM().deletePersistentAll(sh.getAllRolesForUserInContext("field","context0"));
+                    assertTrue(sh.commitDBTransactionWithStatus());
+                    throw new SubmissionImporter.PreImportRejection(503, "MOBILE_LOCK_UNAVAILABLE", "Temporary refusal");
+                }
+                return new SubmissionImporter().execute(draft,draft.getJobId(),transaction,storage);
+            });
+            assertEquals(2, attempts.get());
             JSONObject result = phone.results("context0",owner,id,false,0,100);
             assertEquals("failed",result.getString("state"),result.toString());
             assertEquals("MOBILE_ROLE_REQUIRED",result.getJSONArray("errors").getJSONObject(0).getString("code"));
@@ -580,15 +767,20 @@ class MobileDraftDbTest {
         report = phone.validate("context0",owner,retryId,false,rev,storage);
         phone.enqueue("context0",owner,retryId,false,rev,next(),new JSONObject().put("validationId",report.getString("id")));
         assertEquals(retryId,worker.claimNext("context0"));
+        AtomicInteger writes = new AtomicInteger();
         worker.execute("context0",retryId,(draft,transaction) -> {
+            assertEquals(1, writes.incrementAndGet());
             new SubmissionImporter().execute(draft,draft.getJobId(),transaction,storage);
-            throw new IllegalStateException("Simulate uncertainty after media copy");
+            throw new SubmissionException(503,"CAPABILITY_UNAVAILABLE","Simulate uncertainty after media copy");
         });
         JSONObject held = phone.results("context0",owner,retryId,false,0,100);
         assertEquals("needs_reconciliation",held.getString("state"));
         assertTrue(held.getJSONArray("rows").isEmpty());
         assertEquals(409,assertThrows(SubmissionException.class,
             () -> phone.create("context0",owner,next(),in.put("previousId",retryId))).status);
+        deleteTask(retryId);
+        assertEquals(409,assertThrows(SubmissionException.class,
+            () -> phone.create("context0",owner,next(),in)).status);
         Shepherd check = factory.get();
         try {
             check.beginDBTransaction();

@@ -4,6 +4,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import org.ecocean.auth.FreshObjects;
+import org.ecocean.servlet.importer.ImportTask;
 import org.ecocean.shepherd.core.Shepherd;
 import org.ecocean.submission.Submission;
 import org.json.JSONArray;
@@ -83,13 +85,8 @@ public final class MobileDrafts extends SubmissionJobs {
                 if (!observation.equals(MobileObservation.evidence(parent).getString("observationId")) ||
                         !Set.of("cancelled", "expired", "failed").contains(parent.effectiveState()) ||
                         parent.getResultJson() != null) throw conflict();
-                // "failed" means a pre-import refusal. Ambiguous outcomes never get a successor.
-                if ("failed".equals(parent.effectiveState())) {
-                    org.ecocean.servlet.importer.ImportTask task = sh.getImportTask(parent.getJobId());
-                    if (task == null || !"failed".equals(task.getStatus()) ||
-                            task.getEncounters() == null || !task.getEncounters().isEmpty())
-                        throw conflict();
-                }
+                if ("failed".equals(parent.getState())) requireDefiniteFailure(sh, parent);
+                else if (parent.getJobId() != null) throw conflict();
             }
             checkQuota(sh, context, ownerId);
             long now = System.currentTimeMillis();
@@ -110,6 +107,18 @@ public final class MobileDrafts extends SubmissionJobs {
             commit(sh);
             return response;
         } finally { sh.rollbackAndClose(); }
+    }
+
+    // Only a definite refusal (or an operator-confirmed rollback) completes a
+    // failed Submission. Keep that proof even if the empty ImportTask is deleted.
+    private static void requireDefiniteFailure(Shepherd sh, Submission parent) {
+        if (parent.getCompletedAt() <= 0 || parent.getJobId() == null || parent.getJobId().isBlank() ||
+                parent.getErrorCode() == null || parent.getErrorCode().isBlank())
+            throw conflict();
+        // If the task still exists it must agree. Bypass caches and propagate lookup errors.
+        ImportTask task = FreshObjects.load(sh.getPM(), ImportTask.class, "id == :id", parent.getJobId());
+        if (task != null && (!"failed".equals(task.getStatus()) || task.getEncounters() == null ||
+                !task.getEncounters().isEmpty())) throw conflict();
     }
 
     /** Recover a lost create response without turning a read into a write. */

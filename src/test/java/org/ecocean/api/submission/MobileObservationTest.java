@@ -95,6 +95,21 @@ class MobileObservationTest {
         assertTrue(draft.requestsAi());
     }
 
+    @Test void olderMobileAcceptancesHaveAStablePublicAlias() {
+        JSONObject envelope = MobileObservation.normalized(input()).put("mobileAttempt", uuid());
+        var draft = new org.ecocean.submission.Submission(uuid(), "context0", OWNER, "key", "hash",
+            envelope.toString(), 1, 2);
+        String task = uuid();
+        JSONObject older = new JSONObject().put("operationId", task).put("importTaskId", task).put("state", "queued");
+        draft.queue(task, "key", "hash", older.toString());
+        for (JSONObject response : new JSONObject[]{draft.mobileAcceptance(), draft.json(false)}) {
+            assertEquals(draft.getId(), response.getString("operationId"));
+            assertFalse(response.toString().contains(task));
+        }
+        assertEquals(task, draft.getJobId());
+        assertTrue(older.similar(new JSONObject(draft.getAcceptedJson())));
+    }
+
     @Test void onlyTheVerifiedJobMatches() {
         for (String key : new String[]{"packId","archiveSha256","instanceUrl","jobId","status","publication"}) {
             JSONObject bad = release(); bad.remove(key);

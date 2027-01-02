@@ -24,12 +24,12 @@ public class SubmissionJobs extends SubmissionStore {
         try {
             lock(sh, "submission:" + id);
             Submission draft = owned(sh, context, actor, id, admin);
+            boolean mobile = MobileObservation.evidence(draft) != null;
             if (draft.getJobId() != null) {
                 if (!keyHash.equals(draft.getCommitKeyHash())) throw new SubmissionException(409, "ALREADY_COMMITTED", "Submission already has an accepted execution");
                 if (!hash.equals(draft.getCommitHash())) throw new SubmissionException(409, "IDEMPOTENCY_KEY_REUSED", "Commit key was used with different input");
-                return new JSONObject(draft.getAcceptedJson());
+                return mobile ? draft.mobileAcceptance() : new JSONObject(draft.getAcceptedJson());
             }
-            boolean mobile = MobileObservation.evidence(draft) != null;
             if (mobile) MobileObservation.uuid(key);
             if (!SubmissionPolicy.commitEnabled(context)) throw new SubmissionException(503, "CAPABILITY_UNAVAILABLE", "Commit is disabled");
             editable(draft); checkRevision(draft, revision);
@@ -69,9 +69,11 @@ public class SubmissionJobs extends SubmissionStore {
                 }
             }
             String job = UUID.randomUUID().toString();
-            JSONObject accepted = new JSONObject().put("submissionId", id).put("operationId", job).put("importTaskId", job)
+            JSONObject accepted = new JSONObject().put("submissionId", id)
+                .put("operationId", mobile ? UUID.randomUUID().toString() : job)
                 .put("revision", revision).put("acceptedRevision", revision).put("state", "queued")
                 .put("statusUrl", (mobile ? MobileSite.API : "/api/v3/submissions") + "/" + id);
+            if (!mobile) accepted.put("importTaskId", job);
             // bulk-import boxes (spec 4.9): a boxed draft never detects; its boxes are extracted and identified unless import-only
             boolean boxed = hasBoxes(approved.optJSONArray("normalizedRows"));
             draft.boxed(boxed);
@@ -118,14 +120,41 @@ public class SubmissionJobs extends SubmissionStore {
         } finally { sh.rollbackAndClose(); }
     }
     @FunctionalInterface public interface Execution { JSONObject run(Submission draft, Shepherd sh) throws Exception; }
+
+    private static final long[] MOBILE_RETRY_DELAYS_MS = { 250, 1000 };
+
     public void execute(String context, String id, Execution execution) {
-        Shepherd sh = open(); boolean attempted = false; boolean started = false;
+        // Keep the claim because the phone cannot move from importing back to queued.
+        // Release the transaction and its locks before waiting. A crash still leaves
+        // the ordinary stale claim for reconciliation, never a replayable queue entry.
+        for (int retry = 0; ; retry++) {
+            String refusal = executeAttempt(context, id, execution);
+            if (refusal == null) return;
+            if (retry == MOBILE_RETRY_DELAYS_MS.length) {
+                fail(context, id, refusal, false);
+                return;
+            }
+            try {
+                Thread.sleep(MOBILE_RETRY_DELAYS_MS[retry]);
+            } catch (InterruptedException stop) {
+                try { fail(context, id, refusal, false); }
+                finally { Thread.currentThread().interrupt(); }
+                return;
+            }
+        }
+    }
+
+    /** Returns a code only for a temporary mobile refusal before any media or record writes. */
+    private String executeAttempt(String context, String id, Execution execution) {
+        Shepherd sh = open();
+        boolean attempted = false, started = false, mobile = false;
         try {
             lock(sh, "submission:" + id);
             Submission draft = find(sh, "id == :id", id);
-            if (draft == null || !context.equals(draft.getContext()) || !"importing".equals(draft.getState())) return;
-            started = true; JSONObject result = execution.run(draft, sh);
-            boolean mobile = MobileObservation.evidence(draft) != null;
+            if (draft == null || !context.equals(draft.getContext()) || !"importing".equals(draft.getState())) return null;
+            started = true;
+            mobile = MobileObservation.evidence(draft) != null;
+            JSONObject result = execution.run(draft, sh);
             draft.imported(result.toString());
             attempted = true;
             try { commit(sh); }
@@ -137,9 +166,17 @@ public class SubmissionJobs extends SubmissionStore {
             sh.rollbackAndClose(); sh = null;
             if (!started) throw new SubmissionException(503, "CAPABILITY_UNAVAILABLE", "Execution claim unavailable; inspect status before retrying");
             // Re-read after rollback/acknowledgment failure. A durable imported row wins.
-            boolean rejected = !attempted && ex instanceof SubmissionImporter.PreImportRejection;
-            fail(context, id, attempted ? "COMMIT_OUTCOME_UNCERTAIN" : rejected ? ((SubmissionException)ex).code : "IMPORT_FAILED", !rejected);
+            if (!attempted && ex instanceof SubmissionImporter.PreImportRejection) {
+                SubmissionException refusal = (SubmissionException)ex;
+                // Honor the operator's off switch immediately.
+                if (mobile && refusal.status == 503 && !"MOBILE_UNAVAILABLE".equals(refusal.code))
+                    return refusal.code;
+                fail(context, id, refusal.code, false);
+            } else {
+                fail(context, id, attempted ? "COMMIT_OUTCOME_UNCERTAIN" : "IMPORT_FAILED", true);
+            }
         } finally { if (sh != null) sh.rollbackAndClose(); }
+        return null;
     }
     private void fail(String context, String id, String code, boolean uncertain) {
         Shepherd sh = open();
@@ -192,7 +229,7 @@ public class SubmissionJobs extends SubmissionStore {
                 .put("errors", draft.getErrorCode() == null ? new JSONArray() : new JSONArray().put(new JSONObject().put("code", draft.getErrorCode()).put("message", draft.getErrorMessage())));
             if (mobile) result.put("omittedRows", Math.max(0, Math.min(limit, all.length() - offset)) - rows.length());
             if ((long)offset + limit < all.length()) result.put("nextCursor", String.valueOf(offset + limit));
-            if (draft.getJobId() != null) result.put("links", new JSONObject().put("importTask", "/react/bulk-import-task?id=" + draft.getJobId()));
+            if (!mobile && draft.getJobId() != null) result.put("links", new JSONObject().put("importTask", "/react/bulk-import-task?id=" + draft.getJobId()));
             return result;
         } finally { sh.rollbackAndClose(); }
     }

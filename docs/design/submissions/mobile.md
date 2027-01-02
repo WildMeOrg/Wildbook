@@ -9,8 +9,8 @@ step or mobile-specific database migration.
 
 | The phone decision | What Wildbook saves |
 |---|---|
-| Confirmed or selected ID, with profile edit access | A link to the verified individual |
-| Confirmed or selected ID, without profile edit access | An unassigned Encounter with the proposed pack ID in researcher comments |
+| Verified pack ID with a current, editable profile | A link to the individual |
+| Verified pack ID without a current, editable profile | An unassigned Encounter with the proposed pack ID in researcher comments |
 | Explicitly unidentified | An unassigned Encounter with no proposed ID |
 
 The worker checks edit access **before adding any Encounters**, using the
@@ -18,8 +18,10 @@ existing permissions on that individual's profile. Site admins qualify.
 For other users, at least one existing Encounter must belong to them or
 have an edit collaboration with them. This includes an organization
 administrator's edit access to members of the same organization. View,
-public or location access alone does not suffice. A permission change
-while the job is queued can change the outcome.
+public or location access alone does not suffice. The decision is made at
+import. If the profile was deleted or merged away, Wildbook saves the
+same proposal as it would for a profile the submitter cannot edit. It
+never redirects the link to the surviving individual.
 
 A proposal includes the name from the published pack when available, the
 public `wb-…` ID, and the release UUID. If the name is missing or ambiguous,
@@ -27,7 +29,8 @@ an authorized site operator can look up the key in `mobileMembers` in
 `<mobilePackWorkDir>/<release UUID>.json`. Keep that file private.
 Wildbook appends the proposal even when optional notes are off. A proposal
 makes no change to the individual's profile. Invalid release or member
-references still fail. A link also requires a matching species.
+references still fail. A species mismatch on an editable profile also
+fails the import.
 
 **Unapproved does not mean private.** Check ordinary record and media access
 before authorizing submissions. A linked Encounter can affect matching,
@@ -134,7 +137,10 @@ even those the user skips.
   and its own `Idempotency-Key`. The phone checks normalized rows before
   accepting them. `requestSha256` binds the exact UTF-8 body to retries.
   `mobileDigest` binds the server's canonical envelope to validation.
-- Acceptance means queued. `GET /{id}` and `GET /{id}/results` confirm
+- Acceptance means queued. Mobile `operationId` is an opaque UUID that
+  stays the same across retries and status reads. For jobs accepted on
+  earlier builds, the submission UUID serves as the operation UUID.
+  `GET /{id}` and `GET /{id}/results` confirm
   import and return only currently visible receipts. The import transaction
   verifies the role, account, release and profile permissions again. Each
   visible receipt includes `linked` and `proposed`. Only a link sets `linked`.
@@ -149,8 +155,9 @@ even those the user skips.
   a cancellation without the photo or animal data. `DELETE /{id}` cancels
   an editable draft. Keep the reservation, including cancelled markers, for
   duplicate prevention. A single successor can follow a cancelled, expired
-  or conclusively failed draft. Queued or uncertain work cannot be reset
-  from the phone.
+  or conclusively failed draft, even if the empty failed import task was
+  deleted. A missing task alone never authorizes a new attempt. Queued,
+  importing and uncertain work cannot be reset from the phone.
 
 ## Verify on the site
 
@@ -170,7 +177,8 @@ even those the user skips.
    individual's profile. Leave notes off. Check for an unassigned,
    `unapproved` Encounter, the proposed ID in its comments and the
    comment-only receipt on the phone. Check the profile stayed unchanged.
-   A reviewer can resolve the suggestion in the usual Wildbook editor.
+   Repeat with a pack member merged away after queueing. Expect the same
+   kind of proposal. A reviewer can resolve it in the usual Wildbook editor.
 5. Check the Encounter itself if a linked individual's cached encounter list
    lags. Import evicts the local inverse list after commit, including a lost
    acknowledgement. Concurrent readers can still hold stale copies. Inspect
@@ -190,6 +198,14 @@ jobs, including `needs_reconciliation`, can block another job for that owner.
 Staging retention and the stale-claim timeout follow the [pilot runbook](pilot-runbook.md).
 Staging cleanup is separate from reservation, evidence and asset retention.
 
+When a mobile check temporarily fails before any files or records are written,
+the worker rolls back, waits and repeats the checks in a fresh transaction.
+It retries at most twice, after 250 ms and 1 s. The status stays `importing`
+throughout. Disabling mobile writes stops the import. If the checks keep
+timing out, the worker records a definite failure. Review and resubmit
+the same observation from Uploads once the problem is resolved. The worker
+never automatically retries a write or a commit with an uncertain outcome.
+
 For `needs_reconciliation` or a missing receipt, start with the original
 reference shown in Uploads. Do not delete the observation, start it under
 another account or requeue it.
@@ -198,8 +214,9 @@ another account or requeue it.
    site first. If unresolved, record the installation, submission and
    operation IDs in a restricted operator ticket. Pause commit admission
    and stop workers before repair. Back up the database and files.
-2. In a fresh database session inspect the exact submission, its context,
-   owner, batch, reserved ImportTask, result rows and corresponding Encounters,
+2. In a fresh database session use the submission ID to find the reserved
+   ImportTask through `Submission.getJobId()`. Check the context,
+   owner, batch, task, result rows and corresponding Encounters,
    occurrence, annotations and assets. Inspect private staging and files
    copied under the reserved task too. Do not paste payloads in a ticket.
 3. A committed `imported` result wins. Repair visibility or secondary work
@@ -219,6 +236,7 @@ another account or requeue it.
    Check worker startup, outstanding references and the queue. Re-enable
    mobile writes only when the site's recovery checks pass.
 
-There is no public operator retry API. `MobileDraftDbTest` exercises a proven
-pre-import rollback, normal successor, a separate post-copy failure that
-stays quarantined, and a committed import with a lost acknowledgement.
+There is no public operator retry API. `MobileDraftDbTest` covers lock
+timeouts, competing successors after task deletion, a proven rollback,
+a failure after copying that stays quarantined and a lost acknowledgement
+after commit.
