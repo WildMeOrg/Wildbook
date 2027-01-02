@@ -1,11 +1,5 @@
 import React from "react";
-import {
-  render,
-  screen,
-  fireEvent,
-  waitFor,
-  act,
-} from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import HeaderQuickSearch from "../../../components/header/HeaderQuickSearch";
 import usePostHeaderQuickSearch from "../../../models/usePostHeaderQuickSearch";
 import { IntlProvider } from "react-intl";
@@ -68,14 +62,10 @@ describe("HeaderQuickSearch Component", () => {
       </IntlProvider>,
     );
     const input = screen.getByPlaceholderText("Search Individuals");
-    await act(async () => {
-      fireEvent.focus(input);
-      fireEvent.change(input, { target: { value: "John" } });
-    });
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "John" } });
 
-    await waitFor(() => {
-      expect(screen.getByText("LOADING")).toBeInTheDocument();
-    });
+    expect(await screen.findByText("LOADING")).toBeInTheDocument();
   });
 
   test("displays search results", async () => {
@@ -89,14 +79,31 @@ describe("HeaderQuickSearch Component", () => {
       </IntlProvider>,
     );
     const input = screen.getByPlaceholderText("Search Individuals");
-    await act(async () => {
-      fireEvent.focus(input);
-      fireEvent.change(input, { target: { value: "John" } });
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "John" } });
+    expect(await screen.findByText("John Doe")).toBeInTheDocument();
+    expect(screen.getByText("Mammal")).toBeInTheDocument();
+  });
+
+  test("shows a search failure and retries on refocus or click", () => {
+    const retry = jest.fn();
+    usePostHeaderQuickSearch.mockReturnValue({
+      searchResults: [],
+      error: true,
+      retry,
     });
-    await waitFor(() => {
-      expect(screen.getByText("John Doe")).toBeInTheDocument();
-      expect(screen.getByText("Mammal")).toBeInTheDocument();
-    });
+    render(
+      <IntlProvider locale="en">
+        <HeaderQuickSearch />
+      </IntlProvider>,
+    );
+    const input = screen.getByPlaceholderText("Search Individuals");
+    fireEvent.change(input, { target: { value: "00000002" } });
+    fireEvent.focus(input);
+    expect(screen.getByRole("status")).toHaveTextContent("IND_SEARCH_FAILED");
+    expect(retry).toHaveBeenCalledTimes(1);
+    fireEvent.click(input);
+    expect(retry).toHaveBeenCalledTimes(2);
   });
 
   test("opens new tab on search result click", async () => {
@@ -111,12 +118,10 @@ describe("HeaderQuickSearch Component", () => {
       </IntlProvider>,
     );
     const input = screen.getByPlaceholderText("Search Individuals");
-    await act(async () => {
-      fireEvent.focus(input);
-      fireEvent.change(input, { target: { value: "John" } });
-    });
-    const resultItem = screen.getByText("John Doe");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "John" } });
+    const resultItem = await screen.findByText("John Doe");
     fireEvent.mouseDown(resultItem);
-    expect(window.open).toHaveBeenCalledWith("/individuals.jsp?id=123");
+    expect(window.open).toHaveBeenCalledWith("/react/individual?id=123");
   });
 });

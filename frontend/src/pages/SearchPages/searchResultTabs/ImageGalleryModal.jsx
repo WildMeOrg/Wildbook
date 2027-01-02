@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { individualUrl } from "../../../utils/recordUrls";
 import "swiper/css";
 import { observer } from "mobx-react-lite";
 import { FormattedMessage, useIntl } from "react-intl";
@@ -405,7 +406,7 @@ export const ImageGalleryModal = observer(
                 <dd className="col-7 mb-0">
                   {encounterData?.individualId ? (
                     <a
-                      href={`/individuals.jsp?id=${encounterData?.individualId}`}
+                      href={individualUrl(encounterData?.individualId)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-decoration-none"

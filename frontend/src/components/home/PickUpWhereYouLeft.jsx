@@ -1,6 +1,7 @@
 import React, { useContext } from "react";
 import "bootstrap/dist/css/bootstrap.min.css";
 import LatestActivityItem from "./LatestActivityItem";
+import { individualUrl } from "../../utils/recordUrls";
 import { formatDate } from "../../utils/formatters";
 import { FormattedMessage } from "react-intl";
 import ThemeColorContext from "../../ThemeColorProvider";
@@ -45,7 +46,7 @@ const PickUp = ({ data }) => {
           date={formatDate(data?.latestIndividual?.dateTimeCreated, true)}
           text={data?.latestIndividual}
           disabled={!data?.latestIndividual}
-          latestId={`/individuals.jsp?id=${data?.latestIndividual?.id}`}
+          latestId={individualUrl(data?.latestIndividual?.id)}
         />
         <LatestActivityItem
           name="HOME_LATEST_MATCHING_ACTION"

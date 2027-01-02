@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
+import { individualUrl } from "../../../utils/recordUrls";
 import { observer } from "mobx-react-lite";
 import { FormattedMessage } from "react-intl";
 import { Spinner } from "react-bootstrap";
@@ -122,7 +123,7 @@ const MatchResultsBottomBar = observer(
               <a
                 id={`${idPrefix}-individual-link`}
                 data-testid={`${idPrefix}-individual-link`}
-                href={`/individuals.jsp?id=${encodeURIComponent(store.individualId)}`}
+                href={individualUrl(store.individualId)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-decoration-none"
@@ -209,9 +210,7 @@ const MatchResultsBottomBar = observer(
                 <a
                   id="match-bottombar-single-individual-link"
                   data-testid="match-bottombar-single-individual-link"
-                  href={`/individuals.jsp?id=${encodeURIComponent(
-                    individualItem?.individualId,
-                  )}`}
+                  href={individualUrl(individualItem?.individualId)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-decoration-none"
@@ -301,9 +300,7 @@ const MatchResultsBottomBar = observer(
                 <a
                   id="match-bottombar-two-individual-a-link"
                   data-testid="match-bottombar-two-individual-a-link"
-                  href={`/individuals.jsp?id=${encodeURIComponent(
-                    a?.individualId,
-                  )}`}
+                  href={individualUrl(a?.individualId)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-decoration-none"
@@ -317,9 +314,7 @@ const MatchResultsBottomBar = observer(
                 <a
                   id="match-bottombar-two-individual-b-link"
                   data-testid="match-bottombar-two-individual-b-link"
-                  href={`/individuals.jsp?id=${encodeURIComponent(
-                    b?.individualId,
-                  )}`}
+                  href={individualUrl(b?.individualId)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-decoration-none"

@@ -16,6 +16,7 @@ import ThemeColorContext from "../ThemeColorProvider";
 import "../css/imageModal.css";
 import { useIntl } from "react-intl";
 import Tooltip from "../components/ToolTip";
+import { individualUrl } from "../utils/recordUrls";
 import { placeAnnotationIcons } from "../utils/annotationIconPlacement";
 
 // Annotation overlay geometry. The icon size feeds both the rendered icons
@@ -1056,7 +1057,7 @@ export const ImageModal = observer(
                 <dd className="col-7 mb-0">
                   {imageStore.encounterData.individualId ? (
                     <a
-                      href={`/individuals.jsp?id=${imageStore.encounterData.individualId}`}
+                      href={individualUrl(imageStore.encounterData.individualId)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-decoration-none"

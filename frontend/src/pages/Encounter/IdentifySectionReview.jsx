@@ -1,4 +1,5 @@
 import React from "react";
+import { individualUrl, occurrenceUrl } from "../../utils/recordUrls";
 import { observer } from "mobx-react-lite";
 import { AttributesAndValueComponent } from "../../components/AttributesAndValueComponent";
 import { FormattedMessage } from "react-intl";
@@ -14,7 +15,7 @@ export const IdentifySectionReview = observer(({ store }) => {
         {!!store.getFieldValue("identify", "individualDisplayName") &&
           !!store.getFieldValue("identify", "individualId") && (
             <a
-              href={`/individuals.jsp?id=${store.getFieldValue("identify", "individualId")}`}
+              href={individualUrl(store.getFieldValue("identify", "individualId"))}
               target="_blank"
               rel="noopener noreferrer"
               className="text-decoration-none"
@@ -36,14 +37,16 @@ export const IdentifySectionReview = observer(({ store }) => {
           <FormattedMessage id="SIGHTING_ID" />
           {":"}
         </h6>
-        <a
-          href={`/occurrence.jsp?number=${store.getFieldValue("identify", "occurrenceId")}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-decoration-none"
-        >
-          {store.getFieldValue("identify", "occurrenceId")}
-        </a>
+        {!!store.getFieldValue("identify", "occurrenceId") && (
+          <a
+            href={occurrenceUrl(store.getFieldValue("identify", "occurrenceId"))}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-decoration-none"
+          >
+            {store.getFieldValue("identify", "occurrenceId")}
+          </a>
+        )}
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import React from "react";
+import { individualUrl } from "../../../utils/recordUrls";
 import { Modal, Button } from "react-bootstrap";
 import { FormattedMessage } from "react-intl";
 
@@ -77,7 +78,7 @@ const MatchConfirmedModal = ({
           <a
             id="match-confirmed-individual-link"
             data-testid="match-confirmed-individual-link"
-            href={`/individuals.jsp?id=${encodeURIComponent(individualId)}`}
+            href={individualUrl(individualId)}
             target="_blank"
             rel="noopener noreferrer"
           >

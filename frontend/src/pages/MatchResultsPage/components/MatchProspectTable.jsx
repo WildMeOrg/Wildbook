@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { individualUrl } from "../../../utils/recordUrls";
 import { Row, Col, Form, Modal, Spinner } from "react-bootstrap";
 import ZoomInIcon from "../icons/ZoomInIcon";
 import ZoomOutIcon from "../icons/ZoomOutIcon";
@@ -545,7 +546,7 @@ const MatchProspectTable = ({
                           onClick={(e) => {
                             e.stopPropagation();
                             if (!canOpenIndividual) return;
-                            const url = `/individuals.jsp?id=${encodeURIComponent(candidateIndividualId)}`;
+                            const url = individualUrl(candidateIndividualId);
                             window.open(url, "_blank");
                           }}
                         >
