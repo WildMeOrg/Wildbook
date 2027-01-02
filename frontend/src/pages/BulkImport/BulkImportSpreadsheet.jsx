@@ -1,5 +1,5 @@
 import React, { useContext } from "react";
-import { FormattedMessage } from "react-intl";
+import { FormattedMessage, useIntl } from "react-intl";
 import MainButton from "../../components/MainButton";
 import * as XLSX from "xlsx";
 import { observer } from "mobx-react-lite";
@@ -47,6 +47,7 @@ const isUnsafeInteger = (v) =>
 
 export const BulkImportSpreadsheet = observer(({ store }) => {
   const theme = useContext(ThemeContext);
+  const intl = useIntl();
 
   const [isDragging, setIsDragging] = React.useState(false);
   // the one read in flight: closing the sheet or starting another file aborts it, and a
@@ -73,9 +74,9 @@ export const BulkImportSpreadsheet = observer(({ store }) => {
       return true;
     };
 
-    reader.onerror = (error) => {
+    reader.onerror = () => {
       if (!finish()) return;
-      alert(`Error reading file: ${error.message}`);
+      alert(intl.formatMessage({ id: "BULK_IMPORT_SPREADSHEET_READ_ERROR" }));
       store.resetSpreadsheet();
     };
 
