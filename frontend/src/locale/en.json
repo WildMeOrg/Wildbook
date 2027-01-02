@@ -977,5 +977,13 @@
   "MOBILE_PACK_READY": "Pack ready",
   "MOBILE_PACK_CODE": "Pack code",
   "MOBILE_PACK_QR": "Pack QR code",
-  "MOBILE_PACK_SKIPPED": "Skipped records without a known identity or compatible embedding: {count}"
+  "MOBILE_PACK_SKIPPED": "Skipped records without a known identity or compatible embedding: {count}",
+  "LOCATION_ID_CHECK_TITLE": "Duplicate Location IDs",
+  "LOCATION_ID_CHECK_DESCRIPTION": "Each location ID should be used only once. This page lists every ID used more than once and the name of each location that uses it.",
+  "LOCATION_ID_CHECK_ID_COLUMN": "duplicate LocationID",
+  "LOCATION_ID_CHECK_NAME_COLUMN": "locationID name {number}",
+  "LOCATION_ID_CHECK_NONE": "No duplicates to resolve",
+  "LOCATION_ID_CHECK_UNAVAILABLE": "The location list could not be loaded, so duplicates could not be checked. Reload the page to try again.",
+  "LOCATION_ID_CHECK_INCOMPLETE": "{count, plural, one {# part of the location list is malformed and was not checked.} other {# parts of the location list are malformed and were not checked.}} There may be duplicates that are not shown here.",
+  "LOCATION_ID_CHECK_UNNAMED": "(no name)"
 }

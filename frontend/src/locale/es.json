@@ -979,5 +979,13 @@
   "MOBILE_PACK_READY": "Paquete listo",
   "MOBILE_PACK_CODE": "Código del paquete",
   "MOBILE_PACK_QR": "Código QR del paquete",
-  "MOBILE_PACK_SKIPPED": "Registros omitidos sin identidad conocida o embedding compatible: {count}"
+  "MOBILE_PACK_SKIPPED": "Registros omitidos sin identidad conocida o embedding compatible: {count}",
+  "LOCATION_ID_CHECK_TITLE": "IDs de ubicación duplicados",
+  "LOCATION_ID_CHECK_DESCRIPTION": "Cada ID de ubicación debe usarse una sola vez. Esta página muestra cada ID que se usa más de una vez y el nombre de cada ubicación que lo usa.",
+  "LOCATION_ID_CHECK_ID_COLUMN": "ID de ubicación duplicado",
+  "LOCATION_ID_CHECK_NAME_COLUMN": "Nombre de ubicación {number}",
+  "LOCATION_ID_CHECK_NONE": "No hay duplicados que resolver",
+  "LOCATION_ID_CHECK_UNAVAILABLE": "No se pudo cargar la lista de ubicaciones, por lo que no se pudo comprobar si hay duplicados. Vuelva a cargar la página para intentarlo de nuevo.",
+  "LOCATION_ID_CHECK_INCOMPLETE": "{count, plural, one {# parte de la lista de ubicaciones tiene un formato incorrecto y no se comprobó.} other {# partes de la lista de ubicaciones tienen un formato incorrecto y no se comprobaron.}} Puede haber duplicados que no se muestran aquí.",
+  "LOCATION_ID_CHECK_UNNAMED": "(sin nombre)"
 }

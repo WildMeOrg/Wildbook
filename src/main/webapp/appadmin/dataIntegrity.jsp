@@ -35,6 +35,10 @@ props = ShepherdProperties.getProperties("dataIntegrity.properties", langCode, c
 if(request.isUserInRole("admin")){
 %>
 
+	<h3><%=props.getProperty("check4locationIDs") %></h3>
+	<p><%=props.getProperty("locationIDsDescription") %></p>
+	<p><a target="_blank" href="<%=request.getContextPath() %>/react/admin/LocationIDCheck"><%=props.getProperty("duplicateLocationIDs") %></a></p>
+
 	<h3>Check Annotation iaClasses and MediaAsset States by Species</h3>
 	<p>Old iaClasses on annotations and media assets stuck in a "pending" state can cause poor matching performance as they are ignored.</p>
 	<p><a target="_blank" href="iaBreakdownBySpecies.jsp">Click here to check</a></p>   

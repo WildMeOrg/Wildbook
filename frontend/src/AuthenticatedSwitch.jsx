@@ -16,6 +16,7 @@ const EncounterSearch = lazy(
   () => import("./pages/SearchPages/EncounterSearch"),
 );
 const AdminLogs = lazy(() => import("./pages/AdminLogs"));
+const LocationIDCheck = lazy(() => import("./pages/LocationIDCheck"));
 const ReportEncounter = lazy(
   () => import("./pages/ReportsAndManagamentPages/ReportEncounter"),
 );
@@ -112,6 +113,10 @@ export default function AuthenticatedSwitch({
 
             <Route path="/encounter-search" element={<EncounterSearch />} />
             <Route path="/admin/logs" element={<AdminLogs />} />
+            <Route
+              path="/admin/LocationIDCheck"
+              element={<LocationIDCheck />}
+            />
             <Route path="/manual-annotation" element={<ManualAnnotation />} />
             <Route path="/edit-annotation" element={<EditAnnotation />} />
             <Route path="/bulk-import" element={<BulkImport />} />

@@ -54,6 +54,12 @@ jest.mock("../../pages/ReportsAndManagamentPages/ReportEncounter", () => {
   return ReportEncounterMock;
 });
 
+jest.mock("../../pages/LocationIDCheck", () => {
+  const LocationIDCheckMock = () => <div>Location ID Check Page</div>;
+  LocationIDCheckMock.displayName = "LocationIDCheck";
+  return LocationIDCheckMock;
+});
+
 jest.mock("../../pages/errorPages/NotFound", () => {
   const NotFoundMock = ({ setHeader }) => {
     setHeader(false);
@@ -111,6 +117,14 @@ describe("AuthenticatedSwitch", () => {
     expect(await screen.findByTestId("report-encounter")).toHaveTextContent(
       JSON.stringify(currentUser),
     );
+  });
+
+  test("renders the duplicate location ID page at /admin/LocationIDCheck", async () => {
+    window.history.pushState({}, "", "/admin/LocationIDCheck");
+    renderComponent({ showAlert: false, setShowAlert: jest.fn() });
+    expect(
+      await screen.findByText("Location ID Check Page"),
+    ).toBeInTheDocument();
   });
 
   test("renders the NotFound page when navigating to an unknown route and sets header to false", async () => {

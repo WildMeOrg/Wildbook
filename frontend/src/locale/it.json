@@ -979,5 +979,13 @@
   "MOBILE_PACK_READY": "Pacchetto pronto",
   "MOBILE_PACK_CODE": "Codice del pacchetto",
   "MOBILE_PACK_QR": "Codice QR del pacchetto",
-  "MOBILE_PACK_SKIPPED": "Record ignorati senza identità nota o embedding compatibile: {count}"
+  "MOBILE_PACK_SKIPPED": "Record ignorati senza identità nota o embedding compatibile: {count}",
+  "LOCATION_ID_CHECK_TITLE": "ID località duplicati",
+  "LOCATION_ID_CHECK_DESCRIPTION": "Ogni ID località deve essere usato una sola volta. Questa pagina elenca ogni ID usato più di una volta e il nome di ogni località che lo usa.",
+  "LOCATION_ID_CHECK_ID_COLUMN": "ID località duplicato",
+  "LOCATION_ID_CHECK_NAME_COLUMN": "Nome località {number}",
+  "LOCATION_ID_CHECK_NONE": "Nessun duplicato da risolvere",
+  "LOCATION_ID_CHECK_UNAVAILABLE": "Impossibile caricare l'elenco delle località, quindi non è stato possibile verificare la presenza di duplicati. Ricaricare la pagina per riprovare.",
+  "LOCATION_ID_CHECK_INCOMPLETE": "{count, plural, one {# parte dell'elenco delle località non è valida e non è stata controllata.} other {# parti dell'elenco delle località non sono valide e non sono state controllate.}} Potrebbero esserci duplicati non mostrati qui.",
+  "LOCATION_ID_CHECK_UNNAMED": "(senza nome)"
 }
