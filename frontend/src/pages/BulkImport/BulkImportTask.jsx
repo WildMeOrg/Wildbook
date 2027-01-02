@@ -19,6 +19,7 @@ import { Suspense, lazy } from "react";
 import { useSiteSettings } from "../../SiteSettingsContext";
 import axios from "axios";
 import MainButton from "../../components/MainButton";
+import { individualUrl, occurrenceUrl } from "../../utils/recordUrls";
 import convertToTreeData from "../../utils/converToTreeData";
 import { useLocalObservable, observer } from "mobx-react-lite";
 import { BulkImportTaskStore } from "./BulkImportTaskStore";
@@ -228,7 +229,7 @@ const BulkImportTask = observer(() => {
       cell: (row) =>
         row.occurrenceID !== "-" ? (
           <a
-            href={`/occurrence.jsp?number=${row.occurrenceID}`}
+            href={occurrenceUrl(row.occurrenceID)}
             target="_blank"
             rel="noreferrer"
           >
@@ -245,7 +246,7 @@ const BulkImportTask = observer(() => {
       cell: (row) =>
         row.individualName !== "-" ? (
           <a
-            href={`/individuals.jsp?id=${row.individualID}`}
+            href={individualUrl(row.individualID)}
             target="_blank"
             rel="noreferrer"
           >

@@ -47,7 +47,30 @@ describe("AnnotationSuccessful", () => {
     const link = screen.getByRole("link", { name: mockEncounterId });
     expect(link).toHaveAttribute(
       "href",
-      `/encounters/encounter.jsp?number=${mockEncounterId}`,
+      `/react/encounter?number=${mockEncounterId}`,
+    );
+  });
+
+  test("the return link identifies the saved box and encodes both IDs", () => {
+    renderWithProviders(
+      <AnnotationSuccessful
+        encounterId="E /2"
+        occurrenceId="A & B"
+        annotationId="a#2"
+        rect={mockRect}
+        imageData={mockImageData}
+      />,
+    );
+
+    expect(screen.getByRole("link", { name: "E /2" })).toHaveAttribute(
+      "href",
+      "/react/encounter?number=E%20%2F2",
+    );
+    expect(
+      screen.getByRole("link", { name: "OCCURRENCE_VIEW" }),
+    ).toHaveAttribute(
+      "href",
+      "/react/occurrence?number=A%20%26%20B&annotationId=a%232&encounterId=E%20%2F2",
     );
   });
 
@@ -60,7 +83,7 @@ describe("AnnotationSuccessful", () => {
       />,
     );
 
-    const img = screen.getByAltText("placeholder");
+    const img = screen.getByAltText(mockEncounterId);
     expect(img).toHaveAttribute("src", mockImageData.url);
   });
 
@@ -73,6 +96,8 @@ describe("AnnotationSuccessful", () => {
       />,
     );
 
+    // The annotation overlay is decorative and has no accessible role.
+    // eslint-disable-next-line testing-library/no-node-access
     const canvas = document.querySelector("canvas");
     expect(canvas).toBeInTheDocument();
   });
@@ -86,7 +111,7 @@ describe("AnnotationSuccessful", () => {
       />,
     );
 
-    const img = screen.getByAltText("placeholder");
-    expect(img).toHaveAttribute("src", "https://via.placeholder.com/150");
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(screen.getByText("NO_IMAGE_AVAILABLE")).toBeInTheDocument();
   });
 });

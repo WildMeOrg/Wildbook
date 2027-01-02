@@ -1,0 +1,152 @@
+.record-page {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.record-page a,
+.record-page .record-edit {
+  color: var(--record-link);
+  text-decoration: none;
+}
+.record-page a:hover,
+.record-page .record-edit:hover {
+  color: var(--record-ink);
+  text-decoration: underline !important;
+}
+.record-card {
+  background: #fff;
+  border-radius: 10px;
+  padding: 1.25rem;
+  box-shadow: 0 1px 10px rgba(0, 0, 0, 0.13);
+  scroll-margin-top: 72px;
+}
+.record-id {
+  font: 0.83rem var(--bs-font-monospace);
+  color: var(--record-muted);
+}
+.record-pill {
+  color: var(--record-ink);
+  background: var(--record-wash);
+  border-radius: 20px;
+  padding: 0.24em 0.85em;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.record-icon {
+  font-size: 1.2rem;
+  color: var(--record-link);
+}
+.record-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(44%, 10rem), 1fr));
+  background: var(--record-wash);
+  color: var(--record-ink);
+  border-radius: 10px;
+}
+.record-metrics > div {
+  padding: 0.85rem 1.25rem;
+}
+.record-metrics dd {
+  font-size: 1.16rem;
+  font-variant-numeric: tabular-nums;
+}
+.record-metrics dt,
+.record-facts dt {
+  font-weight: 500;
+  font-size: 0.9rem;
+}
+.record-facts dt {
+  color: var(--record-muted);
+}
+.record-facts > div {
+  display: grid;
+  grid-template-columns: 40% minmax(0, 1fr);
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+}
+.record-facts > div + div {
+  border-top: 1px solid var(--record-line);
+}
+.record-photo {
+  position: relative;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #202629;
+}
+.record-photo img {
+  height: clamp(12rem, 26vw, 22rem);
+  width: 100%;
+  object-fit: contain;
+}
+.record-photo-large img {
+  height: 72vh;
+}
+.record-enlarge {
+  display: block;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.record-step {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2.25rem;
+  height: 2.25rem;
+  margin: 0 0.6rem;
+  color: white;
+  background: rgba(0, 0, 0, 0.62);
+  border: 0;
+  border-radius: 50%;
+}
+.record-enlarge:focus-visible,
+.record-step:focus-visible {
+  outline: 3px solid white;
+  outline-offset: -4px;
+}
+.record-comments {
+  max-height: 24rem;
+  overflow: auto;
+  white-space: pre-line;
+}
+.record-comments p:last-child {
+  margin-bottom: 0;
+}
+.record-table {
+  font-size: 0.875rem;
+}
+.record-table th {
+  color: var(--record-ink);
+  background: var(--record-wash);
+  vertical-align: middle;
+}
+.record-table :is(td, th) {
+  padding: 0.7rem;
+  min-width: 5.5rem;
+}
+.record-table td:has(.record-id) {
+  min-width: 12rem;
+}
+.record-sort {
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow-wrap: normal;
+}
+.record-sort .bi {
+  font-size: 0.8em;
+}
+.record-search {
+  max-width: 16rem;
+}
+.record-page .nav-tabs .nav-link {
+  color: var(--record-link);
+}
+.record-page .nav-tabs .nav-link.active {
+  color: var(--record-ink);
+  border-bottom: 3px solid var(--record-accent);
+}

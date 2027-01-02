@@ -67,7 +67,7 @@ describe("IdentifySectionReview", () => {
 
     expect(screen.getByText("SIGHTING_ID")).toBeInTheDocument();
     const link = screen.getByRole("link", { name: "occ-999" });
-    expect(link).toHaveAttribute("href", "/occurrence.jsp?number=occ-999");
+    expect(link).toHaveAttribute("href", "/react/occurrence?number=occ-999");
     expect(link).toHaveAttribute("target", "_blank");
 
     expect(store.getFieldValue).toHaveBeenCalledWith(
@@ -94,6 +94,7 @@ describe("IdentifySectionReview", () => {
     render(<IdentifySectionReview store={store} />);
 
     expect(screen.getByText("IDENTIFIED_AS")).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(screen.getByTestId("val-MATCHED_BY")).toHaveTextContent("");
     expect(screen.getByTestId("val-ALTERNATE_ID")).toHaveTextContent("");
   });

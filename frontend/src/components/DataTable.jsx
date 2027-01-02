@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { individualUrl, occurrenceUrl } from "../utils/recordUrls";
 import DataTable from "react-data-table-component";
 import ReactPaginate from "react-paginate";
 import { InputGroup, Form, Button, Row, Col } from "react-bootstrap";
@@ -115,11 +116,7 @@ const MyDataTable = observer(
                 <a
                   target="_blank"
                   style={{ color: "inherit" }}
-                  href={
-                    row[col.selector]
-                      ? `/occurrence.jsp?number=${row[col.selector]}`
-                      : null
-                  }
+                  href={occurrenceUrl(row[col.selector])}
                   rel="noreferrer"
                 >
                   {row[col.selector] || "-"}
@@ -137,11 +134,7 @@ const MyDataTable = observer(
                 <a
                   target="_blank"
                   style={{ color: "inherit" }}
-                  href={
-                    row[col.selector]
-                      ? `/individuals.jsp?id=${row["individualId"]}`
-                      : null
-                  }
+                  href={row[col.selector] ? individualUrl(row.individualId) : null}
                   rel="noreferrer"
                 >
                   {row[col.selector] || "unassigned"}

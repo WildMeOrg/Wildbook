@@ -10,6 +10,7 @@ import { PlaceSection } from "./PlaceSection";
 import { AdditionalCommentsSection } from "../../components/AdditionalCommentsSection";
 import { FollowUpSection } from "../../components/FollowUpSection";
 import { observer, useLocalObservable } from "mobx-react-lite";
+import { SuccessfulSighting } from "./ReportConfirm";
 import { ReportEncounterStore } from "./ReportEncounterStore";
 import { ReportEncounterSpeciesSection } from "./SpeciesSection";
 import { useNavigate } from "react-router-dom";
@@ -32,7 +33,8 @@ const ReportEncounter = observer(({ currentUser }) => {
   const [loading, setLoading] = useState(false);
   const isHuman = data?.isHuman;
   const [agree, setAgree] = useState(false);
-  const submitDisabled = loading || (!isLoggedIn && !agree);
+  const [submitted, setSubmitted] = useState(null);
+  const submitDisabled = !!submitted || loading || (!isLoggedIn && !agree);
 
   if (isHuman) {
     store.setIsHumanLocal(true);
@@ -113,7 +115,7 @@ const ReportEncounter = observer(({ currentUser }) => {
   }, [currentUser, isLoggedIn, store]);
 
   const handleSubmit = async () => {
-    if (loading) return;
+    if (loading || submitted) return;
     if (!isLoggedIn && !agree) return;
 
     setLoading(true);
@@ -127,7 +129,8 @@ const ReportEncounter = observer(({ currentUser }) => {
       const responseData = await store.submitReport();
       if (store.finished && store.success) {
         setLoading(false);
-        Navigate("/reportConfirm", { state: { responseData } });
+        if (isLoggedIn && responseData?.occurrenceId) setSubmitted(responseData);
+        else Navigate("/reportConfirm", { state: { responseData } });
       } else if (store.finished && !store.success) {
         setLoading(false);
         store.setShowSubmissionFailedAlert(true);
@@ -248,6 +251,7 @@ const ReportEncounter = observer(({ currentUser }) => {
   };
   return (
     <Container>
+      {submitted && <SuccessfulSighting responseData={submitted} />}
       <Modal
         show={store.showSubmissionFailedAlert}
         size="lg"

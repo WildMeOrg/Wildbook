@@ -88,6 +88,7 @@ public class EncounterSetMeasurements extends HttpServlet {
                             requestEventValues.units + " (" + requestEventValues.samplingProtocol +
                             ")</i></p>");
                     }
+                    enc.touchForIndexing();
                     requestEventValues = findRequestEventValues(request, index++);
                 }
             } catch (Exception ex) {

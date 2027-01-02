@@ -128,6 +128,8 @@ public class AnnotationEdit extends HttpServlet {
                         enc2.removeAnnotation(swapAnnot);
                         enc1.addAnnotation(swapAnnot);
                         enc2.addAnnotation(annot);
+                        enc1.touchForIndexing();
+                        enc2.touchForIndexing();
                         System.out.println(
                             "INFO: AnnotationEdit swapped Annotations between Encounters; ORIGINAL: (enc="
                             + enc1.getCatalogNumber() + " + annot=" + annot.getId() +
@@ -165,6 +167,7 @@ public class AnnotationEdit extends HttpServlet {
                         enc.removeAnnotation(annot);
                         String note = "";
                         if (enc.getAnnotations().size() > 0) {
+                            enc.touchForIndexing();
                             rtn.put("encounterDeleted", false);
                             note = " note: Encounter has other annots; not removed";
                         } else {
